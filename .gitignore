@@ -1,0 +1,17 @@
+# Go
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Local configuration, secrets and data
+.env
+.env.*
+!.env.example
+/config.local.*
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+*.log
