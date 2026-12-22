@@ -1,4 +1,4 @@
-# Context
+# Glossary
 
 The words used in pigeon's code, docs and interface.
 

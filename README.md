@@ -4,4 +4,4 @@ A small message daemon for Linux desktops. It sits in the tray, tells you when n
 
 Email comes first. Slack and other messaging apps are planned.
 
-**Status: planning.** There is no code yet. See [docs/PLAN.md](docs/PLAN.md) for the design, milestones and open questions, and [CONTEXT.md](CONTEXT.md) for the vocabulary.
+**Status: planning.** There is no code yet. See [docs/PLAN.md](docs/PLAN.md) for the design, milestones and open questions, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
