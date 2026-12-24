@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"text/template"
@@ -33,6 +34,9 @@ type DovecotOptions struct {
 	// Certificate is needed unless NoTLS is set.
 	Certificate Certificate
 	NoTLS       bool
+	// Hide keeps the server from announcing features, like one that doesn't have
+	// them.
+	Hide []string
 }
 
 var dovecotConfig = template.Must(template.New("").Parse(`
@@ -56,7 +60,21 @@ ssl_server_key_file = {{.Certificate.KeyFile}}
 {{end}}
 mail_driver = maildir
 mail_path = {{.Dir}}/mail/%{user}
+namespace inbox {
+  inbox = yes
+  mailbox Ablage {
+    special_use = \Archive
+  }
+  mailbox Sent {
+    special_use = \Sent
+  }
+}
 mail_max_userip_connections = 100
+{{if .Hide}}
+imap_capability {
+{{range .Hide}}  {{.}} = no
+{{end}}}
+{{end}}
 passdb static {
   password = {{.Password}}
 }
@@ -113,7 +131,7 @@ func StartDovecot(t testing.TB, o DovecotOptions) *Dovecot {
 	var config bytes.Buffer
 	err = dovecotConfig.Execute(&config, map[string]any{
 		"Dir": dir, "User": me.Username, "Group": group.Name, "Password": Password,
-		"NoTLS": o.NoTLS, "Certificate": o.Certificate, "PlainPort": plain, "TLSPort": encrypted,
+		"NoTLS": o.NoTLS, "Hide": o.Hide, "Certificate": o.Certificate, "PlainPort": plain, "TLSPort": encrypted,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -123,8 +141,6 @@ func StartDovecot(t testing.TB, o DovecotOptions) *Dovecot {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("dovecot", "-F", "-c", file)
-	var out syncBuffer
-	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting Dovecot: %v", err)
 	}
@@ -132,8 +148,13 @@ func StartDovecot(t testing.TB, o DovecotOptions) *Dovecot {
 		cmd.Process.Signal(syscall.SIGTERM)
 		cmd.Wait()
 		if t.Failed() {
+			// Its log has a line for everything, so only problems are shown.
 			log, _ := os.ReadFile(filepath.Join(dir, "log"))
-			t.Logf("log of Dovecot:\n%s%s", out.String(), log)
+			for line := range strings.Lines(string(log)) {
+				if !strings.Contains(line, ": Info: ") {
+					t.Logf("log of Dovecot: %s", line)
+				}
+			}
 		}
 	})
 	Eventually(t, "Dovecot answers", func() bool { return answers(d.Plain) })

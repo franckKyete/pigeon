@@ -33,15 +33,15 @@ type account struct {
 	user, password                     string
 }
 
-// known lists every setting a mail account can have.
-var known = []string{
+// knownSettings lists every setting a mail account can have.
+var knownSettings = []string{
 	provider.SettingName, provider.SettingAddress, provider.SettingSender,
 	settingReceiving, settingReceivingAccepted, settingSending, settingSendingAccepted, settingUser, settingPassword,
 }
 
 func readAccount(s provider.Settings) (account, error) {
 	for name := range s {
-		if !slices.Contains(known, name) {
+		if !slices.Contains(knownSettings, name) {
 			return account{}, &provider.Failure{Err: provider.ErrSettings, Text: fmt.Sprintf("There is no setting called %q", name)}
 		}
 	}

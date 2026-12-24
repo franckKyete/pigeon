@@ -80,7 +80,7 @@ func setup(t *testing.T) (*Manager, *memory, *pretend) {
 	t.Cleanup(func() { store.Close() })
 	clear(k.entries) // the database key isn't of interest here
 	p := &pretend{}
-	m, err := New(t.Context(), store, k, []provider.Provider{p})
+	m, err := New(t.Context(), store, k, []provider.Provider{p}, func(context.Context, ID) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestSetWhileSomethingElseChanges(t *testing.T) {
 	if _, err := m.Set(ctx, a.ID, provider.Settings{"server": "x"}, no); !errors.Is(err, ErrChanged) {
 		t.Errorf("renamed meanwhile: %v", err)
 	}
-	if now, _ := m.Get(ctx, a.ID); now.Name() != "renamed" {
+	if now, _ := m.Get(ctx, a.ID); now.Name() != "renamed" || now.Revision != 0 {
 		t.Errorf("the other change is lost: %v", now)
 	}
 

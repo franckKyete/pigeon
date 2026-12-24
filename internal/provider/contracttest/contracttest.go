@@ -24,12 +24,14 @@ type Service struct {
 	// Settings sign in to a mailbox of its own for each user name.
 	Settings func(user string) provider.Settings
 	Sending  *testkit.SendingServer
+	Dovecot  *testkit.Dovecot
 }
 
 // Run tests a provider against a server.
 func Run(t *testing.T, s Service) {
 	t.Run("Form", s.form)
 	t.Run("Check", s.check)
+	t.Run("Sync", s.sync)
 }
 
 func (s Service) form(t *testing.T) {
@@ -138,4 +140,20 @@ func Unsafe(t *testing.T, p provider.Provider, s provider.Settings, words ...str
 		t.Errorf("after a yes: %v", err)
 	}
 	return accepted
+}
+
+// StopsWhenUnsafe tests that a running account stops and asks, instead of trying
+// again.
+func StopsWhenUnsafe(t *testing.T, p provider.Provider, s provider.Settings) {
+	t.Helper()
+	account, err := p.Open(t.Context(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newCore(t)
+	err = account.Sync(t.Context(), nil, c)
+	var q *provider.NeedsYes
+	if !errors.As(err, &q) || c.status != provider.Unsafe || !errors.As(c.err, &q) {
+		t.Errorf("ended with %v, status %v, %v", err, c.status, c.err)
+	}
 }

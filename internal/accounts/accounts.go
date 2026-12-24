@@ -32,6 +32,8 @@ type Account struct {
 	Provider string
 	Settings provider.Settings
 	Main     bool
+	// Revision changes whenever the account has to connect again.
+	Revision int
 }
 
 // Name is what the user calls the account.
@@ -55,8 +57,31 @@ type Manager struct {
 	store     *storage.Storage
 	keyring   Keyring
 	providers []provider.Provider
+	forget    Forget
+	revisions revisions
 	// changing keeps two changes from getting in each other's way.
 	changing sync.Mutex
+}
+
+// Forget deletes what is cached for an account.
+type Forget func(ctx context.Context, id ID) error
+
+// revisions counts the changes of each account since pigeon started.
+type revisions struct {
+	mu sync.Mutex
+	of map[ID]int
+}
+
+func (r *revisions) next(id ID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.of[id]++
+}
+
+func (r *revisions) get(id ID) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.of[id]
 }
 
 // ErrChanged means that something else changed the account at the same time.
@@ -67,8 +92,8 @@ var ErrNotFound = logs.Known(errors.New("no such account"))
 
 // New returns the manager, after finishing what a crash interrupted. The first
 // provider is the one that new accounts try.
-func New(ctx context.Context, store *storage.Storage, k Keyring, providers []provider.Provider) (*Manager, error) {
-	m := &Manager{store: store, keyring: k, providers: providers}
+func New(ctx context.Context, store *storage.Storage, k Keyring, providers []provider.Provider, forget Forget) (*Manager, error) {
+	m := &Manager{store: store, keyring: k, providers: providers, forget: forget, revisions: revisions{of: map[ID]int{}}}
 	rows, err := m.query(ctx, `ready = 0`)
 	if err != nil {
 		return nil, err
@@ -112,6 +137,7 @@ func (m *Manager) query(ctx context.Context, where string, args ...any) ([]Accou
 		if err := json.Unmarshal(settings, &a.Settings); err != nil {
 			return nil, err
 		}
+		a.Revision = m.revisions.get(a.ID)
 		all = append(all, a)
 	}
 	return all, rows.Err()
@@ -325,6 +351,9 @@ func (m *Manager) Set(ctx context.Context, id ID, change provider.Settings, ask 
 	if _, err := m.store.State.ExecContext(ctx, `UPDATE accounts SET provider = ?, settings = ? WHERE id = ? AND ready = 1`, a.Provider, string(settings), id); err != nil {
 		return Account{}, err
 	}
+	if !onlyNames(change) {
+		m.revisions.next(id)
+	}
 	m.Changed.Send()
 	return m.Get(ctx, id)
 }
@@ -380,6 +409,9 @@ func (m *Manager) Remove(ctx context.Context, id ID) error {
 // erase deletes what is left of an account that isn't ready. The note about it
 // goes last, so that the next start can finish the job.
 func (m *Manager) erase(ctx context.Context, a Account) error {
+	if err := m.forget(ctx, a.ID); err != nil {
+		return err
+	}
 	p, err := m.provider(a.Provider)
 	if err != nil {
 		return err
@@ -463,6 +495,19 @@ func (m *Manager) WithSecrets(ctx context.Context, a Account) (provider.Settings
 		full[name] = string(v)
 	}
 	return full, nil
+}
+
+// Open prepares an account for syncing.
+func (m *Manager) Open(ctx context.Context, a Account) (provider.Account, error) {
+	p, err := m.provider(a.Provider)
+	if err != nil {
+		return nil, err
+	}
+	full, err := m.WithSecrets(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	return p.Open(ctx, full)
 }
 
 // entry is the name of a secret in the keyring. It has the account's number, not

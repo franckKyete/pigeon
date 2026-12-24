@@ -40,6 +40,10 @@ func Run(ctx context.Context, p paths.Paths) error {
 	defer lock.Close()
 
 	d := &Daemon{started: time.Now(), prefs: newPreferences()}
+	d.data.maxAge = func() time.Duration {
+		now, _ := d.prefs.get()
+		return now.MaxAge
+	}
 	d.prefs.load(ctx, p.Preferences())
 	s, err := server.Listen(p.Socket(), version.String(), d.requests(), d.watches())
 	if err != nil {
@@ -77,7 +81,7 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 		return
 	}
 	d.prefs.opened(ctx, o.store)
-	<-ctx.Done()
+	o.engine.Run(ctx)
 }
 
 // requests lists everything clients can ask for. Each request has a file of its
@@ -98,5 +102,6 @@ func (d *Daemon) requests() []server.Request {
 func (d *Daemon) watches() []server.Watch {
 	return []server.Watch{
 		d.accountsWatch(),
+		d.listWatch(),
 	}
 }
