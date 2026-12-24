@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/protocol"
@@ -46,6 +47,7 @@ type command struct {
 
 func commands() []command {
 	return []command{
+		accountCommand,
 		statusCommand,
 	}
 }
@@ -93,12 +95,15 @@ func (e *env) exitCode(err error) int {
 	if err.Error() != "" {
 		e.problem("%s", err)
 	}
+	var p *protocol.Error
+	if errors.As(err, &p) && p.Server != "" {
+		e.problem("The server says: %s", plain(p.Server))
+	}
 	var c *coded
 	if errors.As(err, &c) {
 		return c.code
 	}
-	var p *protocol.Error
-	if errors.As(err, &p) && p.Kind == protocol.Locked {
+	if p != nil && p.Kind == protocol.Locked || errors.Is(err, protocol.ErrDeclined) {
 		return exitNeedsYou
 	}
 	return exitFailed
@@ -132,6 +137,17 @@ func (e *env) parseFlags(c string, args []string, define func(*flag.FlagSet)) ([
 		rest = append(rest, f.Arg(0))
 		args = f.Args()[1:]
 	}
+}
+
+// plain makes a text from outside safe to print: no control characters, which
+// could change the terminal.
+func plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // notRunning explains why the daemon can't be reached.

@@ -10,9 +10,15 @@ import (
 	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/paths"
+	"github.com/franckKyete/pigeon/internal/provider"
+	"github.com/franckKyete/pigeon/internal/provider/imap"
 	"github.com/franckKyete/pigeon/internal/server"
 	"github.com/franckKyete/pigeon/internal/version"
 )
+
+// providers are the services pigeon can talk to. New accounts try the first one,
+// which names another if that fits better.
+var providers = []provider.Provider{imap.Provider{}}
 
 // Daemon is one running pigeond.
 type Daemon struct {
@@ -32,7 +38,7 @@ func Run(ctx context.Context, p paths.Paths) error {
 	defer lock.Close()
 
 	d := &Daemon{started: time.Now()}
-	s, err := server.Listen(p.Socket(), version.String(), d.requests())
+	s, err := server.Listen(p.Socket(), version.String(), d.requests(), d.watches())
 	if err != nil {
 		return err
 	}
@@ -53,8 +59,7 @@ func Run(ctx context.Context, p paths.Paths) error {
 
 // work is everything the daemon does by itself, beside answering clients.
 func (d *Daemon) work(ctx context.Context, p paths.Paths) {
-	store := d.data.open(ctx, p, &keyring.Keyring{})
-	if store == nil {
+	if d.data.open(ctx, p, &keyring.Keyring{}) == nil {
 		return
 	}
 	defer d.data.close()
@@ -66,5 +71,18 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 func (d *Daemon) requests() []server.Request {
 	return []server.Request{
 		d.statusRequest(),
+		d.accountFormRequest(),
+		d.accountCheckRequest(),
+		d.accountAddRequest(),
+		d.accountSetRequest(),
+		d.accountMainRequest(),
+		d.accountRemoveRequest(),
+	}
+}
+
+// watches lists everything clients can keep an eye on.
+func (d *Daemon) watches() []server.Watch {
+	return []server.Watch{
+		d.accountsWatch(),
 	}
 }

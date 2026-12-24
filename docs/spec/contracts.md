@@ -32,7 +32,14 @@ import (
 // Provider is one messaging service: Gmail, IMAP, Slack.
 type Provider interface {
 	Name() string
-	// Check signs in once and names the provider that fits, which may be another one.
+	// Form fills in what can be found out from the settings so far, and returns
+	// what the user still has to be asked. Once those are known it is called again,
+	// until nothing is left. A setting that is there but empty counts as answered.
+	Form(ctx context.Context, s Settings) (known Settings, ask []Field, err error)
+	// Secrets names the settings that are kept only in the keyring.
+	Secrets() []string
+	// Check signs in once and names the provider that fits, which may be another
+	// one. It returns *NeedsYes if the user has to accept something first.
 	Check(ctx context.Context, s Settings) (providerName string, err error)
 	Open(ctx context.Context, s Settings) (Account, error)
 }
@@ -166,9 +173,44 @@ var (
 	ErrTooLarge     = errors.New("the message is too large for this account")
 	ErrOffline      = errors.New("offline")
 	ErrSignIn       = errors.New("sign-in refused")
+	ErrSettings     = errors.New("a setting is missing or wrong")
 	ErrUnconfirmed  = errors.New("the server may already have accepted the message")
 	ErrCopyNotSaved = errors.New("sent, but no copy was saved")
 )
+
+// Settings that every account has. The others belong to its provider.
+const (
+	SettingName    = "name"    // what the user calls the account
+	SettingAddress = "address" // the account's own address
+	SettingSender  = "sender"  // the user's name in new messages
+)
+
+// Field is one setting to ask the user for.
+type Field struct {
+	Name, Label, Hint string
+	Value             string // a suggestion that the user can take over
+	Secret            bool   // never shown while typing, and never given out
+}
+
+// Failure adds words for the user to one of the errors above.
+type Failure struct {
+	Err    error
+	Text   string
+	Server string // the service's own words, untrusted
+}
+
+func (e *Failure) Error() string { return e.Text }
+func (e *Failure) Unwrap() error { return e.Err }
+
+// NeedsYes asks the user to accept something that is not safe. After a yes the
+// core adds Accept to the settings and tries again.
+type NeedsYes struct {
+	Question string
+	Yes      string // the words for the button
+	Accept   Settings
+}
+
+func (e *NeedsYes) Error() string { return e.Question }
 
 // SendError says why the service refused a message. Nobody got it.
 type SendError struct {
@@ -200,6 +242,13 @@ const (
 	Rule // a dividing line
 )
 
+const (
+	Offline Status = iota
+	Online
+	SignInRefused // no more tries until the user signs in again
+	Unsafe        // stopped before signing in, with *NeedsYes as the error
+)
+
 type LeaveWay int
 
 const (
@@ -215,7 +264,7 @@ type (
 	Cursor          string
 	Position        []byte // opaque to the core
 	Feature         string // "archive", "move", "delete", "drafts", "search", "original", "find-sent", "save-sent", "leave"
-	Status          int    // online, offline, sign-in refused
+	Status          int
 	Settings        map[string]string
 	Person          struct{ Name, Address string }
 	Folder          struct {

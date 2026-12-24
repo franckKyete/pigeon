@@ -55,33 +55,79 @@ func (c *Client) hello(version string) error {
 // Close ends the connection.
 func (c *Client) Close() error { return c.conn.Close() }
 
+// ErrDeclined means that the user didn't say yes to a question.
+var ErrDeclined = errors.New("not confirmed")
+
 // Ask sends a request and waits for its answer. fields is a struct or map with
-// the request's own fields, or nil. ok receives the answer, unless it is nil.
+// the request's own fields, or nil. ok receives the answer, unless it is nil. A
+// question from the daemon counts as declined.
 func (c *Client) Ask(do string, fields, ok any) error {
+	return c.AskUser(do, fields, ok, func(Confirm) bool { return false })
+}
+
+// AskUser is Ask for requests that can lead to a question.
+func (c *Client) AskUser(do string, fields, ok any, answer func(Confirm) bool) error {
 	line, err := toMap(fields)
 	if err != nil {
 		return err
 	}
+	line["do"] = do
+	for {
+		var r Reply
+		if err := c.request(line, &r); err != nil {
+			return err
+		}
+		switch {
+		case r.Error != nil:
+			return r.Error
+		case r.ID != c.next:
+			return fmt.Errorf("got answer %d to request %d", r.ID, c.next)
+		case r.Confirm != nil:
+			if !answer(*r.Confirm) {
+				return ErrDeclined
+			}
+			line["confirm"] = r.Confirm.Key
+			continue
+		case ok == nil:
+			return nil
+		}
+		return json.Unmarshal(r.OK, ok)
+	}
+}
+
+// Look returns the whole state of something that can be watched, once. all
+// receives its rows. The connection can't be used for anything else afterwards.
+func (c *Client) Look(watch string, fields, all any) (more bool, err error) {
+	line, err := toMap(fields)
+	if err != nil {
+		return false, err
+	}
+	line["watch"] = watch
+	var r struct {
+		Watched
+		Error *Error `json:"error"`
+	}
+	if err := c.request(line, &r); err != nil {
+		return false, err
+	}
+	if r.Error != nil {
+		return false, r.Error
+	}
+	b, err := json.Marshal(r.All)
+	if err != nil {
+		return false, err
+	}
+	return r.More, json.Unmarshal(b, all)
+}
+
+func (c *Client) request(line map[string]any, answer any) error {
 	c.next++
 	line["id"] = c.next
-	line["do"] = do
 	c.conn.SetDeadline(time.Now().Add(c.Patience))
 	if err := c.send(line); err != nil {
 		return err
 	}
-	var r Reply
-	if err := c.receive(&r); err != nil {
-		return err
-	}
-	switch {
-	case r.Error != nil:
-		return r.Error
-	case r.ID != c.next:
-		return fmt.Errorf("got answer %d to request %d", r.ID, c.next)
-	case ok == nil:
-		return nil
-	}
-	return json.Unmarshal(r.OK, ok)
+	return c.receive(answer)
 }
 
 func (c *Client) send(v any) error {

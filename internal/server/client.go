@@ -25,6 +25,8 @@ const (
 	atOnce = 16
 )
 
+var errNotAllowed = &protocol.Error{Kind: protocol.NotAllowed, Text: "This program isn't allowed to ask for that"}
+
 var errTooLong = &protocol.Error{Kind: protocol.TooLarge, Text: "The line is longer than 4 MB"}
 
 type client struct {
@@ -32,7 +34,8 @@ type client struct {
 	conn   net.Conn
 	access Access
 
-	writing sync.Mutex
+	questions questions
+	writing   sync.Mutex
 }
 
 func newClient(s *Server, conn net.Conn) *client {
@@ -59,10 +62,25 @@ func (c *client) run(ctx context.Context) {
 	var running sync.WaitGroup
 	defer running.Wait()
 	free := make(chan struct{}, atOnce)
+	watching, stopWatching := context.WithCancel(ctx)
+	defer stopWatching()
+	watches := 0
 	for lines.Scan() {
 		request, err := parse(lines.Bytes())
 		if err != nil {
 			c.answer(request, nil, err)
+			continue
+		}
+		if request.watch != "" {
+			if watches++; watches > maxWatches {
+				c.answer(request, nil, &protocol.Error{Kind: protocol.TooLarge, Text: "This program watches too many things at once"})
+				continue
+			}
+			running.Add(1)
+			logs.Go(func() {
+				defer running.Done()
+				c.runWatch(watching, request)
+			})
 			continue
 		}
 		free <- struct{}{}
@@ -119,13 +137,22 @@ func (c *client) do(ctx context.Context, e envelope) (any, error) {
 		return nil, &protocol.Error{Kind: protocol.UnknownRequest, Text: "Pigeon doesn't know this request"}
 	}
 	if r.Access > c.access {
-		return nil, &protocol.Error{Kind: protocol.NotAllowed, Text: "This program isn't allowed to ask for that"}
+		return nil, errNotAllowed
+	}
+	ctx, err := c.questions.begin(ctx, e)
+	if err != nil {
+		return nil, err
 	}
 	return r.handle(ctx, e.fields)
 }
 
 // answer sends the result of a request.
 func (c *client) answer(to envelope, ok any, err error) {
+	var q asked
+	if errors.As(err, &q) {
+		c.send(protocol.Reply{ID: to.id, Confirm: &q.Confirm})
+		return
+	}
 	if err != nil {
 		var known *protocol.Error
 		if !errors.As(err, &known) {

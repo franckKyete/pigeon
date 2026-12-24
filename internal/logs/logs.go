@@ -26,6 +26,10 @@ type Attr struct{ a slog.Attr }
 // a kind of request. It must never come from outside.
 func OwnName(name string) Attr { return Attr{slog.String("name", name)} }
 
+// Account names an account by its random number. Only pigeon status shows which
+// one it is.
+func Account(id int64) Attr { return Attr{slog.Int64("account", id)} }
+
 // Count is how many of something there are.
 func Count(what constant, n int) Attr { return Attr{slog.Int(string(what), n)} }
 

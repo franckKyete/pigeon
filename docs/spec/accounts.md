@@ -13,6 +13,9 @@
 
 - In a short form in the panel, or with the `pigeon` command. Pigeon tests the details before saving anything.
 - **Server settings** come from what the mail domain itself publishes. If there is nothing, you type them. No third-party service is asked.
+  Pigeon shows what it found and waits for your yes, because these entries can be forged. A script has to name the servers itself.
+- **Which server:** `imap.example.org` or `imap.example.org:993`. With `starttls://` in front, encryption starts after connecting. Ports 143 and 587 mean that by themselves.
+- **By command:** `pigeon account add` asks for what is missing. Settings can also be given as `setting=value`, but never a password.
 - **Missing folders:** pigeon looks for Archive, Trash and Sent, and creates missing ones ([mail](mail.md)). Until M3 it only looks.
 - **Main account:** the first one added. A new email comes from it when nothing else decides ([writing](writing.md)).
 - **App passwords blocked** (common for organisation accounts): pigeon explains that this account can't be used yet.
