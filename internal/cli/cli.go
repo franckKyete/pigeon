@@ -54,6 +54,7 @@ func commands() []command {
 	return []command{
 		accountCommand,
 		statusCommand,
+		configCommand,
 	}
 }
 

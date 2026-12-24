@@ -10,6 +10,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/paths"
+	"github.com/franckKyete/pigeon/internal/prefs"
 	"github.com/franckKyete/pigeon/internal/provider"
 	"github.com/franckKyete/pigeon/internal/provider/imap"
 	"github.com/franckKyete/pigeon/internal/server"
@@ -24,6 +25,7 @@ var providers = []provider.Provider{imap.Provider{}}
 type Daemon struct {
 	started time.Time
 	data    data
+	prefs   *preferences
 }
 
 // Run is the whole life of the daemon. It ends when ctx does.
@@ -37,7 +39,8 @@ func Run(ctx context.Context, p paths.Paths) error {
 	}
 	defer lock.Close()
 
-	d := &Daemon{started: time.Now()}
+	d := &Daemon{started: time.Now(), prefs: newPreferences()}
+	d.prefs.load(ctx, p.Preferences())
 	s, err := server.Listen(p.Socket(), version.String(), d.requests(), d.watches())
 	if err != nil {
 		return err
@@ -59,10 +62,21 @@ func Run(ctx context.Context, p paths.Paths) error {
 
 // work is everything the daemon does by itself, beside answering clients.
 func (d *Daemon) work(ctx context.Context, p paths.Paths) {
-	if d.data.open(ctx, p, &keyring.Keyring{}) == nil {
+	defer d.data.close()
+
+	watching := make(chan struct{})
+	logs.Go(func() {
+		defer close(watching)
+		file := p.Preferences()
+		prefs.Watch(ctx, file, func() { d.prefs.load(ctx, file) })
+	})
+	defer func() { <-watching }() // it writes to the data
+
+	o := d.data.open(ctx, p, &keyring.Keyring{})
+	if o == nil {
 		return
 	}
-	defer d.data.close()
+	d.prefs.opened(ctx, o.store)
 	<-ctx.Done()
 }
 

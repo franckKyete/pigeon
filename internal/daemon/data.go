@@ -102,6 +102,9 @@ func (d *data) set(o *opened, why error) bool {
 func (d *data) close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.opened == nil {
+		return // it never opened
+	}
 	if err := d.opened.store.Close(); err != nil {
 		logs.Warn("closing the data failed", logs.Err(err))
 	}

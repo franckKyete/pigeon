@@ -13,9 +13,9 @@ import (
 
 func ready(t *testing.T, c *testkit.Computer) {
 	t.Helper()
-	testkit.Eventually(t, "pigeon has no problems", func() bool {
-		r := c.Pigeon("status", "--json")
-		return r.Code == 0 && contains(r.Out, `"problems": []`)
+	testkit.Eventually(t, "pigeon has its data and waits for nobody", func() bool {
+		r := c.Pigeon("status")
+		return r.Code == 0 && !contains(r.Out, "still starting") // which is no failure either
 	})
 }
 

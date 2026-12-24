@@ -17,6 +17,8 @@ check:
 test: check
 	go test -short ./...
 
-# Everything automatic. Needs dbus-daemon, and a C compiler for the race detector.
+# Everything automatic. Needs dbus-daemon and dovecot, and a C compiler for the
+# race detector. Nothing is cached, because Go doesn't see that some tests build
+# the programs themselves.
 test-all: check
-	go test -race -timeout 20m ./...
+	go test -race -count=1 -timeout 20m ./...
