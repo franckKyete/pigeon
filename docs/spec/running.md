@@ -229,7 +229,8 @@ If the cache is downloaded again, that counts as a first sync. Mail that arrived
 - **Crash messages:** log the kind of error and the stack, not the error's text, which can quote mail.
 - **Starting other programs:** `systemd-run --user --scope` with a fixed `--description`. Without one, systemd uses the whole command as the description, which would put account names, Message-IDs and links in the journal.
 - **Panel output:** Quickshell keeps its own log in the runtime folder. Don't copy it to the journal, only that the panel stopped and its exit code. The panel must never print mail.
-- **Panel files:** turn off Quickshell's reloading on file changes, which is on by default.
+- **Panel files:** turn off Quickshell's reloading on file changes, which is on by default: start it with `QS_DISABLE_FILE_WATCHER=1`.
+- **Panel crashes:** start Quickshell with `QS_DISABLE_CRASH_HANDLER=1`, so that a crash ends the process and only pigeon restarts it. Otherwise Quickshell restarts itself under the same process number, opens its own crash window and keeps a report in `~/.cache/quickshell/crashes`. Set it in the environment: a `//@ pragma Env` line in the panel's file comes too late ([test](https://github.com/franckKyete/pigeon/issues/33)). It needs Quickshell 0.3.0 or newer.
 - **Keyring entries** are labelled with the account's random number, not its address.
 - **Database copy:** `VACUUM INTO` with the encrypted file system and the same key. The upgrade and its version number go in one transaction.
 - **Starting twice:** hold a lock on a file in the runtime folder. An existing socket proves nothing after a crash.

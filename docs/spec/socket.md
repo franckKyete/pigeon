@@ -143,7 +143,7 @@ They never travel through the socket. The daemon puts them in its private folder
 ## Notes for the build
 
 - **Socket:** `$XDG_RUNTIME_DIR/pigeon/socket`, mode 0600, in a folder with mode 0700. Check the user of every connection as well.
-- **Recognising the panel:** compare the process number from `SO_PEERCRED` with the child that pigeon started. Pigeon learns of the child's end itself, so the number can't be reused meanwhile. The panel must connect from that same process: a starting script has to use `exec`.
+- **Recognising the panel:** compare the process number from `SO_PEERCRED` with the child that pigeon started. Pigeon learns of the child's end itself, so the number can't be reused meanwhile. For that, Quickshell's own crash handling has to be off ([running](running.md)). The panel must connect from that same process: a starting script has to use `exec`.
 - **IDs are text.** JavaScript rounds large numbers, as the test below shows. Times are milliseconds since 1970, which fit. IDs mean nothing to clients and may change after the cache is cleared.
 - **Sorting:** rows carry an `order` text, so the panel sorts Inbox and Snoozed the same way.
 - **Line length:** at most 4 MB towards the daemon. The daemon stays below 1 MB: a message's text comes in parts of 200 kB ([reading](reading.md)).
