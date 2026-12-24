@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Package server listens on pigeon's local socket and hands requests to the
+// daemon. It knows the format, but not what the requests mean.
+package server
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"sync"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/franckKyete/pigeon/internal/logs"
+)
+
+// Server answers clients on one socket.
+type Server struct {
+	version  string
+	requests map[string]Request
+	listener *net.UnixListener
+}
+
+// Listen opens the socket. Only the holder of pigeon's lock may call it, because
+// it replaces a socket that a crash left behind.
+func Listen(socket, version string, requests []Request) (*Server, error) {
+	t, err := table(requests)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	// The folder is private already, so nobody could connect before this.
+	if err := os.Chmod(socket, 0o600); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return &Server{version: version, requests: t, listener: l}, nil
+}
+
+// Serve answers clients until ctx ends, then disconnects them and removes the
+// socket.
+func (s *Server) Serve(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	context.AfterFunc(ctx, func() { s.listener.Close() })
+
+	var clients sync.WaitGroup
+	defer clients.Wait()
+	for {
+		conn, err := s.listener.AcceptUnix()
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			cancel()
+			return err
+		}
+		if !sameUser(conn) {
+			logs.Warn("refused a connection from another user")
+			conn.Close()
+			continue
+		}
+		clients.Add(1)
+		logs.Go(func() {
+			defer clients.Done()
+			newClient(s, conn).run(ctx)
+		})
+	}
+}
+
+func sameUser(conn *net.UnixConn) bool {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var cred *unix.Ucred
+	var credErr error
+	err = raw.Control(func(fd uintptr) {
+		cred, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	})
+	return err == nil && credErr == nil && int(cred.Uid) == os.Getuid()
+}

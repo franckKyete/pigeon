@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+
+	"github.com/franckKyete/pigeon/internal/protocol"
+	"github.com/franckKyete/pigeon/internal/version"
+)
+
+var statusCommand = command{
+	name:  "status",
+	usage: "[--json]",
+	about: "Shows versions and problems",
+	run:   runStatus,
+}
+
+// statusJSON is what scripts get.
+type statusJSON struct {
+	Running bool             `json:"running"`
+	Reason  string           `json:"reason,omitempty"` // why it isn't running, if known
+	Command string           `json:"command_version"`
+	Restart bool             `json:"restart_needed"`
+	Daemon  *protocol.Status `json:"daemon,omitempty"`
+}
+
+func runStatus(e *env, args []string) error {
+	var asJSON bool
+	rest, err := e.parseFlags("status", args, func(f *flag.FlagSet) {
+		f.BoolVar(&asJSON, "json", false, "print JSON for scripts")
+	})
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return wrongUse("pigeon status takes no arguments")
+	}
+
+	s := statusJSON{Command: version.String()}
+	err = s.ask()
+	var stopped notRunning
+	if errors.As(err, &stopped) {
+		if stopped.crashed {
+			s.Reason = "crashed"
+		}
+		err = &coded{exitNotRunning, stopped.Error()}
+	} else if err != nil {
+		return err
+	}
+	if asJSON {
+		b, jsonErr := json.MarshalIndent(s, "", "  ")
+		if jsonErr != nil {
+			return jsonErr
+		}
+		fmt.Fprintln(e.out, string(b))
+	} else if s.Running {
+		s.print(e)
+	}
+	if err != nil {
+		return err
+	}
+	return s.outcome()
+}
+
+// ask fills in what the daemon says.
+func (s *statusJSON) ask() error {
+	c, err := dial()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	s.Running = true
+	s.Restart = c.Daemon.Version != s.Command
+	if s.Restart {
+		// Another version may answer in another way, so its version is all we show.
+		s.Daemon = &protocol.Status{Version: c.Daemon.Version, Format: *c.Daemon.Hello, Problems: []protocol.Problem{}}
+		return nil
+	}
+	if c.Daemon.Error != nil {
+		return c.Daemon.Error
+	}
+	s.Daemon = &protocol.Status{}
+	return c.Ask("status", nil, s.Daemon)
+}
+
+func (s *statusJSON) print(e *env) {
+	fmt.Fprintf(e.out, "Pigeon is running, version %s\n", s.Daemon.Version)
+	if s.Restart {
+		fmt.Fprintf(e.out, "This command has version %s\n", s.Command)
+	}
+	for _, p := range s.Daemon.Problems {
+		fmt.Fprintln(e.out, p.Text)
+	}
+}
+
+// outcome turns what was found into the exit code.
+func (s *statusJSON) outcome() error {
+	if s.Restart {
+		return &coded{exitNeedsYou, updateHint}
+	}
+	for _, p := range s.Daemon.Problems {
+		if p.NeedsYou {
+			return &coded{code: exitNeedsYou}
+		}
+	}
+	return nil
+}

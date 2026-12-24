@@ -4,7 +4,18 @@ A small message daemon for Linux desktops. It sits in the tray, tells you when n
 
 Email comes first. Slack and other messaging apps are planned.
 
-**Status: planned, not built yet.** See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, [docs/spec](docs/spec) for the rules of each area, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
+**Status: being built.** Nothing here is ready for daily use yet. See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, [docs/spec](docs/spec) for the rules of each area, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
+
+## Building and testing
+
+Pigeon needs Go 1.27 and nothing else to build. `make build` puts `pigeond` and `pigeon` in `bin/`.
+
+| Command | Runs | Needs |
+|---|---|---|
+| `make test` | The quick tests | Nothing else |
+| `make test-all` | Everything automatic | `dbus` |
+
+`make test-all` starts its own servers and its own D-Bus, and never touches your desktop or your mail. Run it as an ordinary user.
 
 ## Licence
 
