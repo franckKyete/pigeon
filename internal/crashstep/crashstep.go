@@ -23,6 +23,12 @@ const (
 	StateOpened  Step = "local-only data is ready, the cache isn't"
 	StorageReady Step = "both databases are ready"
 	LogSetAside  Step = "the log of an unreadable database is set aside, the database isn't"
+
+	AccountNoted    Step = "a new account is noted, its password isn't saved"
+	AccountSecret   Step = "a new account's password is saved, the account isn't ready"
+	AccountPassword Step = "an account's new password is saved, its settings aren't"
+	AccountLeaving  Step = "an account is marked for removal"
+	AccountUnlocked Step = "a removed account's password is gone, the account isn't"
 )
 
 // FirstStart lists the steps of the first start in their order.
@@ -30,3 +36,9 @@ var FirstStart = []Step{KeyMade, KeySaved, FileMade, SchemaMade, StateOpened, St
 
 // LostKey lists the steps of a start after the key was lost.
 var LostKey = []Step{KeyMade, KeySaved, LogSetAside, FileMade, SchemaMade, StateOpened, StorageReady}
+
+// AddAccount and RemoveAccount list the steps of managing accounts.
+var (
+	AddAccount    = []Step{AccountNoted, AccountSecret}
+	RemoveAccount = []Step{AccountLeaving, AccountUnlocked}
+)

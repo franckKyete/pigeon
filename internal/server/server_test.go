@@ -10,11 +10,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/franckKyete/pigeon/internal/protocol"
+	"github.com/franckKyete/pigeon/internal/signal"
 )
 
 type echoFields struct {
@@ -28,11 +31,52 @@ func testRequests() []Request {
 		Define("huge", Command, func(context.Context, NoFields) (any, error) {
 			return strings.Repeat("x", protocol.MaxReply), nil
 		}),
+		Define("risky", Command, func(ctx context.Context, f echoFields) (any, error) {
+			for _, question := range []string{"Sure?", "Really?"} {
+				if err := Confirm(ctx, question+f.Word, "Yes"); err != nil {
+					return nil, err
+				}
+			}
+			return "done", nil
+		}),
 		Define("broken", Command, func(context.Context, NoFields) (any, error) {
 			return nil, errors.New("details that stay inside")
 		}),
 	}
 }
+
+// counter is something to watch in tests.
+type counter struct {
+	signal signal.Signal
+	mu     sync.Mutex
+	rows   []Row
+}
+
+func (c *counter) set(rows ...Row) {
+	c.mu.Lock()
+	c.rows = rows
+	c.mu.Unlock()
+	c.signal.Send()
+}
+
+func (c *counter) watch() Watch {
+	return DefineWatch("counter", Command, func(context.Context, NoFields) (Live, error) {
+		changed, stop := c.signal.Listen()
+		return Live{Changed: changed, Stop: stop, Read: func(context.Context) (Rows, error) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return Rows{List: c.rows}, nil
+		}}, nil
+	})
+}
+
+func row(id string, n int) Row {
+	return Row{id, map[string]any{"id": id, "n": n}}
+}
+
+var testCounter counter
+
+func testWatches() []Watch { return []Watch{testCounter.watch()} }
 
 func start(t *testing.T) string {
 	t.Helper()
@@ -41,7 +85,7 @@ func start(t *testing.T) string {
 		t.Fatal(err)
 	}
 	socket := filepath.Join(dir, "socket")
-	s, err := Listen(socket, "test", testRequests())
+	s, err := Listen(socket, "test", testRequests(), testWatches())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +194,63 @@ func TestRequests(t *testing.T) {
 	}
 }
 
+func hello(t *testing.T) raw {
+	r := open(t, start(t))
+	r.say(`{"hello":0,"version":"test"}`)
+	r.hear()
+	return r
+}
+
+var keyPattern = regexp.MustCompile(`"key":"(\w+)"`)
+
+func TestQuestions(t *testing.T) {
+	r := hello(t)
+	ask := func(request, want string) (key string) {
+		t.Helper()
+		r.say(request)
+		got := r.hear()
+		if !strings.Contains(got, want) {
+			t.Fatalf("%s: got %s, want %s", request, got, want)
+		}
+		if m := keyPattern.FindStringSubmatch(got); m != nil {
+			return m[1]
+		}
+		return ""
+	}
+	first := ask(`{"id":1,"do":"risky","word":"a"}`, "Sure?a")
+	ask(`{"id":2,"do":"risky","word":"b","confirm":"`+first+`"}`, `"changed"`)
+	second := ask(`{"id":3,"do":"risky","word":"a","confirm":"`+first+`"}`, "Really?a")
+	ask(`{"id":4,"do":"risky","word":"a","confirm":"`+first+`"}`, `"changed"`)
+	ask(`{"id":5,"do":"risky","word":"a","confirm":"`+second+`"}`, `"ok":"done"`)
+	ask(`{"id":6,"do":"risky","word":"a","confirm":"`+second+`"}`, `"changed"`)
+	ask(`{"id":7,"do":"risky","word":"a","confirm":"made up"}`, `"changed"`)
+	ask(`{"id":8,"do":"risky","word":"a"}`, "Sure?a")
+}
+
+func TestWatching(t *testing.T) {
+	testCounter.set(row("a", 1), row("b", 1))
+	r := hello(t)
+	expect := func(want string) {
+		t.Helper()
+		if got := r.hear(); got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+	r.say(`{"id":7,"watch":"nothing"}`)
+	if got := r.hear(); !strings.Contains(got, `"unknown_request"`) {
+		t.Error(got)
+	}
+	r.say(`{"id":8,"watch":"counter"}`)
+	expect(`{"watch":8,"all":[{"id":"a","n":1},{"id":"b","n":1}]}`)
+	testCounter.set(row("a", 1), row("b", 1)) // nothing to say about this one
+	testCounter.set(row("c", 3), row("a", 2))
+	expect(`{"watch":8,"set":[{"id":"c","n":3},{"id":"a","n":2}],"remove":["b"]}`)
+	testCounter.set()
+	expect(`{"watch":8,"remove":["c","a"]}`)
+	r.say(`{"id":9,"watch":"counter"}`)
+	expect(`{"watch":9,"all":[]}`)
+}
+
 func TestTooLongLine(t *testing.T) {
 	r := open(t, start(t))
 	r.say(`{"hello":0,"version":"test"}`)
@@ -179,7 +280,7 @@ func TestLongestLineIsAccepted(t *testing.T) {
 func TestStoppingRemovesTheSocket(t *testing.T) {
 	for range 50 {
 		socket := filepath.Join(t.TempDir(), "s")
-		s, err := Listen(socket, "test", testRequests())
+		s, err := Listen(socket, "test", testRequests(), testWatches())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,7 +312,7 @@ func TestSocketIsPrivateAndReplaced(t *testing.T) {
 	old.SetUnlinkOnClose(false)
 	old.Close()
 
-	s, err := Listen(socket, "test", testRequests())
+	s, err := Listen(socket, "test", testRequests(), testWatches())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +341,7 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(`{"id":1e3,"do":null}`))
 	f.Fuzz(func(t *testing.T, line []byte) {
 		e, err := parse(line)
-		if err == nil && (e.do == "" || !json.Valid(e.fields)) {
+		if err == nil && ((e.do == "") == (e.watch == "") || !json.Valid(e.fields)) {
 			t.Errorf("accepted %q", line)
 		}
 	})

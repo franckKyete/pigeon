@@ -67,12 +67,14 @@ func decodeStrict(raw []byte, into any) error {
 
 // envelope is what every request has in common.
 type envelope struct {
-	id     int64
-	do     string
-	fields []byte // the rest
+	id      int64
+	do      string // or
+	watch   string
+	confirm string // the key of an answered question
+	fields  []byte // the rest
 }
 
-var errNotRequest = &protocol.Error{Kind: protocol.BadRequest, Text: `A request is one line of JSON with a whole number "id" and a text "do"`}
+var errNotRequest = &protocol.Error{Kind: protocol.BadRequest, Text: `A request is one line of JSON with a whole number "id" and a text "do" or "watch"`}
 
 func parse(line []byte) (envelope, error) {
 	var e envelope
@@ -80,27 +82,40 @@ func parse(line []byte) (envelope, error) {
 	if json.Unmarshal(line, &all) != nil {
 		return e, errNotRequest
 	}
-	if all["id"].Kind() != '0' || json.Unmarshal(all["id"], &e.id) != nil || json.Unmarshal(all["do"], &e.do) != nil || e.do == "" {
+	if all["id"].Kind() != '0' || json.Unmarshal(all["id"], &e.id) != nil {
 		return e, errNotRequest
 	}
 	delete(all, "id")
-	delete(all, "do")
-	fields, err := json.Marshal(all)
+	for name, into := range map[string]*string{"do": &e.do, "watch": &e.watch, "confirm": &e.confirm} {
+		if v, ok := all[name]; ok && (json.Unmarshal(v, into) != nil || *into == "") {
+			return e, errNotRequest
+		}
+		delete(all, name)
+	}
+	if (e.do == "") == (e.watch == "") {
+		return e, errNotRequest
+	}
+	// In a fixed order, so that the same request is recognised after a question.
+	fields, err := json.Marshal(all, json.Deterministic(true))
 	e.fields = fields
 	return e, err
 }
 
-// table holds the requests by name.
-func table(requests []Request) (map[string]Request, error) {
-	t := make(map[string]Request, len(requests))
-	for _, r := range requests {
-		if r.Access < Command || r.Access > Panel {
-			return nil, fmt.Errorf("request %q has no access level", r.Name)
+func (r Request) key() (string, Access) { return r.Name, r.Access }
+func (w Watch) key() (string, Access)   { return w.Name, w.Access }
+
+// table holds requests or watches by name.
+func table[T interface{ key() (string, Access) }](list []T) (map[string]T, error) {
+	t := make(map[string]T, len(list))
+	for _, r := range list {
+		name, access := r.key()
+		if access < Command || access > Panel {
+			return nil, fmt.Errorf("%q has no access level", name)
 		}
-		if _, twice := t[r.Name]; twice || r.Name == "" {
-			return nil, fmt.Errorf("request name %q is empty or used twice", r.Name)
+		if _, twice := t[name]; twice || name == "" {
+			return nil, fmt.Errorf("the name %q is empty or used twice", name)
 		}
-		t[r.Name] = r
+		t[name] = r
 	}
 	return t, nil
 }

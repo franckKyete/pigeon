@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package testkit
+
+import (
+	"bytes"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"text/template"
+	"time"
+)
+
+// Password opens every mailbox on the test servers.
+const Password = stem + "password"
+
+// Dovecot is a real mail server for one test. Every user name exists, and gets a
+// mailbox of its own.
+type Dovecot struct {
+	// TLS starts encrypted, Plain doesn't and offers to upgrade.
+	TLS, Plain string // host:port
+
+	dir string
+}
+
+// DovecotOptions change how the server behaves.
+type DovecotOptions struct {
+	// Certificate is needed unless NoTLS is set.
+	Certificate Certificate
+	NoTLS       bool
+}
+
+var dovecotConfig = template.Must(template.New("").Parse(`
+dovecot_config_version = 2.4.0
+dovecot_storage_version = 2.4.0
+base_dir = {{.Dir}}/run
+state_dir = {{.Dir}}/state
+log_path = {{.Dir}}/log
+protocols = imap
+default_login_user = {{.User}}
+default_internal_user = {{.User}}
+default_internal_group = {{.Group}}
+auth_allow_cleartext = yes
+auth_failure_delay = 0
+{{if .NoTLS}}
+ssl = no
+{{else}}
+ssl = yes
+ssl_server_cert_file = {{.Certificate.CertFile}}
+ssl_server_key_file = {{.Certificate.KeyFile}}
+{{end}}
+mail_driver = maildir
+mail_path = {{.Dir}}/mail/%{user}
+mail_max_userip_connections = 100
+passdb static {
+  password = {{.Password}}
+}
+userdb static {
+  fields {
+    uid = {{.User}}
+    gid = {{.Group}}
+    home = {{.Dir}}/mail/%{user}
+  }
+}
+service anvil {
+  chroot =
+}
+service imap-login {
+  chroot =
+  inet_listener imap {
+    listen = 127.0.0.1
+    port = {{.PlainPort}}
+  }
+  inet_listener imaps {
+    listen = 127.0.0.1
+    port = {{.TLSPort}}
+  }
+}
+`))
+
+// StartDovecot runs a server as an ordinary user, on ports of its own.
+func StartDovecot(t testing.TB, o DovecotOptions) *Dovecot {
+	t.Helper()
+	Full(t)
+	if os.Getuid() == 0 {
+		t.Fatal("Dovecot doesn't run as root. Run the tests as an ordinary user")
+	}
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := user.LookupGroupId(me.Gid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp("", "pigeon-dovecot-") // socket paths have to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	for _, sub := range []string{"run", "state", "mail"} {
+		if err := os.Mkdir(filepath.Join(dir, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain, encrypted := FreePort(t), FreePort(t)
+	d := &Dovecot{TLS: local(encrypted), Plain: local(plain), dir: dir}
+	var config bytes.Buffer
+	err = dovecotConfig.Execute(&config, map[string]any{
+		"Dir": dir, "User": me.Username, "Group": group.Name, "Password": Password,
+		"NoTLS": o.NoTLS, "Certificate": o.Certificate, "PlainPort": plain, "TLSPort": encrypted,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "dovecot.conf")
+	if err := os.WriteFile(file, config.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("dovecot", "-F", "-c", file)
+	var out syncBuffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting Dovecot: %v", err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Signal(syscall.SIGTERM)
+		cmd.Wait()
+		if t.Failed() {
+			log, _ := os.ReadFile(filepath.Join(dir, "log"))
+			t.Logf("log of Dovecot:\n%s%s", out.String(), log)
+		}
+	})
+	Eventually(t, "Dovecot answers", func() bool { return answers(d.Plain) })
+	return d
+}
+
+// SignInTries is how many clients have tried to sign in, with any result.
+func (d *Dovecot) SignInTries() int {
+	log, _ := os.ReadFile(filepath.Join(d.dir, "log"))
+	return bytes.Count(log, []byte("method="))
+}
+
+func answers(address string) bool {
+	c, err := net.DialTimeout("tcp", address, time.Second)
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	c.SetReadDeadline(time.Now().Add(time.Second))
+	b := make([]byte, 4)
+	n, _ := c.Read(b)
+	return n == 4
+}
+
+func local(port int) string { return fmt.Sprintf("127.0.0.1:%d", port) }
+
+// FreePort returns a port that nothing listens on.
+func FreePort(t testing.TB) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// SilentServer accepts connections and never says anything.
+func SilentServer(t testing.TB) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { c.Close() })
+		}
+	}()
+	return l.Addr().String()
+}

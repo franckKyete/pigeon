@@ -21,13 +21,18 @@ import (
 type Server struct {
 	version  string
 	requests map[string]Request
+	watches  map[string]Watch
 	listener *net.UnixListener
 }
 
 // Listen opens the socket. Only the holder of pigeon's lock may call it, because
 // it replaces a socket that a crash left behind.
-func Listen(socket, version string, requests []Request) (*Server, error) {
-	t, err := table(requests)
+func Listen(socket, version string, requests []Request, watches []Watch) (*Server, error) {
+	r, err := table(requests)
+	if err != nil {
+		return nil, err
+	}
+	w, err := table(watches)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +48,7 @@ func Listen(socket, version string, requests []Request) (*Server, error) {
 		l.Close()
 		return nil, err
 	}
-	return &Server{version: version, requests: t, listener: l}, nil
+	return &Server{version: version, requests: r, watches: w, listener: l}, nil
 }
 
 // Serve answers clients until ctx ends, then disconnects them and removes the

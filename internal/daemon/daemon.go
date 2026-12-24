@@ -11,9 +11,15 @@ import (
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/prefs"
+	"github.com/franckKyete/pigeon/internal/provider"
+	"github.com/franckKyete/pigeon/internal/provider/imap"
 	"github.com/franckKyete/pigeon/internal/server"
 	"github.com/franckKyete/pigeon/internal/version"
 )
+
+// providers are the services pigeon can talk to. New accounts try the first one,
+// which names another if that fits better.
+var providers = []provider.Provider{imap.Provider{}}
 
 // Daemon is one running pigeond.
 type Daemon struct {
@@ -35,7 +41,7 @@ func Run(ctx context.Context, p paths.Paths) error {
 
 	d := &Daemon{started: time.Now(), prefs: newPreferences()}
 	d.prefs.load(ctx, p.Preferences())
-	s, err := server.Listen(p.Socket(), version.String(), d.requests())
+	s, err := server.Listen(p.Socket(), version.String(), d.requests(), d.watches())
 	if err != nil {
 		return err
 	}
@@ -66,11 +72,11 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 	})
 	defer func() { <-watching }() // it writes to the data
 
-	store := d.data.open(ctx, p, &keyring.Keyring{})
-	if store == nil {
+	o := d.data.open(ctx, p, &keyring.Keyring{})
+	if o == nil {
 		return
 	}
-	d.prefs.opened(ctx, store)
+	d.prefs.opened(ctx, o.store)
 	<-ctx.Done()
 }
 
@@ -79,5 +85,18 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 func (d *Daemon) requests() []server.Request {
 	return []server.Request{
 		d.statusRequest(),
+		d.accountFormRequest(),
+		d.accountCheckRequest(),
+		d.accountAddRequest(),
+		d.accountSetRequest(),
+		d.accountMainRequest(),
+		d.accountRemoveRequest(),
+	}
+}
+
+// watches lists everything clients can keep an eye on.
+func (d *Daemon) watches() []server.Watch {
+	return []server.Watch{
+		d.accountsWatch(),
 	}
 }

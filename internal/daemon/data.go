@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/franckKyete/pigeon/internal/accounts"
 	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/paths"
@@ -24,32 +25,38 @@ const askAgain = 10 * time.Minute
 // data is the storage, or the reason why it isn't open. The zero value is still
 // opening.
 type data struct {
-	mu    sync.Mutex
-	store *storage.Storage
-	why   error
+	mu     sync.Mutex
+	opened *opened
+	why    error
+}
+
+// opened is what works once the storage is open.
+type opened struct {
+	store    *storage.Storage
+	accounts *accounts.Manager
 }
 
 // ring is what data needs from the keyring.
 type ring interface {
-	storage.Secrets
+	accounts.Keyring
 	AskToUnlock(ctx context.Context) error
 }
 
 // open waits until the storage can be opened. It returns nil if ctx ends first.
-func (d *data) open(ctx context.Context, p paths.Paths, k ring) *storage.Storage {
+func (d *data) open(ctx context.Context, p paths.Paths, k ring) *opened {
 	asked := false
 	for {
-		store, err := storage.Open(ctx, p, k)
+		o, err := tryOpen(ctx, p, k)
 		if ctx.Err() != nil {
-			if store != nil {
-				store.Close()
+			if o != nil {
+				o.store.Close()
 			}
 			return nil
 		}
-		if d.set(store, err) {
+		if d.set(o, err) {
 			if err == nil {
 				logs.Info("the data is open")
-				return store
+				return o
 			}
 			logs.Warn("the data can't be opened yet", logs.Err(err))
 		}
@@ -70,34 +77,47 @@ func (d *data) open(ctx context.Context, p paths.Paths, k ring) *storage.Storage
 	}
 }
 
+func tryOpen(ctx context.Context, p paths.Paths, k ring) (*opened, error) {
+	store, err := storage.Open(ctx, p, k)
+	if err != nil {
+		return nil, err
+	}
+	m, err := accounts.New(ctx, store, k, providers)
+	if err != nil {
+		store.Close()
+		return nil, err
+	}
+	return &opened{store, m}, nil
+}
+
 // set remembers the outcome of a try, and says whether it is a new one.
-func (d *data) set(store *storage.Storage, why error) bool {
+func (d *data) set(o *opened, why error) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	changed := store != nil || d.why == nil || logs.KindOf(d.why) != logs.KindOf(why)
-	d.store, d.why = store, why
+	changed := o != nil || d.why == nil || logs.KindOf(d.why) != logs.KindOf(why)
+	d.opened, d.why = o, why
 	return changed
 }
 
 func (d *data) close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.store == nil {
+	if d.opened == nil {
 		return // it never opened
 	}
-	if err := d.store.Close(); err != nil {
+	if err := d.opened.store.Close(); err != nil {
 		logs.Warn("closing the data failed", logs.Err(err))
 	}
-	d.store = nil
+	d.opened = nil
 }
 
-// get returns the open storage, or an answer for the client that explains why
+// get returns the open data, or an answer for the client that explains why
 // there is none.
-func (d *data) get() (*storage.Storage, error) {
+func (d *data) get() (*opened, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.store != nil {
-		return d.store, nil
+	if d.opened != nil {
+		return d.opened, nil
 	}
 	return nil, &protocol.Error{Kind: protocol.Locked, Text: closedText(d.why)}
 }
@@ -121,12 +141,12 @@ func closedText(why error) string {
 // problems says what is wrong with the storage.
 func (d *data) problems(ctx context.Context) ([]protocol.Problem, error) {
 	d.mu.Lock()
-	store, why := d.store, d.why
+	o, why := d.opened, d.why
 	d.mu.Unlock()
-	if store == nil {
+	if o == nil {
 		return []protocol.Problem{{Kind: "storage", Text: closedText(why), NeedsYou: why != nil}}, nil
 	}
-	lost, err := store.DataLost(ctx)
+	lost, err := o.store.DataLost(ctx)
 	if err != nil || !lost {
 		return nil, err
 	}

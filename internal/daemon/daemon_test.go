@@ -21,4 +21,9 @@ func TestEveryRequestHasAnAccessLevel(t *testing.T) {
 		}
 		names[r.Name] = true
 	}
+	for _, w := range (&Daemon{}).watches() {
+		if w.Access < server.Command || w.Access > server.Panel {
+			t.Errorf("watch %q has no access level", w.Name)
+		}
+	}
 }

@@ -152,7 +152,8 @@ Folders are recognised by the server's marks before their names, because names a
 - KeePassXC asks before a program may save or read entries. Pigeon was built for that by reading KeePassXC's source, and not tried with the real one.
 - The keyring is used through its D-Bus interface directly. `zalando/go-keyring` shows the unlock dialog at every try and has no time limits, so pigeon couldn't wait quietly with it.
 - Set `PRAGMA temp_store = memory`, as the library recommends.
-- **To check early:** speed, memory use, and full-text search with encryption on. Nothing was run for this ticket.
+- **Measured** ([#32](https://github.com/franckKyete/pigeon/issues/32)): encryption is fast enough. With 500 MB of text, the inbox list and a word search stay under 100 ms, also with a cold file cache. For that, the list needs its order and state stored with each conversation, and the search needs message numbers that sort by date.
+- Never run `VACUUM` with `temp_store = memory`: the library's memory limit ends the program.
 
 ## Search
 
