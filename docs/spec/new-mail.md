@@ -1,0 +1,147 @@
+# New mail and snooze
+
+**All new inbox mail notifies, through one popup that updates itself. The tray icon carries a number that drops to zero when the panel opens.** Pigeon can be paused, and stays silent during quiet hours.
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Which mail | Everything new in the inbox, newsletters included |
+| Popup text | Sender and subject |
+| Several emails | One popup that updates, for all accounts together |
+| Action | Open only. Mail is never changed from a popup |
+| Silence | Pause from the tray menu, plus a schedule of quiet hours |
+| After silence | One summary. Nothing if no new mail is left to report |
+| Number | On the tray icon, with an optional Waybar item |
+| Handled elsewhere | Mail read, archived, moved or deleted in another program stops counting |
+
+## What the number counts
+
+It counts messages, plus one for each conversation whose snooze time came.
+
+| Event | Number |
+|---|---|
+| A message arrives in the inbox while the panel is closed | +1 |
+| The same email again, for example moved away and back ([mail](mail.md)) | No change |
+| It arrives already read | No change, and no popup |
+| First sync of an account | No change, and no popup |
+| A snooze time comes | +1 for the conversation, even if all of it was read before |
+| A snooze ends because someone replied | +1 for the reply only |
+| **The panel opens**, in any way | Zero |
+| Mail arrives while the panel is open | No change and no popup. It appears in the list |
+| A counted message is read, or leaves the inbox, elsewhere | -1 |
+| A returned conversation leaves the inbox, or its last unread message is read, elsewhere | Its 1 is removed. If it was fully read when it returned, only leaving the inbox or opening the panel removes it |
+| Mail is read in the panel ([reading](reading.md)) | No change: opening the panel already cleared it |
+| A message is marked unread again, here or elsewhere | No change. *Unread* is not *new* |
+
+Your own messages, drafts, and folders other than the inbox never count or notify. Invitations, changes and cancellations ([invitations](invitations.md)) are treated like any other inbox mail.
+
+## The popup
+
+- **One email:** sender and subject. With more than one account set up, also the account's name.
+- **Several:** "3 new emails", then the newest senders and subjects, up to three, and "and 2 more". Accounts are mixed, newest first.
+- New mail is added while the popup is on screen. Once it has gone, the next email starts a fresh one.
+- **Open** shows the conversation, or the list if the popup covers several. If the conversation has left the inbox meanwhile, it shows the list.
+- Opening the panel closes the popup. Mail handled elsewhere is taken out of it.
+
+### Other popups
+
+None of them shows names or subjects. All but the one about another program stay until dismissed.
+
+| Popup | When | During pause or quiet hours |
+|---|---|---|
+| Sign-in refused ([accounts](accounts.md)) | Once per refusal | Waits, and appears only if still refused |
+| "An email was not sent" ([sending](sending.md)) | Something in the outbox needs you while the panel is closed. Answers and unsubscribe requests have their own words | Waits |
+| "Another program is sending an email" ([socket](socket.md)) | One of your own tools sends something while the panel is closed | Waits, then says how many were sent |
+| The panel doesn't start ([socket](socket.md)) | It failed 5 times in a minute | Shown at once |
+
+## Pause and quiet hours
+
+- **Pause:** for 1 hour, until 08:00 tomorrow, or until resumed. It survives a restart.
+- **Quiet hours:** off until set. Times per weekday, in local time, in the configuration.
+- Silence ends when neither applies. The summary covers what the number still counts, such as "12 new emails since 20:00". Opening the panel during the silence therefore leaves only later mail to report.
+- Returned snoozes wait too, because they follow the same rules as new mail.
+- Refused sign-in also waits, and is announced afterwards only if still refused. The icon and panel show it at once.
+- The desktop's own do-not-disturb mode is left to the desktop.
+
+## Tray icon
+
+| State | Icon |
+|---|---|
+| Nothing new | Plain |
+| New mail | Number, 1 to 9, then "9+" |
+| Paused or quiet hours | Silent mark, number still shown |
+| An account offline for over 1 minute ([mail](mail.md)) | Dimmed, number still shown |
+| Sign-in refused | Warning mark, which replaces the silent mark |
+
+The tooltip gives the exact number and the reason for any mark, but no senders or subjects.
+
+## Waybar
+
+A command prints one line of JSON at each change, so nothing is polled:
+
+```jsonc
+"custom/pigeon": {
+  "exec": "pigeon badge --follow",
+  "return-type": "json",
+  "hide-empty-text": true,
+  "restart-interval": 5,
+  "on-click": "pigeon toggle"
+}
+```
+
+It gives the exact number, the tooltip and a class for each state. It never contains mail text.
+
+## Privacy
+
+- Wayland's session-lock protocol tells the desktop to hide normal windows while locked, so popups should not show there. A desktop can make exceptions.
+- Pigeon can't reliably tell that the screen is being shared. Pause first, or use a desktop rule that hides notifications from sharing. Hyprland has one, `no_screen_share`.
+
+## Notes for the build
+
+- Keep a *new* mark per message and per returned snooze, stored with the local-only data ([mail](mail.md)). Number, popup and summary are all worked out from these marks.
+- Update the popup with the standard `replaces_id`. There is no standard grouping hint. Forget the ID when the popup closes or the notification service restarts.
+- Use the `default` action key, so clicking works where the service supports it. Services may ignore actions or show them in a menu.
+- Use normal urgency and the category `email.arrived`. Critical notifications should never expire.
+- **Escape sender and subject** when the service supports markup, and strip control characters. They are written by strangers.
+- `fyne.io/systray` can't set an attention status or overlay ([panel](panel.md)), so draw every state into the icon.
+- After sleep, sync first and then show one popup, so mail handled elsewhere isn't announced.
+- Changes made elsewhere may take up to 2 minutes to show, the interval of the full check ([mail](mail.md)).
+
+## Snooze
+
+**A snooze lives only in pigeon.** The server never changes, so the conversation stays in the inbox on every other device, and nothing is lost if this computer stays off.
+
+### What ends a snooze
+
+| Event | Result |
+|---|---|
+| Its time comes | Returns |
+| Someone else replies | Returns |
+| Its time passed while the computer was off or asleep | Returns when pigeon runs again, even without a network. Several at once give one notification |
+| It leaves the inbox on another device (archived, deleted or moved) | Cancelled; does not return |
+| It is joined with another conversation ([mail](mail.md)) | Ends, and the joined conversation is shown |
+| You reply to it yourself, or read it on another device | Nothing, it stays snoozed |
+
+### How it returns
+
+Like new mail: at the top of the list, marked "Snoozed", counted in the badge, with a notification.
+
+### In the panel
+
+- Only conversations in the inbox can be snoozed.
+- Times: later today (3 hours), tomorrow 08:00, next Monday 08:00, or a chosen date and time. The hours can be changed in the configuration.
+- A Snoozed view beside the folders shows each return time. From there you can open, reply, change the time or cancel.
+- Search also finds snoozed conversations.
+
+### Storage
+
+Snoozes are kept apart from the mail cache, so clearing the cache or reaching its size limit never loses one. They refer to messages by `Message-ID`, so the conversation is found again after a fresh download or a renumbered folder.
+
+### Notes for the build
+
+- Go's timers stop during sleep ([mail](mail.md)), so compare return times with the real clock, and check them on every wake.
+- After being offline, sync before sending the return notification if the network is there, so a conversation handled elsewhere is cancelled instead of announced.
+
+---
+Reasons, tests and sources: [#13](https://github.com/franckKyete/pigeon/issues/13), [#17](https://github.com/franckKyete/pigeon/issues/17)
