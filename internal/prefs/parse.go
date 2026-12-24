@@ -3,6 +3,7 @@
 package prefs
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -43,6 +44,7 @@ func Parse(text []byte) (Prefs, []Mistake) {
 // read takes over what the text says, and returns all mistakes by line. After a
 // mistake in the grammar the rest can't be read, so that one comes alone.
 func (p *Prefs) read(text []byte) []Mistake {
+	text = bytes.TrimPrefix(text, []byte("\ufeff")) // some editors put this mark first
 	var file map[string]any
 	if err := toml.Unmarshal(text, &file); err != nil {
 		return []Mistake{grammarMistake(err)}

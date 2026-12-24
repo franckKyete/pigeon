@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	// settle is how long an editor gets to finish. Changes in that time count
-	// as one.
-	settle = 100 * time.Millisecond
+	// settle is how long nothing may happen before the file counts as finished.
+	// In a folder that is never quiet, pigeon looks after settleAtMost.
+	settle       = 100 * time.Millisecond
+	settleAtMost = 2 * time.Second
 	// lookAnyway is for changes that the system doesn't report, such as on a
 	// network folder, or when a folder further up is renamed.
 	lookAnyway = time.Minute
@@ -57,14 +58,17 @@ func keepLooking(ctx context.Context, w *watcher, path string, changed <-chan st
 		case <-changed:
 		case <-time.After(lookAnyway):
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(settle):
-		}
-		select {
-		case <-changed:
-		default:
+		longest := time.After(settleAtMost)
+		for quiet := false; !quiet; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-changed:
+			case <-longest:
+				quiet = true
+			case <-time.After(settle):
+				quiet = true
+			}
 		}
 	}
 }
@@ -153,7 +157,7 @@ func folders(path string) []string {
 		}
 		rest = rest[1:]
 		if info.Mode()&os.ModeSymlink == 0 {
-			if len(rest) == 0 {
+			if len(rest) == 0 || !info.IsDir() {
 				break
 			}
 			at = next

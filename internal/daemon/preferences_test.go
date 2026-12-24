@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -116,6 +117,41 @@ func TestLastGoodPreferences(t *testing.T) {
 	p.opened(t.Context(), store)
 	want(90, 1)
 
+	// A dotfiles folder that is missing for a while changes nothing.
+	p = newPreferences()
+	load("storage.max_age = \"30d\"")
+	p.opened(t.Context(), store)
+	away := filepath.Join(dir, "pigeon")
+	if err := os.Symlink("missing", away); err != nil {
+		t.Fatal(err)
+	}
+	p.load(t.Context(), filepath.Join(away, "config.toml"))
+	want(30, 1)
+	if saved, _ := store.LastPreferences(t.Context()); saved != "storage.max_age = \"30d\"" {
+		t.Errorf("remembered %q", saved)
+	}
+
+	// Reading the storage may fail once.
+	failing, cancel := context.WithCancel(t.Context())
+	cancel()
+	p = newPreferences()
+	load("nonsense")
+	p.opened(failing, store)
+	want(90, 1)
+	load("nonsense")
+	want(30, 1)
+	// If it isn't known what the storage has, the next good text is written,
+	// also an empty one.
+	p = newPreferences()
+	p.opened(failing, store)
+	load("")
+	p.known, p.saved = false, ""
+	store.SetLastPreferences(t.Context(), "old = 1")
+	p.save(t.Context())
+	if saved, _ := store.LastPreferences(t.Context()); saved != "" {
+		t.Errorf("remembered %q", saved)
+	}
+
 	// What another version accepted may be refused here. It is kept for the case
 	// that this version comes back.
 	store.SetLastPreferences(t.Context(), "future = 1")
@@ -126,7 +162,7 @@ func TestLastGoodPreferences(t *testing.T) {
 	if saved, _ := store.LastPreferences(t.Context()); saved != "future = 1" {
 		t.Errorf("remembered %q", saved)
 	}
-	if got, _ := p.get(); got != prefs.Default() {
+	if got, _ := p.get(); !reflect.DeepEqual(got, prefs.Default()) {
 		t.Errorf("got %+v", got)
 	}
 }

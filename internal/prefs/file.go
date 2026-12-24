@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -24,7 +25,7 @@ type File struct {
 func Load(path string) File {
 	text, err := read(path)
 	if errors.Is(err, os.ErrNotExist) {
-		if _, linkErr := os.Lstat(path); linkErr != nil {
+		if !behindBrokenLink(path) {
 			return File{Prefs: Default()}
 		}
 		err = errNowhere
@@ -34,6 +35,18 @@ func Load(path string) File {
 	}
 	p, mistakes := Parse(text)
 	return File{Found: true, Text: string(text), Prefs: p, Mistakes: mistakes}
+}
+
+// behindBrokenLink tells a file that is gone from one that can't be reached at
+// the moment, because it or a folder above it is a link that leads nowhere.
+func behindBrokenLink(path string) bool {
+	for ; path != filepath.Dir(path); path = filepath.Dir(path) {
+		if _, err := os.Lstat(path); err == nil {
+			_, err = os.Stat(path)
+			return errors.Is(err, os.ErrNotExist)
+		}
+	}
+	return false
 }
 
 var (

@@ -3,6 +3,7 @@
 package prefs
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -14,13 +15,13 @@ func TestExampleHasTheDefaults(t *testing.T) {
 	if len(mistakes) > 0 {
 		t.Fatalf("the example has mistakes: %v", mistakes)
 	}
-	if p != Default() {
+	if !reflect.DeepEqual(p, Default()) {
 		t.Errorf("the example gives %+v, the defaults are %+v", p, Default())
 	}
-	if empty, _ := Parse(nil); empty != Default() {
+	if empty, _ := Parse(nil); !reflect.DeepEqual(empty, Default()) {
 		t.Errorf("an empty file gives %+v", empty)
 	}
-	if want := (Prefs{MaxAge: 90 * 24 * time.Hour}); p != want {
+	if want := (Prefs{MaxAge: 90 * 24 * time.Hour}); !reflect.DeepEqual(p, want) {
 		t.Errorf("the defaults are %+v, the spec says %+v", p, want)
 	}
 	for _, s := range settings {
@@ -36,6 +37,7 @@ func TestParse(t *testing.T) {
 		"[storage]\nmax_age = \"7d\"":                  func(p *Prefs) { p.MaxAge = 7 * day },
 		"storage.max_age = '3650d' # a comment\r\n":    func(p *Prefs) { p.MaxAge = 3650 * day },
 		"storage = { max_age = \"30d\" }":              func(p *Prefs) { p.MaxAge = 30 * day },
+		"\ufeffstorage.max_age = \"30d\"":              func(p *Prefs) { p.MaxAge = 30 * day },
 		"[storage]\n[quiet_hours]":                     func(p *Prefs) {},
 		"[quiet_hours]\nmonday = \"22:00-07:00\"":      func(p *Prefs) { p.QuietHours[time.Monday] = Span{22 * 60, 7 * 60} },
 		"[quiet_hours]\nsunday = \"00:00-24:00\"":      func(p *Prefs) { p.QuietHours[time.Sunday] = Span{0, 24 * 60} },
@@ -45,7 +47,7 @@ func TestParse(t *testing.T) {
 	} {
 		want := Default()
 		change(&want)
-		if got, mistakes := Parse([]byte(text)); got != want || len(mistakes) > 0 {
+		if got, mistakes := Parse([]byte(text)); !reflect.DeepEqual(got, want) || len(mistakes) > 0 {
 			t.Errorf("%q gives %+v, %v", text, got, mistakes)
 		}
 	}
@@ -99,7 +101,7 @@ line 6: pigeon has no setting "storage.y"`},
 		if got != c.want {
 			t.Errorf("%q gives\n%s\nwant\n%s", c.text, got, c.want)
 		}
-		if p != Default() {
+		if !reflect.DeepEqual(p, Default()) {
 			t.Errorf("%q is refused, but gives %+v", c.text, p)
 		}
 	}
@@ -114,7 +116,7 @@ func FuzzParse(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, text []byte) {
 		p, mistakes := Parse(text)
-		if len(mistakes) > 0 && p != Default() {
+		if len(mistakes) > 0 && !reflect.DeepEqual(p, Default()) {
 			t.Errorf("refused, but gives %+v", p)
 		}
 		for _, m := range mistakes {

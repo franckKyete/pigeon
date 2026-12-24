@@ -27,7 +27,8 @@ type preferences struct {
 	text string // where inUse comes from
 
 	store *storage.Storage // nil until it opens
-	saved string           // what store has
+	saved string           // what store has, once that is known
+	known bool
 }
 
 func newPreferences() *preferences {
@@ -57,33 +58,47 @@ func (p *preferences) load(ctx context.Context, path string) {
 		logs.Warn("the settings file has mistakes, so it isn't used", logs.Count("mistakes", len(f.Mistakes)), logs.Count("line", f.Mistakes[0].Line))
 	}
 	p.file = f
+	p.recall(ctx)
 	p.save(ctx)
 }
 
 // opened is called when the storage opens. If the file has had mistakes since
 // the start, the last good settings are only known from now on.
 func (p *preferences) opened(ctx context.Context, store *storage.Storage) {
-	saved, err := store.LastPreferences(ctx)
-	if err != nil {
-		logs.Warn("reading the last good settings failed", logs.Err(err))
-		return
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.store, p.saved = store, saved
-	if !p.good {
-		// Another version of pigeon may have accepted what this one doesn't.
-		last, mistakes := prefs.Parse([]byte(saved))
-		if len(mistakes) > 0 {
-			logs.Warn("the last good settings can't be used any more", logs.Count("mistakes", len(mistakes)))
-			return
-		}
-		if saved != "" {
-			logs.Info("using the last good settings", logs.Count("bytes", len(saved)))
-		}
-		p.use(saved, last)
-	}
+	p.store = store
+	p.recall(ctx)
 	p.save(ctx)
+}
+
+// recall reads what store has, and uses it if there was no good file since the
+// start. If that fails, the next look at the file tries again.
+func (p *preferences) recall(ctx context.Context) {
+	if p.store == nil || p.known {
+		return
+	}
+	saved, err := p.store.LastPreferences(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			logs.Warn("reading the last good settings failed", logs.Err(err))
+		}
+		return
+	}
+	p.saved, p.known = saved, true
+	if p.good {
+		return
+	}
+	// Another version of pigeon may have accepted what this one doesn't.
+	last, mistakes := prefs.Parse([]byte(saved))
+	if len(mistakes) > 0 {
+		logs.Warn("the last good settings can't be used any more", logs.Count("mistakes", len(mistakes)))
+		return
+	}
+	if saved != "" {
+		logs.Info("using the last good settings", logs.Count("bytes", len(saved)))
+	}
+	p.use(saved, last)
 }
 
 // use changes the settings and tells everyone who waits for that.
@@ -100,7 +115,7 @@ func (p *preferences) use(text string, now prefs.Prefs) {
 // save remembers the settings in use. If that fails, the next look at the file
 // tries again.
 func (p *preferences) save(ctx context.Context) {
-	if p.store == nil || !p.good || p.text == p.saved {
+	if p.store == nil || !p.good || p.known && p.text == p.saved {
 		return
 	}
 	if err := p.store.SetLastPreferences(ctx, p.text); err != nil {
@@ -109,7 +124,7 @@ func (p *preferences) save(ctx context.Context) {
 		}
 		return
 	}
-	p.saved = p.text
+	p.saved, p.known = p.text, true
 }
 
 // problems says why the file isn't in use. Pigeon keeps working, so it doesn't

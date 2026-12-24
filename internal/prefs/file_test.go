@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -38,8 +39,19 @@ func TestLoad(t *testing.T) {
 	at := func(name string) string { return filepath.Join(t.TempDir(), name) }
 
 	path := at("none/config.toml")
-	if f := Load(path); f.Found || len(f.Mistakes) > 0 || f.Prefs != Default() {
+	if f := Load(path); f.Found || len(f.Mistakes) > 0 || !reflect.DeepEqual(f.Prefs, Default()) {
 		t.Errorf("no file gives %+v", f)
+	}
+	// A link to a folder is no reason to expect a file in it.
+	path = at("linked/config.toml")
+	link(t, t.TempDir(), filepath.Dir(path))
+	if f := Load(path); f.Found || len(f.Mistakes) > 0 {
+		t.Errorf("no file behind a link gives %+v", f)
+	}
+	path = at("pigeon/config.toml")
+	link(t, "missing/dotfiles", filepath.Dir(path))
+	if f := Load(path); !f.Found || len(f.Mistakes) != 1 || !strings.Contains(f.Mistakes[0].String(), "leads nowhere") {
+		t.Errorf("a folder that leads nowhere gives %+v", f)
 	}
 	path = at("good")
 	write(t, path, "storage.max_age = \"8d\"")
@@ -57,7 +69,7 @@ func TestLoad(t *testing.T) {
 		path := at("config.toml")
 		make(path)
 		f := Load(path)
-		if !f.Found || len(f.Mistakes) != 1 || !strings.Contains(f.Mistakes[0].String(), want) || f.Prefs != Default() {
+		if !f.Found || len(f.Mistakes) != 1 || !strings.Contains(f.Mistakes[0].String(), want) || !reflect.DeepEqual(f.Prefs, Default()) {
 			t.Errorf("%s: got %+v", want, f)
 		} else if strings.Contains(f.Mistakes[0].Text, path) {
 			t.Errorf("the path is repeated: %s", f.Mistakes[0])
@@ -78,6 +90,7 @@ func TestFolders(t *testing.T) {
 	link(t, in("file/config.toml"), in("twice/config.toml"))
 	link(t, "config.toml", in("circle/config.toml"))
 	link(t, "../gone/config.toml", in("broken/config.toml"))
+	write(t, in("a file"), "")
 	for path, want := range map[string][]string{
 		"plain/config.toml":   {"plain"},
 		"missing/config.toml": {""},
@@ -86,6 +99,7 @@ func TestFolders(t *testing.T) {
 		"twice/config.toml":   {"twice", "file", "dotfiles/pigeon"},
 		"circle/config.toml":  {"circle"},
 		"broken/config.toml":  {"broken", ""},
+		"a file/config.toml":  {""},
 	} {
 		for i := range want {
 			want[i] = in(want[i])
@@ -113,6 +127,40 @@ func TestLooksAnyway(t *testing.T) {
 			t.Errorf("looked %d times", looks)
 		}
 	})
+}
+
+func TestWaitsForQuiet(t *testing.T) {
+	for _, c := range []struct {
+		events int // one every settle/2
+		want   time.Duration
+	}{
+		{1, settle},
+		{10, 9*settle/2 + settle},
+		{1000, settleAtMost},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			start := time.Now()
+			var looks []time.Duration
+			changed := make(chan struct{}, 1)
+			go keepLooking(ctx, nil, "", changed, func() { looks = append(looks, time.Since(start)) })
+			synctest.Wait()
+			for range c.events {
+				select {
+				case changed <- struct{}{}:
+				default:
+				}
+				time.Sleep(settle / 2)
+			}
+			time.Sleep(settle)
+			synctest.Wait()
+			// The first look is at the start.
+			if len(looks) < 2 || looks[1] != c.want {
+				t.Errorf("%d events: looked after %v, want %v", c.events, looks, c.want)
+			}
+		})
+	}
 }
 
 func TestWatch(t *testing.T) {
