@@ -5,3 +5,13 @@ A small message daemon for Linux desktops. It sits in the tray, tells you when n
 Email comes first. Slack and other messaging apps are planned.
 
 **Status: planning.** There is no code yet. See [docs/PLAN.md](docs/PLAN.md) for the design, milestones and open questions, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
+
+## Licence
+
+Copyright (C) 2026 franckKyete
+
+Pigeon is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License version 3 only, as published by the Free Software Foundation. It comes without any warranty. See [LICENSE](LICENSE) for the details.
+
+Contributions are accepted under the same licence.
+
+The agent skills in `.agents/skills/` (also linked from `.claude/skills/`) were written by other people and are under the MIT licence, not pigeon's. The files in `docs/agents/` are copied from them and under the same MIT licence. See [.agents/skills/LICENSE](.agents/skills/LICENSE).
