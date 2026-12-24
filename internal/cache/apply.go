@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -114,7 +115,9 @@ func (w *writer) rename(updates []provider.Update) error {
 		}
 		moving[old][u.Conversation]++
 	}
-	for old, targets := range moving {
+	// If two conversations move to the same key, the older one keeps its ID.
+	for _, old := range slices.Sorted(maps.Keys(moving)) {
+		targets := moving[old]
 		for key, n := range targets {
 			var total, taken int
 			err := w.tx.QueryRowContext(w.ctx, `SELECT (SELECT count(*) FROM messages WHERE conversation = ?),
@@ -160,10 +163,10 @@ func (w *writer) message(m provider.Message) error {
 	}
 	from := clean([]provider.Person{m.From})[0]
 	own := w.own != "" && strings.EqualFold(from.Address, w.own)
-	// A message that only moved can come again as a new one.
 	err = w.exec(`INSERT INTO messages (account, id, global, conversation, inbox, own, read, draft, sent, sender_name, sender_address, subject, details)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (account, id) DO NOTHING`,
+		ON CONFLICT (account, id) DO UPDATE SET global = excluded.global, own = excluded.own, draft = excluded.draft, sent = excluded.sent,
+			sender_name = excluded.sender_name, sender_address = excluded.sender_address, subject = excluded.subject, details = excluded.details`,
 		w.account, m.ID, m.Global, conversation, m.InInbox, own, m.Read, m.Draft, m.Sent.UnixMilli(), from.Name, from.Address, text.Line(m.Subject), string(rest))
 	if err != nil {
 		return err

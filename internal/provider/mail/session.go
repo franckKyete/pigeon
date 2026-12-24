@@ -31,7 +31,7 @@ func openSession(ctx context.Context, a account, options *imapclient.Options) (*
 	s := &session{conn: &patient{Conn: conn}}
 	s.stop = context.AfterFunc(ctx, func() { conn.Close() })
 	err = s.conn.await(func() (err error) {
-		s.client, err = signInReceiving(&guard{Conn: s.conn}, a.receiving, a.user, a.password, options)
+		s.client, err = signInReceiving(s.conn, a.receiving, a.user, a.password, options)
 		return err
 	})
 	if err != nil {
@@ -52,7 +52,8 @@ func (s *session) close() {
 
 func (s *session) folders() (list []*imap.ListData, err error) {
 	var options *imap.ListOptions
-	if s.caps.Has(imap.CapSpecialUse) {
+	// Many servers send the marks without being asked, but not all do.
+	if s.caps.Has(imap.CapSpecialUse) && s.caps.Has(imap.CapListExtended) {
 		options = &imap.ListOptions{ReturnSpecialUse: true}
 	}
 	err = s.conn.await(func() (err error) {

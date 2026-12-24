@@ -17,9 +17,10 @@ import (
 	"github.com/franckKyete/pigeon/internal/provider"
 )
 
-// signInReceiving signs in over IMAP. The client is ready to use.
+// signInReceiving signs in over IMAP. The client is ready to use. This is the only
+// place that makes one, so the guard is below all of them.
 func signInReceiving(conn net.Conn, s Server, user, password string, options *imapclient.Options) (*imapclient.Client, error) {
-	c := imapclient.New(conn, options)
+	c := imapclient.New(&guard{Conn: conn}, options)
 	if err := c.WaitGreeting(); err != nil {
 		return nil, imapProblem(s, err)
 	}

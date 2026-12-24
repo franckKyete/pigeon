@@ -70,6 +70,12 @@ func (m *Mailbox) Create(folder string) {
 	m.must(m.client.Create(folder, nil).Wait())
 }
 
+// Remove deletes a folder with everything in it.
+func (m *Mailbox) Remove(folder string) {
+	m.t.Helper()
+	m.must(m.client.Delete(folder).Wait())
+}
+
 // Put stores a mail in a folder and returns its Message-ID.
 func (m *Mailbox) Put(folder string, mail Mail) string {
 	m.t.Helper()

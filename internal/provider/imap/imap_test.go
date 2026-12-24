@@ -78,6 +78,15 @@ func TestContract(t *testing.T) {
 		if _, err := (imap.Provider{}).Check(t.Context(), upgrading); !errors.As(err, &q) {
 			t.Errorf("a server that no longer encrypts: %v", err)
 		}
+		// The same while an account is running.
+		receiving := testkit.StartSwitch(t, dovecot.TLS)
+		running := settings(receiving.Address, smtp.TLS)("unsafe")
+		receiving.To(selfDovecot.TLS)
+		tries := selfDovecot.SignInTries()
+		contracttest.StopsWhenUnsafe(t, imap.Provider{}, running)
+		if selfDovecot.SignInTries() != tries {
+			t.Error("a running account sent its password without a yes")
+		}
 		if plainSMTP.SignIns() != before || smtp.SignIns() != signIns+1 {
 			t.Error("the password was sent without a yes")
 		}

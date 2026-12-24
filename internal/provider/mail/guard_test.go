@@ -12,6 +12,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
+	"github.com/franckKyete/pigeon/internal/provider"
 	"github.com/franckKyete/pigeon/internal/testkit"
 )
 
@@ -22,7 +23,7 @@ func TestGuard(t *testing.T) {
 	}{
 		{"a NOOP", true}, {"a CAPABILITY", true}, {"a EXAMINE INBOX (CONDSTORE)", true}, {"a LIST \"\" *", true}, {"a LOGOUT", true},
 		{"a UID SEARCH RETURN (ALL) UNDELETED", true}, {"a uid fetch 1:* (FLAGS UID) (CHANGEDSINCE 7)", true}, {"a FETCH 1 (BODY.PEEK[HEADER.FIELDS (From)] BINARY.PEEK[1])", true},
-		{"a FETCH 1 (RFC822.SIZE RFC822.HEADER BODY BODYSTRUCTURE)", true}, {"a LOGIN x y", true}, {"a IDLE\nDONE\nb NOOP", true},
+		{"a FETCH 1 (RFC822.SIZE RFC822.HEADER BODYSTRUCTURE)", true}, {"a FETCH 1:5,7 FLAGS", true}, {"a LOGIN x y", true}, {"a IDLE\nDONE\nb NOOP", true},
 		{"a AUTHENTICATE PLAIN AGFiYw==\nb NOOP", true}, {"a AUTHENTICATE PLAIN\nAGFiYw==\nb NOOP", true},
 		{"a LOGIN {3}\nx y {3}\nabc\nb NOOP", true}, {"a LOGIN {3+}\nx y {3+}\nabc", true},
 
@@ -32,6 +33,8 @@ func TestGuard(t *testing.T) {
 		{"a SETMETADATA x", false}, {"a X-UNKNOWN", false}, {"a", false}, {"", false}, {"a UID", false}, {"a  STORE 1", false}, {" STORE 1 x", false},
 		{"a FETCH 1 BODY[]", false}, {"a FETCH 1 (FLAGS BODY[TEXT])", false}, {"a UID FETCH 1 (body[])", false}, {"a FETCH 1 RFC822", false}, {"a FETCH 1 (RFC822.TEXT)", false}, {"a FETCH 1 (BINARY[1])", false},
 		{"a IDLE\nb STORE 1 x", false}, {"a IDLE\nDONE\nb STORE 1 x", false}, {"a AUTHENTICATE PLAIN\nb STORE 1 x", false},
+		{"a NOOP {42}\nb STORE 1 x", false}, {"a EXAMINE {5}\nINBOX", false}, {"a UID SEARCH HEADER x {3}", false}, {"a NOOP x\rb STORE 1 x", false}, {"a NOOP \x00", false},
+		{"a FETCH 1 (FLAGS) BODY[]", false}, {"a FETCH 1 (BODY.PEEK[TEXT] BODY[TEXT])", false}, {"a FETCH 1 ALL", false},
 		{"a LOGIN {3}\nx y z\nb STORE 1 x", false}, {"a NOOP\nb NOOP\nc EXPUNGE", false},
 	} {
 		for _, size := range []int{1, 3, 1000} { // however the library cuts it
@@ -119,6 +122,17 @@ func TestGuardOnARealServer(t *testing.T) {
 			t.Errorf("%s went through", name)
 		}
 		s.close()
+	}
+	// The client that tests an account is guarded as well.
+	set := provider.Settings{
+		provider.SettingAddress: box.Address, settingPassword: testkit.Password, settingReceiving: dovecot.TLS, settingReceivingAccepted: noEncryption(server),
+		settingSending: testkit.StartSendingServer(t, &cert).TLS,
+	}
+	sender, _ := sending.parse(set[settingSending])
+	set[settingSendingAccepted] = noEncryption(sender)
+	err = Check(t.Context(), set, func(c *imapclient.Client) error { return c.Create("new", nil).Wait() })
+	if err == nil {
+		t.Error("a changing command went through while testing an account")
 	}
 	if state := box.State("INBOX"); len(state) != 1 || state[id] {
 		t.Errorf("the mailbox was changed: %v", state)

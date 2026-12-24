@@ -5,12 +5,15 @@ package mail
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"slices"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
 
 	"github.com/franckKyete/pigeon/internal/crashstep"
+	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/provider"
 )
 
@@ -53,7 +56,20 @@ type syncer struct {
 	sink    provider.Sink
 	index   *index
 	pos     position
-	folders []provider.Folder // what the core knows
+	folders []provider.Folder
+	told    bool // the core knows these folders
+}
+
+// lookForFolders asks the server which folders there are.
+func (y *syncer) lookForFolders() error {
+	list, err := y.session.folders()
+	if err != nil {
+		return err
+	}
+	if now := readFolders(list); !slices.Equal(now, y.folders) {
+		y.folders, y.told = now, false
+	}
+	return nil
 }
 
 // round compares folders with the server and stores every difference. Messages
@@ -64,6 +80,11 @@ func (y *syncer) round(ctx context.Context, folders []provider.FolderID) error {
 	done := map[provider.FolderID]folderPosition{}
 	for _, f := range folders {
 		missing, now, err := y.folder(ctx, f)
+		var answer *imap.Error
+		if f != y.index.inbox && errors.As(err, &answer) && answer.Type == imap.StatusResponseTypeNo {
+			logs.Warn("a folder can't be read", logs.Err(err))
+			continue // the rest of the account goes on, and nothing of it is dropped
+		}
 		if err != nil {
 			return err
 		}
@@ -73,7 +94,7 @@ func (y *syncer) round(ctx context.Context, folders []provider.FolderID) error {
 	for _, at := range gone {
 		y.index.gone(at)
 	}
-	changed := !y.pos.Synced
+	changed := !y.pos.Synced || !y.told
 	for f, now := range done {
 		changed = changed || y.pos.Folders[f] != now
 		y.pos.Folders[f] = now
@@ -84,12 +105,23 @@ func (y *syncer) round(ctx context.Context, folders []provider.FolderID) error {
 	return y.store(ctx, true)
 }
 
+// drop forgets everything in folders that aren't kept in sync any more, for
+// example because they were deleted or renamed.
+func (y *syncer) drop(kept []provider.FolderID) {
+	for _, at := range y.index.where(func(at spot) bool { return !slices.Contains(kept, at.folder) }) {
+		y.index.gone(at)
+	}
+	maps.DeleteFunc(y.pos.Folders, func(f provider.FolderID, _ folderPosition) bool { return !slices.Contains(kept, f) })
+}
+
 // store hands the changes to the core. last is set at the end of a round, which
 // also ends the first sync.
 func (y *syncer) store(ctx context.Context, last bool) error {
 	b := y.index.batch()
 	b.Initial = !y.pos.Synced
-	b.Folders = y.folders
+	if !y.told {
+		b.Folders = y.folders
+	}
 	next := y.pos
 	next.Synced = next.Synced || last
 	var err error
@@ -100,7 +132,7 @@ func (y *syncer) store(ctx context.Context, last bool) error {
 		return &storeError{err}
 	}
 	crashstep.At(crashstep.BatchStored)
-	y.pos, y.folders = next, nil
+	y.pos, y.told = next, true
 	y.index.settled()
 	return nil
 }
@@ -148,10 +180,13 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 	// The newest first, so that they are there soon.
 	slices.Sort(missing)
 	slices.Reverse(missing)
+	complete := true
 	for part := range slices.Chunk(missing, chunk) {
-		if err := y.fetch(ctx, f, now.Validity, part); err != nil {
+		all, err := y.fetch(ctx, f, now.Validity, part)
+		if err != nil {
 			return nil, now, err
 		}
+		complete = complete && all
 	}
 
 	if len(known) > 0 {
@@ -160,7 +195,7 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 			changedSince = before.ModSeq
 		}
 		if changedSince == 0 || changedSince != now.ModSeq {
-			if err := y.flags(f, now.Validity, changedSince); err != nil {
+			if err := y.flags(ctx, f, now.Validity, changedSince); err != nil {
 				return nil, now, err
 			}
 		}
@@ -170,30 +205,50 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 			gone = append(gone, spot{f, now.Validity, uid})
 		}
 	}
-	return append(gone, y.index.outdated(f, now.Validity)...), now, nil
+	gone = append(gone, y.index.outdated(f, now.Validity)...)
+	if !complete {
+		return gone, before, nil // look again next time
+	}
+	return gone, now, nil
 }
 
-func (y *syncer) fetch(ctx context.Context, f provider.FolderID, validity uint32, uids []imap.UID) error {
-	all, err := y.session.headers(uids)
-	if err != nil {
-		return err
-	}
-	for _, m := range all {
-		raw := m.FindBodySection(headerPart)
-		at := spot{f, validity, m.UID}
-		y.index.found(at, readHeader(raw, m.InternalDate, m.RFC822Size), isRead(m.Flags))
+// fetch stores new messages. complete is false if the server didn't send all of
+// them, even when asked again. Some may just have been deleted.
+func (y *syncer) fetch(ctx context.Context, f provider.FolderID, validity uint32, uids []imap.UID) (complete bool, err error) {
+	for range 2 {
+		all, err := y.session.headers(uids)
+		if err != nil {
+			return false, err
+		}
+		for _, m := range all {
+			// A flag that changes at this moment can take the place of the answer.
+			raw := m.FindBodySection(headerPart)
+			if raw == nil {
+				continue
+			}
+			y.index.found(spot{f, validity, m.UID}, readHeader(raw, m.InternalDate, m.RFC822Size), isRead(m.Flags))
+			uids = slices.DeleteFunc(slices.Clone(uids), func(uid imap.UID) bool { return uid == m.UID })
+		}
+		if len(uids) == 0 {
+			break
+		}
 	}
 	crashstep.At(crashstep.BatchFetched)
-	return y.store(ctx, false)
+	return len(uids) == 0, y.store(ctx, false)
 }
 
-func (y *syncer) flags(f provider.FolderID, validity uint32, changedSince uint64) error {
+func (y *syncer) flags(ctx context.Context, f provider.FolderID, validity uint32, changedSince uint64) error {
 	all, err := y.session.flags(changedSince)
 	if err != nil {
 		return err
 	}
 	for _, m := range all {
 		y.index.flagged(spot{f, validity, m.UID}, isRead(m.Flags))
+		if y.index.changes() >= 5*chunk { // so that no other account has to wait long
+			if err := y.store(ctx, false); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

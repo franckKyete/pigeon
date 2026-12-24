@@ -80,13 +80,16 @@ func (e *Engine) Run(ctx context.Context) {
 		}
 	}()
 	for {
+		var again <-chan time.Time
 		if err := e.follow(ctx, all); err != nil && ctx.Err() == nil {
 			logs.Warn("following the accounts failed", logs.Err(err))
+			again = time.After(startAgain)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-changed:
+		case <-again:
 		}
 	}
 }
@@ -141,10 +144,12 @@ func (e *Engine) start(ctx context.Context, a accounts.Account) running {
 		defer close(r.done)
 		for {
 			err := e.sync(ctx, a)
-			if ctx.Err() != nil || errors.Is(err, provider.ErrSignIn) {
-				return // a new password starts it again
+			var question *provider.NeedsYes
+			if ctx.Err() != nil || errors.Is(err, provider.ErrSignIn) || errors.As(err, &question) {
+				return // the user has to change the account, and that starts it again
 			}
 			logs.Warn("syncing an account ended", logs.Account(int64(a.ID)), logs.Err(err))
+			e.set(a.ID, provider.Offline, err)
 			if clock.Sleep(ctx, startAgain) != nil {
 				return
 			}
@@ -156,7 +161,6 @@ func (e *Engine) start(ctx context.Context, a accounts.Account) running {
 func (e *Engine) sync(ctx context.Context, a accounts.Account) error {
 	open, err := e.accounts.Open(ctx, a)
 	if err != nil {
-		e.set(a.ID, provider.Offline, err)
 		return err
 	}
 	from, err := e.cache.Begin(ctx, int64(a.ID))

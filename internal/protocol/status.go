@@ -15,9 +15,13 @@ type Status struct {
 type AccountState struct {
 	ID    string `json:"id"` // the number that the log uses
 	Name  string `json:"name"`
-	State string `json:"state"` // "connecting", "online", "offline" or "sign_in"
+	State string `json:"state"` // "connecting", "online", "offline", "sign_in" or "unsafe"
 	Text  string `json:"text"`
 	Since int64  `json:"since"`
+	// Server holds the words of the mail server, which can say anything.
+	Server string `json:"server,omitempty"`
+	// NeedsYou is set when pigeon waits for the user.
+	NeedsYou bool `json:"needs_you"`
 }
 
 // Problem is something the user may want to know or do.

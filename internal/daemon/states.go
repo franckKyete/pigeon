@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/franckKyete/pigeon/internal/accounts"
 	"github.com/franckKyete/pigeon/internal/engine"
 	"github.com/franckKyete/pigeon/internal/protocol"
 	"github.com/franckKyete/pigeon/internal/provider"
@@ -30,26 +31,29 @@ func (d *Daemon) accountStates(ctx context.Context) ([]protocol.AccountState, er
 		if !runs {
 			continue // it is being added or removed
 		}
-		row := protocol.AccountState{ID: strconv.FormatInt(int64(a.ID), 10), Name: a.Name(), Since: protocol.Millis(s.Since)}
-		row.State, row.Text = stateText(s)
-		all = append(all, row)
+		all = append(all, describeState(a, s))
 	}
 	return all, nil
 }
 
-func stateText(s engine.State) (state, text string) {
+func describeState(a accounts.Account, s engine.State) protocol.AccountState {
+	row := protocol.AccountState{ID: strconv.FormatInt(int64(a.ID), 10), Name: a.Name(), Since: protocol.Millis(s.Since)}
 	why := ""
 	var f *provider.Failure
 	if errors.As(s.Err, &f) {
-		why = ". " + f.Text
+		why, row.Server = ". "+f.Text, f.Server
 	}
 	switch {
 	case s.Status == provider.Online:
-		return "online", "Connected"
+		row.State, row.Text = "online", "Connected"
 	case s.Status == provider.SignInRefused:
-		return "sign_in", "Sign-in refused" + why
+		row.State, row.Text, row.NeedsYou = "sign_in", "Sign-in refused"+why, true
+	case s.Status == provider.Unsafe:
+		row.State, row.Text, row.NeedsYou = "unsafe", "Stopped. "+s.Err.Error(), true
 	case !s.Synced && s.Err == nil:
-		return "connecting", "Connecting"
+		row.State, row.Text = "connecting", "Connecting"
+	default:
+		row.State, row.Text = "offline", "Offline since "+s.Since.Format("15:04")+why
 	}
-	return "offline", "Offline since " + s.Since.Format("15:04") + why
+	return row
 }

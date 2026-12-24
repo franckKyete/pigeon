@@ -60,25 +60,25 @@ func readHeader(raw []byte, arrived time.Time, size int64) provider.Message {
 		m.Global = ids[0]
 	}
 	m.References = messageIDs(h.Get("References"))
-	for _, id := range messageIDs(h.Get("In-Reply-To")) {
-		if !slices.Contains(m.References, id) {
-			m.References = append(m.References, id)
-		}
-	}
 	if n := len(m.References); n > maxReferences {
 		// The first one ties a long conversation together.
 		m.References = append(m.References[:1:1], m.References[n-maxReferences+1:]...)
 	}
-	m.ID = identity(m, raw, size)
+	if answered := messageIDs(h.Get("In-Reply-To")); len(answered) > 0 && !slices.Contains(m.References, answered[0]) {
+		m.References = append(m.References, answered[0])
+	}
+	m.ID = identity(m, h.Get("Date"), raw, size)
 	return m
 }
 
 // identity is the same for every copy of a message, in any folder and under any
-// number. Without a Message-ID, the header and the size have to do.
-func identity(m provider.Message, raw []byte, size int64) provider.MessageID {
+// number. The Message-ID alone isn't enough: some programs repeat it, and a
+// stranger can copy one to hide an email. Without a Message-ID, the whole header
+// and the size have to do.
+func identity(m provider.Message, date string, raw []byte, size int64) provider.MessageID {
 	var sum [sha256.Size]byte
 	if m.Global != "" {
-		sum = sha256.Sum256([]byte("id\x00" + m.Global))
+		sum = sha256.Sum256([]byte(strings.Join([]string{"id", m.Global, strings.ToLower(m.From.Address), date}, "\x00")))
 	} else {
 		sum = sha256.Sum256(slices.Concat([]byte("header\x00"), raw, []byte{0}, []byte(time.Duration(size).String())))
 	}
@@ -130,6 +130,7 @@ func first(list []provider.Person) provider.Person {
 // messageIDs finds the IDs in a field, also if something else is between them.
 func messageIDs(field string) []string {
 	var ids []string
+	seen := map[string]bool{}
 	for {
 		_, rest, ok := strings.Cut(field, "<")
 		if !ok {
@@ -139,7 +140,8 @@ func messageIDs(field string) []string {
 		if !ok {
 			return ids
 		}
-		if id = strings.Join(strings.Fields(id), ""); id != "" && len(id) < 1000 && !slices.Contains(ids, id) {
+		if id = strings.Join(strings.Fields(id), ""); id != "" && len(id) < 1000 && !seen[id] {
+			seen[id] = true
 			ids = append(ids, id)
 		}
 		field = after

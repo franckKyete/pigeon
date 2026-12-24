@@ -35,7 +35,7 @@ type guard struct {
 
 // harmless commands may have any arguments.
 var harmless = map[string]bool{
-	"CAPABILITY": true, "NOOP": true, "ID": true, "ENABLE": true, "LOGIN": true, "LOGOUT": true,
+	"CAPABILITY": true, "NOOP": true, "ID": true, "ENABLE": true, "LOGOUT": true,
 	"EXAMINE": true, "UNSELECT": true, "LIST": true, "NAMESPACE": true, "STATUS": true, "SEARCH": true,
 }
 
@@ -90,7 +90,10 @@ var literalEnd = regexp.MustCompile(`\{(\d+)\+?\}$`)
 // allow judges a complete line. For a line that announces a literal, the command
 // up to there is judged, and once more when the rest has come.
 func (g *guard) allow() bool {
-	line := strings.TrimRight(string(g.line), "\r\n")
+	line, ok := strings.CutSuffix(string(g.line), "\r\n")
+	if !ok || strings.ContainsAny(line, "\r\x00") {
+		return false // a server could see two lines in it
+	}
 	if g.answering != nil {
 		ok := g.answering(line)
 		g.answering = nil
@@ -124,27 +127,33 @@ func (g *guard) allowCommand(command string, complete bool) bool {
 	switch {
 	case !ok:
 		return false
+	case name == "LOGIN":
+		return true
+	case !complete:
+		// The guard can't see what is in a literal, and a server that refuses it
+		// would take it for commands. Before the sign-in that does no harm.
+		return false
 	case harmless[name]:
 		return true
 	case name == "FETCH":
-		return !marksRead(arguments)
+		return peeks.MatchString(arguments)
 	case name == "IDLE":
 		g.answering = func(line string) bool { return strings.EqualFold(line, "DONE") }
-		return complete
+		return true
 	case name == "AUTHENTICATE":
 		if len(strings.Fields(arguments)) == 1 { // the password follows on a line of its own
 			g.answering = isBase64
 		}
-		return complete
+		return true
 	}
 	return false
 }
 
-// readsText matches the parts of a FETCH that mark a message as read. The same
-// with PEEK doesn't.
-var readsText = regexp.MustCompile(`(?i)(^|[ (])(BODY\[|BINARY\[|RFC822([ )]|$)|RFC822\.TEXT)`)
-
-func marksRead(fetch string) bool { return readsText.MatchString(fetch) }
+// peeks matches a FETCH of parts that don't mark a message as read.
+var peeks = func() *regexp.Regexp {
+	const part = `(FLAGS|UID|INTERNALDATE|ENVELOPE|BODYSTRUCTURE|MODSEQ|RFC822\.SIZE|RFC822\.HEADER|BINARY\.SIZE\[[0-9.]*\]|(BODY|BINARY)\.PEEK\[[^\]]*\](<[0-9.]+>)?)`
+	return regexp.MustCompile(`(?i)^[0-9:*,]+ (` + part + `|\(` + part + `( ` + part + `)*\))( \(CHANGEDSINCE [0-9]+\))?$`)
+}()
 
 func isBase64(line string) bool {
 	return line == "*" || strings.Trim(line, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") == ""

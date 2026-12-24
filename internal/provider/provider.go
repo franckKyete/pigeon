@@ -99,8 +99,11 @@ type Stored struct {
 	References   []string
 }
 
+// Batch is a set of changes. The provider can't tell a new message from one that
+// came back from a folder it doesn't watch, so the core remembers what it has
+// announced.
 type Batch struct {
-	Messages []Message // new to the core
+	Messages []Message // new to the core, or edited: a known ID gets the new content
 	Updates  []Update  // known ones, with what can change
 	Removed  []MessageID
 	Folders  []Folder // all of the account's folders, or nil if none changed

@@ -9,7 +9,7 @@
 - **On wake or a network change:** drop the connections and reconnect at once, without testing the old one. Retry twice a second for 30 seconds, then wait longer each time, up to 1 minute.
 - **Silent failures:** a full check every 2 minutes. Any reply that takes longer than 15 seconds closes the connection and starts a reconnect.
 - **Live mail:** the inbox only, one live connection per account. Other folders update during the regular check and when opened.
-- **No repeats:** an email is announced once, recognised by its `Message-ID`, even if it gets a new number on the server.
+- **No repeats:** an email is announced once, even if it gets a new number on the server. It is recognised by its `Message-ID` together with its sender and date, because some programs repeat a `Message-ID`, and a stranger could copy one to hide an email.
 - **While offline:** after 1 minute the panel shows "Offline since …" for that account and the tray icon dims. Being offline sends no notification. A refused sign-in does ([accounts](accounts.md)).
 - **Gmail's second connection** follows the same rules. Mail still arrives when only that one is down.
 

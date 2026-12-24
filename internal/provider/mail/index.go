@@ -3,6 +3,7 @@
 package mail
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -62,9 +63,8 @@ func readRef(p provider.Place) (s spot, read, ok bool) {
 	return s, read, err == nil
 }
 
-func newIndex(inbox provider.FolderID, stored []provider.Stored) *index {
+func newIndex(stored []provider.Stored) *index {
 	x := &index{
-		inbox:       inbox,
 		messages:    make(map[provider.MessageID]*known, len(stored)),
 		at:          make(map[spot]*known, len(stored)),
 		groups:      map[provider.ConversationKey]map[*known]bool{},
@@ -114,7 +114,10 @@ func (x *index) batch() provider.Batch {
 		}
 	}
 	// In a fixed order, so that the same mail always gives the same result.
-	slices.SortFunc(b.Messages, func(a, c provider.Message) int { return a.Sent.Compare(c.Sent) })
+	slices.SortFunc(b.Messages, func(a, c provider.Message) int {
+		return cmp.Or(a.Sent.Compare(c.Sent), cmp.Compare(a.ID, c.ID))
+	})
+	slices.SortFunc(b.Updates, func(a, c provider.Update) int { return cmp.Compare(a.ID, c.ID) })
 	b.Removed = slices.Sorted(maps.Keys(x.removed))
 	return b
 }
@@ -138,7 +141,6 @@ func (x *index) found(at spot, m provider.Message, read bool) {
 	if k == nil {
 		k = &known{id: m.ID, references: ownFirst(m.Global, m.References), spots: map[spot]bool{}}
 		x.messages[m.ID] = k
-		delete(x.removed, m.ID) // it only moved, and the new state replaces the old
 		x.fresh[m.ID] = m
 		x.join(k, x.conversationOf(k))
 	}
@@ -190,13 +192,17 @@ func (x *index) in(folder provider.FolderID, validity uint32) map[imap.UID]bool 
 
 // outdated returns the copies in a folder from before it was numbered anew.
 func (x *index) outdated(folder provider.FolderID, validity uint32) []spot {
-	var old []spot
+	return x.where(func(at spot) bool { return at.folder == folder && at.validity != validity })
+}
+
+func (x *index) where(f func(spot) bool) []spot {
+	var found []spot
 	for at := range x.at {
-		if at.folder == folder && at.validity != validity {
-			old = append(old, at)
+		if f(at) {
+			found = append(found, at)
 		}
 	}
-	return old
+	return found
 }
 
 // conversationOf finds the conversation of a new message by its headers. If it
@@ -230,11 +236,6 @@ func (x *index) merge(from, to provider.ConversationKey) {
 		x.touched[k] = true
 	}
 	delete(x.groups, from)
-	for id, key := range x.byReference {
-		if key == from {
-			x.byReference[id] = to
-		}
-	}
 }
 
 // join puts a message into a conversation.

@@ -51,6 +51,12 @@ func (a *Account) Sync(ctx context.Context, from provider.Position, sink provide
 			sink.Status(provider.SignInRefused, err)
 			return err
 		}
+		// Nothing secret was sent yet, and nothing is until the user says yes.
+		var yes *provider.NeedsYes
+		if errors.As(question(err, nil), &yes) {
+			sink.Status(provider.Unsafe, yes)
+			return yes
+		}
 		sink.Status(provider.Offline, err)
 		if err := clock.Sleep(ctx, retryAfter); err != nil {
 			return err
@@ -65,25 +71,26 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink) e
 		return err
 	}
 	defer s.close()
-	list, err := s.folders()
-	if err != nil {
-		return err
-	}
-	folders := readFolders(list)
+	y := &syncer{session: s, sink: sink, pos: *pos}
 	stored, err := sink.Stored(ctx)
 	if err != nil {
 		return &storeError{err}
 	}
-	inbox, ok := withRole(folders, provider.Inbox)
-	if !ok {
-		return &provider.Failure{Err: provider.ErrOffline, Text: "The server has no inbox"}
-	}
-	watched := []provider.FolderID{inbox}
-	if sent, ok := withRole(folders, provider.Sent); ok {
-		watched = append(watched, sent)
-	}
-	y := &syncer{session: s, sink: sink, index: newIndex(inbox, stored), pos: *pos, folders: folders}
+	y.index = newIndex(stored)
 	for {
+		if err := y.lookForFolders(); err != nil {
+			return err
+		}
+		inbox, ok := withRole(y.folders, provider.Inbox)
+		if !ok {
+			return &provider.Failure{Err: provider.ErrOffline, Text: "The server has no inbox"}
+		}
+		y.index.inbox = inbox
+		watched := []provider.FolderID{inbox}
+		if sent, ok := withRole(y.folders, provider.Sent); ok {
+			watched = append(watched, sent)
+		}
+		y.drop(watched)
 		err := y.round(ctx, watched)
 		*pos = y.pos
 		if err != nil {

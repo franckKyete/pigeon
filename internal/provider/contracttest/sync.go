@@ -24,6 +24,8 @@ func (s Service) sync(t *testing.T) {
 		"renumbered":    s.renumbered,
 		"strange mail":  s.strange,
 		"many":          s.many,
+		"same ID":       s.sameID,
+		"folder gone":   s.folderGone,
 	} {
 		t.Run(name, func(t *testing.T) {
 			user := strings.ReplaceAll(t.Name(), "/", ".")
@@ -138,6 +140,30 @@ func (s Service) copies(t *testing.T, user string, box *testkit.Mailbox) {
 	s.catchUp(t, c, box, user)
 	if m, ok := c.find(id); !ok || m.InInbox || len(m.Places) != 1 {
 		t.Errorf("after deleting it from the inbox: %+v", m)
+	}
+}
+
+// Different emails can have the same Message-ID.
+func (s Service) sameID(t *testing.T, user string, box *testkit.Mailbox) {
+	c := newCore(t)
+	id := box.Put("INBOX", testkit.Mail{})
+	box.Put("INBOX", testkit.Mail{ID: id, From: testkit.Marker("stranger") + " <s@else.example>"})
+	s.run(t, c, user, "both are there", func() bool { n, _ := c.count(); return n == 2 })
+}
+
+func (s Service) folderGone(t *testing.T, user string, box *testkit.Mailbox) {
+	c := newCore(t)
+	box.Create("Sent")
+	inInbox, sent := box.Put("INBOX", testkit.Mail{}), box.Put("Sent", testkit.Mail{})
+	s.run(t, c, user, "both are there", func() bool { n, _ := c.count(); return n == 2 })
+	box.Remove("Sent")
+	box.Create("Archive")
+	s.run(t, c, user, "the other one is dropped", func() bool { _, ok := c.find(sent); return !ok })
+	if _, ok := c.find(inInbox); !ok {
+		t.Error("the inbox lost its email")
+	}
+	if len(c.folders) != 2 {
+		t.Errorf("the core knows the folders %v", c.folders)
 	}
 }
 
