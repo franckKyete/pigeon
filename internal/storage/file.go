@@ -15,11 +15,12 @@ import (
 	_ "github.com/ncruces/go-sqlite3/vfs/adiantum" // registers the encryption
 
 	"github.com/franckKyete/pigeon/internal/crashstep"
+	"github.com/franckKyete/pigeon/internal/logs"
 )
 
 var (
 	// ErrNewer means that a newer version of pigeon wrote the file.
-	ErrNewer = errors.New("written by a newer version of pigeon")
+	ErrNewer = logs.Known(errors.New("data of a newer version"))
 	// errUnreadable means that the key doesn't open the file.
 	errUnreadable = errors.New("the key doesn't open the file")
 )
@@ -41,9 +42,15 @@ func openFile(ctx context.Context, path string, key []byte, s schema) (*sql.DB, 
 	// The key goes in by a statement, not in the address, which SQLite and
 	// errors would repeat.
 	db, err := driver.Open("file:"+escapePath(path)+"?vfs=adiantum&_txlock=immediate", func(c *sqlite3.Conn) error {
+		// Closing must not touch a file that isn't ours to change: SQLite would
+		// delete a log that it can't read.
+		if _, err := c.Config(sqlite3.DBCONFIG_NO_CKPT_ON_CLOSE, true); err != nil {
+			return err
+		}
 		return c.Exec(`PRAGMA hexkey='` + hex.EncodeToString(key) + `';
 			PRAGMA temp_store=memory;
 			PRAGMA busy_timeout=10000;
+			PRAGMA synchronous=full;
 			PRAGMA foreign_keys=on;
 			PRAGMA secure_delete=on`)
 	})
@@ -74,6 +81,12 @@ func makeEmpty(path string) error {
 	return f.Close()
 }
 
+// closeFile puts the log back into the file, as closing alone doesn't.
+func closeFile(db *sql.DB) error {
+	_, err := db.Exec(`PRAGMA wal_checkpoint(truncate)`)
+	return errors.Join(err, db.Close())
+}
+
 func upgrade(ctx context.Context, db *sql.DB, s schema) error {
 	var version int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
@@ -83,7 +96,7 @@ func upgrade(ctx context.Context, db *sql.DB, s schema) error {
 		return ErrNewer
 	}
 	// Only now is the file known to be ours to change.
-	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode=wal; PRAGMA synchronous=full`); err != nil {
+	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode=wal`); err != nil {
 		return err
 	}
 	if version == len(s.steps) {

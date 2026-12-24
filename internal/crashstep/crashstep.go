@@ -22,7 +22,11 @@ const (
 	SchemaMade   Step = "a database has its tables"
 	StateOpened  Step = "local-only data is ready, the cache isn't"
 	StorageReady Step = "both databases are ready"
+	LogSetAside  Step = "the log of an unreadable database is set aside, the database isn't"
 )
 
 // FirstStart lists the steps of the first start in their order.
 var FirstStart = []Step{KeyMade, KeySaved, FileMade, SchemaMade, StateOpened, StorageReady}
+
+// LostKey lists the steps of a start after the key was lost.
+var LostKey = []Step{KeyMade, KeySaved, LogSetAside, FileMade, SchemaMade, StateOpened, StorageReady}

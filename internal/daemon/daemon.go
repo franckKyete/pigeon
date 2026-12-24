@@ -53,7 +53,7 @@ func Run(ctx context.Context, p paths.Paths) error {
 
 // work is everything the daemon does by itself, beside answering clients.
 func (d *Daemon) work(ctx context.Context, p paths.Paths) {
-	store := d.data.open(ctx, p, keyring.Keyring{})
+	store := d.data.open(ctx, p, &keyring.Keyring{})
 	if store == nil {
 		return
 	}

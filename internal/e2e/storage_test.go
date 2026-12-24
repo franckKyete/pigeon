@@ -13,7 +13,10 @@ import (
 
 func ready(t *testing.T, c *testkit.Computer) {
 	t.Helper()
-	testkit.Eventually(t, "pigeon has no problems", func() bool { return c.Pigeon("status").Code == 0 })
+	testkit.Eventually(t, "pigeon has no problems", func() bool {
+		r := c.Pigeon("status", "--json")
+		return r.Code == 0 && contains(r.Out, `"problems": []`)
+	})
 }
 
 func noData(t *testing.T, c *testkit.Computer) {
@@ -40,6 +43,18 @@ func TestLockedKeyring(t *testing.T) {
 	if n := c.Keyring.Prompts(); n != 1 {
 		t.Errorf("pigeon asked %d times", n)
 	}
+}
+
+func TestLikeKeePassXC(t *testing.T) {
+	t.Parallel()
+	c := testkit.NewComputer(t)
+	c.Keyring.ActLikeKeePassXC()
+	c.Keyring.AnswerDialogs()
+	d := c.Start()
+	ready(t, c)
+	d.Stop()
+	c.Start()
+	ready(t, c)
 }
 
 func TestMissingKeyring(t *testing.T) {
@@ -80,18 +95,48 @@ func TestLostKey(t *testing.T) {
 func TestCrashDuringFirstStart(t *testing.T) {
 	t.Parallel()
 	for _, step := range crashstep.FirstStart {
-		for _, after := range []string{"0", "1"} {
+		for _, after := range timesReached(step) {
 			c := testkit.NewComputer(t)
-			crashed := c.LaunchCrashing(step, after)
-			if once := step != crashstep.FileMade && step != crashstep.SchemaMade; once && after == "1" {
-				crashed.Kill() // this step comes only once
-				continue
-			}
-			if code := crashed.Wait(); code != -1 {
-				t.Fatalf("pigeond didn't crash at %q but ended with %d", step, code)
-			}
+			crash(t, c, step, after)
 			c.Start()
 			ready(t, c)
 		}
+	}
+}
+
+// The same after the key was lost. The user has to hear about it in any case.
+func TestCrashAfterLosingTheKey(t *testing.T) {
+	t.Parallel()
+	for _, step := range crashstep.LostKey {
+		for _, after := range timesReached(step) {
+			c := testkit.NewComputer(t)
+			d := c.Start()
+			ready(t, c)
+			d.Kill() // so that there is a log to set aside
+			c.Keyring.Forget()
+			crash(t, c, step, after)
+			c.Start()
+			testkit.Eventually(t, "pigeon tells about the loss after "+string(step), func() bool {
+				r := c.Pigeon("status")
+				return r.Code == 4 && contains(r.Out, "set aside")
+			})
+		}
+	}
+}
+
+// timesReached is how often a step can be passed before a crash: some come once
+// for each of the two files.
+func timesReached(step crashstep.Step) []string {
+	switch step {
+	case crashstep.FileMade, crashstep.SchemaMade, crashstep.LogSetAside:
+		return []string{"0", "1"}
+	}
+	return []string{"0"}
+}
+
+func crash(t *testing.T, c *testkit.Computer, step crashstep.Step, after string) {
+	t.Helper()
+	if code := c.LaunchCrashing(step, after).Wait(); code != -1 {
+		t.Fatalf("pigeond didn't crash at %q but ended with %d", step, code)
 	}
 }

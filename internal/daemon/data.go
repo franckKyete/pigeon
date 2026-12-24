@@ -18,6 +18,9 @@ import (
 // lookAgain is how often pigeon looks whether the keyring is open by now.
 const lookAgain = 2 * time.Second
 
+// askAgain is how long pigeon leaves the user alone after a dismissed dialog.
+const askAgain = 10 * time.Minute
+
 // data is the storage, or the reason why it isn't open. The zero value is still
 // opening.
 type data struct {
@@ -55,10 +58,14 @@ func (d *data) open(ctx context.Context, p paths.Paths, k ring) *storage.Storage
 			asked = true
 			logs.Go(func() { k.AskToUnlock(ctx) })
 		}
+		pause := lookAgain
+		if errors.Is(err, keyring.ErrDismissed) {
+			pause = askAgain // looking again would show the dialog again
+		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(lookAgain):
+		case <-time.After(pause):
 		}
 	}
 }
@@ -100,6 +107,8 @@ func closedText(why error) string {
 		return "Unlock your keyring. Pigeon goes on by itself afterwards"
 	case errors.Is(why, keyring.ErrMissing):
 		return "Unlock your keyring. None is running, so start one first, such as gnome-keyring"
+	case errors.Is(why, keyring.ErrBroken):
+		return "Unlock your keyring. It doesn't answer as it should (" + logs.KindOf(why) + ")"
 	case errors.Is(why, storage.ErrNewer):
 		return "A newer version of pigeon wrote the stored data. Nothing was changed. Install that version again"
 	}

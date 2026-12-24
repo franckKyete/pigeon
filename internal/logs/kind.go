@@ -9,13 +9,39 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"sync"
 	"syscall"
 )
 
 // Kinder is an error that names its own kind. The name must be a fixed word.
 type Kinder interface{ LogKind() string }
 
-var known = []struct {
+var (
+	ownMu sync.RWMutex
+	own   []error
+)
+
+// Known marks an error whose text was written in the source, so that the log may
+// repeat it.
+func Known(err error) error {
+	ownMu.Lock()
+	defer ownMu.Unlock()
+	own = append(own, err)
+	return err
+}
+
+func ownKind(err error) string {
+	ownMu.RLock()
+	defer ownMu.RUnlock()
+	for _, k := range own {
+		if errors.Is(err, k) {
+			return k.Error()
+		}
+	}
+	return ""
+}
+
+var library = []struct {
 	err  error
 	kind string
 }{
@@ -31,11 +57,32 @@ func KindOf(err error) string {
 	if err == nil {
 		return "none"
 	}
-	var own Kinder
-	if errors.As(err, &own) {
-		return own.LogKind()
+	var named Kinder
+	if errors.As(err, &named) {
+		return named.LogKind()
 	}
-	for _, k := range known {
+	ours, cause := ownKind(err), libraryKind(err)
+	switch {
+	case ours != "" && cause != "":
+		return ours + " (" + cause + ")"
+	case ours != "":
+		return ours
+	case cause != "":
+		return cause
+	}
+	// The outer types say nothing, so name the innermost.
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return fmt.Sprintf("%T", err)
+		}
+		err = next
+	}
+}
+
+// libraryKind recognises common errors that aren't ours. It is empty for others.
+func libraryKind(err error) string {
+	for _, k := range library {
 		if errors.Is(err, k.err) {
 			return k.kind
 		}
@@ -55,12 +102,5 @@ func KindOf(err error) string {
 	if errors.As(err, &number) {
 		return fmt.Sprintf("errno %d", int(number))
 	}
-	// The outer types say nothing, so name the innermost.
-	for {
-		next := errors.Unwrap(err)
-		if next == nil {
-			return fmt.Sprintf("%T", err)
-		}
-		err = next
-	}
+	return ""
 }

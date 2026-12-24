@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/franckKyete/pigeon/internal/crashstep"
@@ -39,6 +40,8 @@ type Secrets interface {
 type Storage struct {
 	State *sql.DB // exists only here
 	Cache *sql.DB // can be downloaded again
+
+	stateFile string
 }
 
 func stateFile(p paths.Paths) string { return filepath.Join(p.State, "state.db") }
@@ -61,29 +64,22 @@ func Open(ctx context.Context, p paths.Paths, secrets Secrets) (*Storage, error)
 			return nil, err
 		}
 	}
-	state, asideState, err := openOrSetAside(ctx, stateFile(p), key, stateSchema)
+	state, err := openOrSetAside(ctx, stateFile(p), key, stateSchema)
 	if err != nil {
 		return nil, err
 	}
 	crashstep.At(crashstep.StateOpened)
-	cache, _, err := openOrSetAside(ctx, cacheFile(p), key, cacheSchema)
+	cache, err := openOrSetAside(ctx, cacheFile(p), key, cacheSchema)
 	if err != nil {
 		state.Close()
 		return nil, err
 	}
-	s := &Storage{State: state, Cache: cache}
-	if lost || asideState {
-		if err := s.noteLoss(ctx); err != nil {
-			s.Close()
-			return nil, err
-		}
-	}
 	crashstep.At(crashstep.StorageReady)
-	return s, nil
+	return &Storage{State: state, Cache: cache, stateFile: stateFile(p)}, nil
 }
 
 // Close closes both files.
-func (s *Storage) Close() error { return errors.Join(s.State.Close(), s.Cache.Close()) }
+func (s *Storage) Close() error { return errors.Join(closeFile(s.State), closeFile(s.Cache)) }
 
 // findKey returns the key, making one if there is none. lost says that data
 // exists whose key is gone.
@@ -97,18 +93,20 @@ func findKey(ctx context.Context, p paths.Paths, secrets Secrets) (key []byte, l
 	} else if !errors.Is(err, keyring.ErrNotFound) {
 		return nil, false, err
 	}
+	data := hasData(stateFile(p)) || hasData(cacheFile(p))
+	if data && errors.Is(err, keyring.ErrPartLocked) {
+		return nil, false, keyring.ErrLocked // the key may be there
+	}
 	key = make([]byte, keySize)
 	rand.Read(key)
 	crashstep.At(crashstep.KeyMade)
-	// The key has to be safe before anything is written with it.
+	// The key has to be safe before anything is written with it. Set makes sure
+	// that it can be read again.
 	if err := secrets.Set(ctx, keyName, keyLabel, []byte(hex.EncodeToString(key))); err != nil {
 		return nil, false, err
 	}
-	if back, err := secrets.Get(ctx, keyName); err != nil || string(back) != hex.EncodeToString(key) {
-		return nil, false, errors.Join(errors.New("the keyring didn't keep the key"), err)
-	}
 	crashstep.At(crashstep.KeySaved)
-	return key, hasData(stateFile(p)) || hasData(cacheFile(p)), nil
+	return key, data, nil
 }
 
 func hasData(path string) bool {
@@ -118,33 +116,71 @@ func hasData(path string) bool {
 
 // openOrSetAside opens a file. One that the key doesn't open is set aside, and a
 // new one takes its place.
-func openOrSetAside(ctx context.Context, path string, key []byte, s schema) (db *sql.DB, aside bool, err error) {
-	db, err = openFile(ctx, path, key, s)
+func openOrSetAside(ctx context.Context, path string, key []byte, s schema) (*sql.DB, error) {
+	db, err := openFile(ctx, path, key, s)
 	if !errors.Is(err, errUnreadable) {
-		return db, false, err
+		return db, err
 	}
 	if err := setAside(path); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	db, err = openFile(ctx, path, key, s)
-	return db, true, err
+	return openFile(ctx, path, key, s)
 }
+
+const unreadable = ".unreadable-"
 
 // setAside renames databases that can't be read. They are never deleted, as the
 // key may come back.
 func setAside(files ...string) error {
-	suffix := ".unreadable-" + time.Now().Format("20060102-150405")
 	for _, path := range files {
-		// The log goes first: without its database, nothing would read it.
-		for _, part := range []string{"-wal", "-shm", ""} {
-			err := os.Rename(path+part, path+suffix+part)
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
+		if err := setOneAside(path); err != nil {
+			return err
 		}
 	}
-	logs.Warn("set unreadable data aside")
+	logs.Warn("unreadable data was set aside")
 	return nil
+}
+
+func setOneAside(path string) error {
+	name, err := asideName(path)
+	if err != nil {
+		return err
+	}
+	// The file itself goes last. If only its log was renamed when pigeon was
+	// stopped, asideName finds the same name again.
+	for _, part := range []string{"-shm", "-journal", "-wal", ""} {
+		err := os.Rename(path+part, name+part)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if part == "-wal" {
+			crashstep.At(crashstep.LogSetAside)
+		}
+	}
+	return nil
+}
+
+func asideName(path string) (string, error) {
+	dir, err := os.ReadDir(filepath.Dir(path))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	for _, e := range dir {
+		log := filepath.Join(filepath.Dir(path), e.Name())
+		if name, ok := strings.CutSuffix(log, "-wal"); ok && strings.HasPrefix(name, path+unreadable) && !exists(name) {
+			return name, nil
+		}
+	}
+	name := path + unreadable + time.Now().Format("20060102-150405")
+	for exists(name) {
+		name += "-again"
+	}
+	return name, nil
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
 
 // escapePath makes a path safe inside a file: address.

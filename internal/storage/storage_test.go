@@ -4,10 +4,13 @@ package storage
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +23,7 @@ import (
 type secrets struct {
 	entries map[string][]byte
 	err     error
+	missing error // instead of ErrNotFound
 }
 
 func (s *secrets) Get(_ context.Context, name string) ([]byte, error) {
@@ -29,7 +33,7 @@ func (s *secrets) Get(_ context.Context, name string) ([]byte, error) {
 	if v, ok := s.entries[name]; ok {
 		return v, nil
 	}
-	return nil, keyring.ErrNotFound
+	return nil, cmp.Or(s.missing, keyring.ErrNotFound)
 }
 
 func (s *secrets) Set(_ context.Context, name, _ string, value []byte) error {
@@ -132,7 +136,7 @@ func TestLostKey(t *testing.T) {
 				t.Errorf("data lost: %v, %v", lost, err)
 			}
 			for _, path := range []string{stateFile(p), cacheFile(p)} {
-				aside, _ := filepath.Glob(escapeGlob(path) + ".unreadable-*")
+				aside, _ := filepath.Glob(escapeGlob(path) + ".unreadable-*[0-9]")
 				if len(aside) != 1 {
 					t.Errorf("%s: set aside as %v", path, aside)
 				} else if path == stateFile(p) {
@@ -147,6 +151,102 @@ func TestLostKey(t *testing.T) {
 				t.Error("the loss was forgotten after a restart")
 			}
 		})
+	}
+}
+
+// crashed returns the folders as a crash leaves them: with a log that isn't in
+// the file yet.
+func crashed(t *testing.T, change func(*Storage)) (paths.Paths, *secrets) {
+	t.Helper()
+	p, k := setup(t)
+	s := mustOpen(t, p, k)
+	change(s)
+	copied := paths.Paths{State: p.State + " copy", Cache: p.Cache + " copy"}
+	for from, to := range map[string]string{p.State: copied.State, p.Cache: copied.Cache} {
+		if err := os.CopyFS(to, os.DirFS(from)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	if info, err := os.Stat(stateFile(copied) + "-wal"); err != nil || info.Size() == 0 {
+		t.Fatalf("there is no log, so this test proves nothing: %v", err)
+	}
+	return copied, k
+}
+
+func TestLostKeyAfterACrash(t *testing.T) {
+	p, k := crashed(t, func(s *Storage) { s.setFact(t.Context(), "test", "old") })
+	right := k.entries[keyName]
+	k.entries[keyName] = []byte(strings.Repeat("ab", keySize))
+	mustOpen(t, p, k).Close()
+
+	// With the right key, the files set aside still have everything.
+	aside, _ := filepath.Glob(escapeGlob(stateFile(p)) + ".unreadable-*[0-9]")
+	if len(aside) != 1 {
+		t.Fatalf("set aside as %v", aside)
+	}
+	key, _ := hex.DecodeString(string(right))
+	db, err := openFile(t.Context(), aside[0], key, stateSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if got, err := (&Storage{State: db}).fact(t.Context(), "test"); err != nil || got != "old" {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+func TestNewerFileIsLeftAloneAfterACrash(t *testing.T) {
+	p, k := crashed(t, func(s *Storage) { s.State.Exec(`PRAGMA user_version=1000`) })
+	read := func() (all [][]byte) {
+		for _, part := range []string{"", "-wal"} {
+			b, err := os.ReadFile(stateFile(p) + part)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, b)
+		}
+		return all
+	}
+	before := read()
+	if _, err := Open(t.Context(), p, k); !errors.Is(err, ErrNewer) {
+		t.Errorf("got %v", err)
+	}
+	if after := read(); !slices.EqualFunc(before, after, bytes.Equal) {
+		t.Error("the file or its log was changed")
+	}
+}
+
+// If a part of the keyring is locked, the key could be in there.
+func TestKeyInALockedPart(t *testing.T) {
+	p, k := setup(t)
+	k.missing = errors.Join(keyring.ErrNotFound, keyring.ErrPartLocked)
+	s := mustOpen(t, p, k) // nothing to lose yet
+	s.Close()
+	clear(k.entries)
+	if _, err := Open(t.Context(), p, k); !errors.Is(err, keyring.ErrLocked) {
+		t.Errorf("got %v", err)
+	}
+	if len(k.entries) != 0 {
+		t.Error("a new key was made")
+	}
+}
+
+func TestForgetLoss(t *testing.T) {
+	p, k := setup(t)
+	mustOpen(t, p, k).Close()
+	for range 2 {
+		clear(k.entries)
+		s := mustOpen(t, p, k)
+		for _, want := range []bool{true, false} {
+			if lost, err := s.DataLost(t.Context()); lost != want || err != nil {
+				t.Errorf("data lost: %v, %v, want %v", lost, err, want)
+			}
+			if err := s.ForgetLoss(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.Close()
 	}
 }
 

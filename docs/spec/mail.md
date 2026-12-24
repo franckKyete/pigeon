@@ -147,6 +147,9 @@ Folders are recognised by the server's marks before their names, because names a
 
 - Keep the cache and the local-only data in separate files, so the cache can be deleted safely.
 - `state.db` holds the local-only data and `cache.db` the cache. A file that the key doesn't open is renamed to `….unreadable-` with the date and time.
+- A key counts as lost only if every part of the keyring is open and has no such entry.
+- Different keyring programs don't know each other's entries. If another one answers for one login, pigeon starts empty, and what it had is set aside.
+- KeePassXC asks before a program may save or read entries. Pigeon was built for that by reading KeePassXC's source, and not tried with the real one.
 - The keyring is used through its D-Bus interface directly. `zalando/go-keyring` shows the unlock dialog at every try and has no time limits, so pigeon couldn't wait quietly with it.
 - Set `PRAGMA temp_store = memory`, as the library recommends.
 - **To check early:** speed, memory use, and full-text search with encryption on. Nothing was run for this ticket.
