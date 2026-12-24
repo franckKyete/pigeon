@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/franckKyete/pigeon/internal/protocol"
+	"github.com/franckKyete/pigeon/internal/text"
 )
 
 var accountCommand = command{
@@ -119,7 +120,7 @@ func accountAdd(e *env, args []string) error {
 	if err := c.AskUser("account.add", protocol.AccountSettings{Settings: known}, &a, answer); err != nil {
 		return err
 	}
-	fmt.Fprintf(e.out, "Added %s\n", plain(a.Name))
+	fmt.Fprintf(e.out, "Added %s\n", text.Line(a.Name))
 	if a.Main {
 		fmt.Fprintln(e.out, "It is the main account: new emails come from it")
 	}
@@ -160,9 +161,32 @@ func accountList(e *env, args []string) error {
 		if a.Main {
 			main = "main"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", a.ID, plain(a.Name), plain(a.Address), a.Provider, main)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", a.ID, text.Line(a.Name), text.Line(a.Address), a.Provider, main)
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, a := range list {
+		fmt.Fprintf(e.out, "\n%s: %s\n", text.Line(a.Name), foldersInUse(a))
+	}
+	return nil
+}
+
+// foldersInUse shows the folders that pigeon found. Missing ones are created
+// only once something has to go there.
+func foldersInUse(a protocol.Account) string {
+	if a.Folders == nil {
+		return "folders not looked for yet"
+	}
+	var all []string
+	for _, f := range []struct{ role, label string }{{"archive", "Archive"}, {"trash", "Trash"}, {"sent", "Sent"}} {
+		name, found := a.Folders[f.role]
+		if !found {
+			name = "none on the server"
+		}
+		all = append(all, f.label+" = "+text.Line(name))
+	}
+	return strings.Join(all, ", ")
 }
 
 func listAccounts() ([]protocol.Account, error) {
@@ -227,7 +251,7 @@ func accountSet(e *env, args []string) error {
 	if err := c.AskUser("account.set", protocol.AccountChange{Account: a.ID, Settings: change}, &a, answer); err != nil {
 		return err
 	}
-	fmt.Fprintf(e.out, "Changed %s\n", plain(a.Name))
+	fmt.Fprintf(e.out, "Changed %s\n", text.Line(a.Name))
 	return nil
 }
 

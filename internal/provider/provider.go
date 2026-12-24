@@ -82,14 +82,40 @@ type Account interface {
 type Sink interface {
 	Apply(ctx context.Context, b Batch) error
 	Status(s Status, err error)
+	// Stored returns every message that Apply has kept for this account, so that
+	// the provider can compare them with the service after a restart.
+	Stored(ctx context.Context) ([]Stored, error)
+	// Since is the age limit: older messages outside the inbox aren't kept. It
+	// moves on with time.
+	Since() time.Time
+}
+
+// Stored is what a provider gets back about a message.
+type Stored struct {
+	ID           MessageID
+	Global       string
+	Conversation ConversationKey
+	Places       []Place
+	References   []string
 }
 
 type Batch struct {
-	Messages []Message // new or changed; a new Conversation value means "regrouped"
+	Messages []Message // new to the core
+	Updates  []Update  // known ones, with what can change
 	Removed  []MessageID
-	Folders  []Folder
+	Folders  []Folder // all of the account's folders, or nil if none changed
 	Position Position
 	Initial  bool // part of the account's first sync: never announce these messages
+}
+
+// Update is the new state of a message that the core already has. A new
+// Conversation value means "regrouped".
+type Update struct {
+	ID           MessageID
+	Conversation ConversationKey
+	InInbox      bool
+	Places       []Place
+	Read         bool
 }
 
 type Message struct {
@@ -97,7 +123,7 @@ type Message struct {
 	Global       string          // Message-ID for mail; recognises the same message again
 	Conversation ConversationKey // chosen by the provider; the core keeps its own ID
 	InInbox      bool            // the provider decides what "inbox" means
-	Folders      []FolderID
+	Places       []Place         // one on most servers, several on Gmail or for copies
 	From         Person
 	To, Cc, Bcc  []Person // Bcc only on the user's own messages and drafts
 	ReplyTo      []Person // where answers should go; empty means From
@@ -110,6 +136,12 @@ type Message struct {
 	Sent         time.Time
 	Read, Draft  bool
 	Body         *Body // nil when not downloaded
+}
+
+// Place is a folder that holds a message.
+type Place struct {
+	Folder FolderID
+	Ref    string // finds the message in there; opaque to the core
 }
 
 type Query struct {
@@ -237,6 +269,18 @@ const (
 	Unsafe        // stopped before signing in, with *NeedsYes as the error
 )
 
+// Role is what a folder is for.
+type Role string
+
+const (
+	Inbox   Role = "inbox"
+	Archive Role = "archive"
+	Trash   Role = "trash"
+	Sent    Role = "sent"
+	Drafts  Role = "drafts"
+	Spam    Role = "spam"
+)
+
 type LeaveWay int
 
 const (
@@ -258,6 +302,7 @@ type (
 	Folder          struct {
 		ID   FolderID
 		Name string
+		Role Role // empty for ordinary folders
 	}
 	Body struct {
 		Text        string   // plain text. A service that also wants a formatted copy makes it from this

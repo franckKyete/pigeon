@@ -30,11 +30,16 @@ func TestContract(t *testing.T) {
 	smtp := testkit.StartSendingServer(t, &cert)
 
 	t.Run("TLS", func(t *testing.T) {
-		contracttest.Run(t, contracttest.Service{Provider: imap.Provider{}, Settings: settings(dovecot.TLS, smtp.TLS), Sending: smtp})
+		contracttest.Run(t, contracttest.Service{Provider: imap.Provider{}, Settings: settings(dovecot.TLS, smtp.TLS), Sending: smtp, Dovecot: dovecot})
 	})
 	upgraded := settings("starttls://"+dovecot.Plain, "starttls://"+smtp.Plain)
 	t.Run("STARTTLS", func(t *testing.T) {
-		contracttest.Run(t, contracttest.Service{Provider: imap.Provider{}, Settings: upgraded, Sending: smtp})
+		contracttest.Run(t, contracttest.Service{Provider: imap.Provider{}, Settings: upgraded, Sending: smtp, Dovecot: dovecot})
+	})
+
+	t.Run("few features", func(t *testing.T) {
+		few := testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: cert, Hide: []string{"MOVE", "UIDPLUS", "CONDSTORE", "QRESYNC", "ESEARCH", "SPECIAL-USE"}})
+		contracttest.Run(t, contracttest.Service{Provider: imap.Provider{}, Settings: settings(few.TLS, smtp.TLS), Sending: smtp, Dovecot: few})
 	})
 
 	asks := func(t *testing.T, s provider.Settings, words ...string) provider.Settings {

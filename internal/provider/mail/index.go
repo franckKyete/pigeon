@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package mail
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/emersion/go-imap/v2"
+
+	"github.com/franckKyete/pigeon/internal/provider"
+)
+
+// index is what the core has stored for an account, arranged for comparing it
+// with the server. It also groups messages into conversations.
+type index struct {
+	inbox    provider.FolderID
+	messages map[provider.MessageID]*known
+	at       map[spot]*known
+	// groups holds the messages of each conversation, and byReference the
+	// conversation that each Message-ID belongs to, seen or only mentioned.
+	groups      map[provider.ConversationKey]map[*known]bool
+	byReference map[string]provider.ConversationKey
+
+	// What has changed since the last batch.
+	fresh   map[provider.MessageID]provider.Message
+	touched map[*known]bool
+	removed map[provider.MessageID]bool
+}
+
+// known is one stored message.
+type known struct {
+	id           provider.MessageID
+	conversation provider.ConversationKey
+	references   []string // its own Message-ID included
+	spots        map[spot]bool
+}
+
+// spot is one copy of a message on the server. The value in known.spots says
+// whether that copy is read.
+type spot struct {
+	folder   provider.FolderID
+	validity uint32 // changes when the server numbers the folder anew
+	uid      imap.UID
+}
+
+// ref is how the core stores a spot.
+func (s spot) ref(read bool) string {
+	text := fmt.Sprintf("%d/%d", s.validity, s.uid)
+	if read {
+		text += " read"
+	}
+	return text
+}
+
+func readRef(p provider.Place) (s spot, read, ok bool) {
+	s.folder = p.Folder
+	text, read := strings.CutSuffix(p.Ref, " read")
+	_, err := fmt.Sscanf(text, "%d/%d", &s.validity, &s.uid)
+	return s, read, err == nil
+}
+
+func newIndex(inbox provider.FolderID, stored []provider.Stored) *index {
+	x := &index{
+		inbox:       inbox,
+		messages:    make(map[provider.MessageID]*known, len(stored)),
+		at:          make(map[spot]*known, len(stored)),
+		groups:      map[provider.ConversationKey]map[*known]bool{},
+		byReference: map[string]provider.ConversationKey{},
+	}
+	for _, s := range stored {
+		k := &known{id: s.ID, references: ownFirst(s.Global, s.References), spots: map[spot]bool{}}
+		for _, p := range s.Places {
+			if at, read, ok := readRef(p); ok {
+				k.spots[at] = read
+				x.at[at] = k
+			}
+		}
+		x.messages[k.id] = k
+		x.join(k, s.Conversation)
+	}
+	x.settled()
+	return x
+}
+
+func ownFirst(global string, references []string) []string {
+	if global == "" {
+		return references
+	}
+	return append([]string{global}, references...)
+}
+
+// settled is called once the changes are stored.
+func (x *index) settled() {
+	x.fresh = map[provider.MessageID]provider.Message{}
+	x.touched = map[*known]bool{}
+	x.removed = map[provider.MessageID]bool{}
+}
+
+func (x *index) changes() int { return len(x.fresh) + len(x.touched) + len(x.removed) }
+
+// batch is everything that has changed.
+func (x *index) batch() provider.Batch {
+	var b provider.Batch
+	for k := range x.touched {
+		inInbox, read, places := k.state(x.inbox)
+		if m, isNew := x.fresh[k.id]; isNew {
+			m.Conversation, m.InInbox, m.Read, m.Places = k.conversation, inInbox, read, places
+			b.Messages = append(b.Messages, m)
+		} else {
+			b.Updates = append(b.Updates, provider.Update{ID: k.id, Conversation: k.conversation, InInbox: inInbox, Read: read, Places: places})
+		}
+	}
+	// In a fixed order, so that the same mail always gives the same result.
+	slices.SortFunc(b.Messages, func(a, c provider.Message) int { return a.Sent.Compare(c.Sent) })
+	b.Removed = slices.Sorted(maps.Keys(x.removed))
+	return b
+}
+
+// state sums up all copies. A message counts as read once every copy is.
+func (k *known) state(inbox provider.FolderID) (inInbox, read bool, places []provider.Place) {
+	read = true
+	for at, isRead := range k.spots {
+		inInbox = inInbox || at.folder == inbox
+		read = read && isRead
+		places = append(places, provider.Place{Folder: at.folder, Ref: at.ref(isRead)})
+	}
+	slices.SortFunc(places, func(a, b provider.Place) int { return strings.Compare(string(a.Folder)+a.Ref, string(b.Folder)+b.Ref) })
+	return inInbox, read, places
+}
+
+// found takes in a message from the server. If it is known already, only the new
+// place counts: the first copy decides what is shown.
+func (x *index) found(at spot, m provider.Message, read bool) {
+	k := x.messages[m.ID]
+	if k == nil {
+		k = &known{id: m.ID, references: ownFirst(m.Global, m.References), spots: map[spot]bool{}}
+		x.messages[m.ID] = k
+		delete(x.removed, m.ID) // it only moved, and the new state replaces the old
+		x.fresh[m.ID] = m
+		x.join(k, x.conversationOf(k))
+	}
+	k.spots[at] = read
+	x.at[at] = k
+	x.touched[k] = true
+}
+
+// flagged takes in the read state of one copy.
+func (x *index) flagged(at spot, read bool) {
+	if k := x.at[at]; k != nil && k.spots[at] != read {
+		k.spots[at] = read
+		x.touched[k] = true
+	}
+}
+
+// gone removes one copy. Without any copy left, the message goes too.
+func (x *index) gone(at spot) {
+	k := x.at[at]
+	if k == nil {
+		return
+	}
+	delete(x.at, at)
+	delete(k.spots, at)
+	x.touched[k] = true
+	if len(k.spots) > 0 {
+		return
+	}
+	delete(x.touched, k)
+	delete(x.messages, k.id)
+	delete(x.groups[k.conversation], k)
+	if _, isNew := x.fresh[k.id]; isNew {
+		delete(x.fresh, k.id)
+		return
+	}
+	x.removed[k.id] = true
+}
+
+// in returns the numbers of the messages known in a folder.
+func (x *index) in(folder provider.FolderID, validity uint32) map[imap.UID]bool {
+	uids := map[imap.UID]bool{}
+	for at := range x.at {
+		if at.folder == folder && at.validity == validity {
+			uids[at.uid] = true
+		}
+	}
+	return uids
+}
+
+// outdated returns the copies in a folder from before it was numbered anew.
+func (x *index) outdated(folder provider.FolderID, validity uint32) []spot {
+	var old []spot
+	for at := range x.at {
+		if at.folder == folder && at.validity != validity {
+			old = append(old, at)
+		}
+	}
+	return old
+}
+
+// conversationOf finds the conversation of a new message by its headers. If it
+// ties several together, they become one.
+func (x *index) conversationOf(k *known) provider.ConversationKey {
+	var keys []provider.ConversationKey
+	for _, id := range k.references {
+		if key, ok := x.byReference[id]; ok && !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return provider.ConversationKey(k.id) // the first message gives its name
+	}
+	// The largest one keeps its key, so that the fewest messages move.
+	slices.SortFunc(keys, func(a, b provider.ConversationKey) int {
+		if d := len(x.groups[b]) - len(x.groups[a]); d != 0 {
+			return d
+		}
+		return strings.Compare(string(a), string(b))
+	})
+	for _, other := range keys[1:] {
+		x.merge(other, keys[0])
+	}
+	return keys[0]
+}
+
+func (x *index) merge(from, to provider.ConversationKey) {
+	for k := range x.groups[from] {
+		x.join(k, to)
+		x.touched[k] = true
+	}
+	delete(x.groups, from)
+	for id, key := range x.byReference {
+		if key == from {
+			x.byReference[id] = to
+		}
+	}
+}
+
+// join puts a message into a conversation.
+func (x *index) join(k *known, key provider.ConversationKey) {
+	k.conversation = key
+	if x.groups[key] == nil {
+		x.groups[key] = map[*known]bool{}
+	}
+	x.groups[key][k] = true
+	for _, id := range k.references {
+		x.byReference[id] = key
+	}
+}

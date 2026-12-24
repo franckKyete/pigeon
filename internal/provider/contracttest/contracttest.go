@@ -24,12 +24,14 @@ type Service struct {
 	// Settings sign in to a mailbox of its own for each user name.
 	Settings func(user string) provider.Settings
 	Sending  *testkit.SendingServer
+	Dovecot  *testkit.Dovecot
 }
 
 // Run tests a provider against a server.
 func Run(t *testing.T, s Service) {
 	t.Run("Form", s.form)
 	t.Run("Check", s.check)
+	t.Run("Sync", s.sync)
 }
 
 func (s Service) form(t *testing.T) {

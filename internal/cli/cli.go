@@ -11,10 +11,10 @@ import (
 	"os"
 	"strings"
 	"syscall"
-	"unicode"
 
 	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/protocol"
+	"github.com/franckKyete/pigeon/internal/text"
 	"github.com/franckKyete/pigeon/internal/version"
 )
 
@@ -38,7 +38,7 @@ type env struct {
 // problem prints to the error output. The text may come from a server.
 func (e *env) problem(format string, a ...any) {
 	for line := range strings.Lines(fmt.Sprintf(format, a...)) {
-		fmt.Fprintln(e.err, plain(line))
+		fmt.Fprintln(e.err, text.Line(line))
 	}
 }
 
@@ -53,6 +53,7 @@ type command struct {
 func commands() []command {
 	return []command{
 		accountCommand,
+		listCommand,
 		statusCommand,
 		configCommand,
 	}
@@ -143,17 +144,6 @@ func (e *env) parseFlags(c string, args []string, define func(*flag.FlagSet)) ([
 		rest = append(rest, f.Arg(0))
 		args = f.Args()[1:]
 	}
-}
-
-// plain makes a text from outside safe to print: no control characters, which
-// could change the terminal.
-func plain(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return r
-	}, s)
 }
 
 // notRunning explains why the daemon can't be reached.

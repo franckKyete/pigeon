@@ -24,18 +24,23 @@ func (s *Signal) Send() {
 	}
 }
 
-// Listen returns a channel that gets a value after changes, until stop is called.
-func (s *Signal) Listen() (changed <-chan struct{}, stop func()) {
+// Listen returns a channel that gets a value after changes to any of the signals,
+// until stop is called.
+func Listen(signals ...*Signal) (changed <-chan struct{}, stop func()) {
 	c := make(chan struct{}, 1)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.listeners == nil {
-		s.listeners = map[chan struct{}]bool{}
-	}
-	s.listeners[c] = true
-	return c, func() {
+	for _, s := range signals {
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		delete(s.listeners, c)
+		if s.listeners == nil {
+			s.listeners = map[chan struct{}]bool{}
+		}
+		s.listeners[c] = true
+		s.mu.Unlock()
+	}
+	return c, func() {
+		for _, s := range signals {
+			s.mu.Lock()
+			delete(s.listeners, c)
+			s.mu.Unlock()
+		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/franckKyete/pigeon/internal/protocol"
+	"github.com/franckKyete/pigeon/internal/text"
 )
 
 // terminal returns the terminal that the user types in, or nil for a script.
@@ -48,7 +49,7 @@ func (e *env) askFor(f protocol.FormField) (string, error) {
 			label += ", may stay empty"
 		}
 		if f.Value != "" {
-			label += " [" + plain(f.Value) + "]"
+			label += " [" + text.Line(f.Value) + "]"
 		}
 		fmt.Fprint(e.err, label+": ")
 	}

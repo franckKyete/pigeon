@@ -52,6 +52,7 @@ func openFile(ctx context.Context, path string, key []byte, s schema) (*sql.DB, 
 		}
 		return c.Exec(`
 			PRAGMA temp_store=memory;
+			PRAGMA cache_size=-16000;
 			PRAGMA busy_timeout=10000;
 			PRAGMA synchronous=full;
 			PRAGMA foreign_keys=on;

@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Package engine keeps every account in sync with its provider. It treats them
+// all alike.
+package engine
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"sync"
+	"time"
+
+	"github.com/franckKyete/pigeon/internal/accounts"
+	"github.com/franckKyete/pigeon/internal/cache"
+	"github.com/franckKyete/pigeon/internal/clock"
+	"github.com/franckKyete/pigeon/internal/logs"
+	"github.com/franckKyete/pigeon/internal/provider"
+	"github.com/franckKyete/pigeon/internal/signal"
+)
+
+// startAgain is how long to wait after an account couldn't be started, such as
+// while the keyring is locked.
+const startAgain = 10 * time.Second
+
+// Engine runs the sync of all accounts.
+type Engine struct {
+	// Changed is sent when the state of an account changes.
+	Changed signal.Signal
+
+	accounts *accounts.Manager
+	cache    *cache.Cache
+	maxAge   func() time.Duration
+
+	mu     sync.Mutex
+	states map[accounts.ID]State
+}
+
+// State is how an account is doing.
+type State struct {
+	Status provider.Status
+	Err    error     // why it isn't online
+	Since  time.Time // when Status began
+	Synced bool      // it has been online since pigeon started
+}
+
+// New returns an engine that hasn't started. maxAge is how long mail outside the
+// inbox is kept.
+func New(m *accounts.Manager, c *cache.Cache, maxAge func() time.Duration) *Engine {
+	return &Engine{accounts: m, cache: c, maxAge: maxAge, states: map[accounts.ID]State{}}
+}
+
+// States returns the state of every account that runs.
+func (e *Engine) States() map[accounts.ID]State {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return maps.Clone(e.states)
+}
+
+// running is the sync of one account.
+type running struct {
+	account accounts.Account
+	cancel  context.CancelFunc
+	done    chan struct{}
+}
+
+func (r running) stop() {
+	r.cancel()
+	<-r.done
+}
+
+// Run syncs all accounts, and follows changes to them, until ctx ends.
+func (e *Engine) Run(ctx context.Context) {
+	changed, stop := signal.Listen(&e.accounts.Changed)
+	defer stop()
+	all := map[accounts.ID]running{}
+	defer func() {
+		for _, r := range all {
+			r.stop()
+		}
+	}()
+	for {
+		if err := e.follow(ctx, all); err != nil && ctx.Err() == nil {
+			logs.Warn("following the accounts failed", logs.Err(err))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		}
+	}
+}
+
+// follow starts and stops accounts until all fits what the user has set up.
+func (e *Engine) follow(ctx context.Context, all map[accounts.ID]running) error {
+	list, err := e.accounts.List(ctx)
+	if err != nil {
+		return err
+	}
+	wanted := map[accounts.ID]bool{}
+	for _, a := range list {
+		wanted[a.ID] = true
+		if r, runs := all[a.ID]; runs {
+			if r.account.Revision == a.Revision {
+				continue
+			}
+			r.stop()
+		}
+		all[a.ID] = e.start(ctx, a)
+	}
+	for id, r := range all {
+		if !wanted[id] {
+			r.stop()
+			delete(all, id)
+			e.mu.Lock()
+			delete(e.states, id)
+			e.mu.Unlock()
+		}
+	}
+	// An account can be removed while its mail is being stored, so look at what
+	// is there, not at what was running.
+	cached, err := e.cache.Accounts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range cached {
+		if !wanted[accounts.ID(id)] {
+			if err := e.cache.Forget(ctx, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (e *Engine) start(ctx context.Context, a accounts.Account) running {
+	ctx, cancel := context.WithCancel(ctx)
+	r := running{a, cancel, make(chan struct{})}
+	e.set(a.ID, provider.Offline, nil)
+	logs.Go(func() {
+		defer close(r.done)
+		for {
+			err := e.sync(ctx, a)
+			if ctx.Err() != nil || errors.Is(err, provider.ErrSignIn) {
+				return // a new password starts it again
+			}
+			logs.Warn("syncing an account ended", logs.Account(int64(a.ID)), logs.Err(err))
+			if clock.Sleep(ctx, startAgain) != nil {
+				return
+			}
+		}
+	})
+	return r
+}
+
+func (e *Engine) sync(ctx context.Context, a accounts.Account) error {
+	open, err := e.accounts.Open(ctx, a)
+	if err != nil {
+		e.set(a.ID, provider.Offline, err)
+		return err
+	}
+	from, err := e.cache.Begin(ctx, int64(a.ID))
+	if err != nil {
+		return err
+	}
+	return open.Sync(ctx, from, &sink{e, a})
+}
+
+func (e *Engine) set(id accounts.ID, status provider.Status, err error) {
+	e.mu.Lock()
+	old, had := e.states[id]
+	now := State{Status: status, Err: err, Since: old.Since, Synced: old.Synced || status == provider.Online}
+	if !had || old.Status != status {
+		now.Since = clock.Now()
+	}
+	e.states[id] = now
+	e.mu.Unlock()
+	e.Changed.Send()
+	if had && old.Status == status {
+		return
+	}
+	switch status {
+	case provider.Online:
+		logs.Info("an account is connected", logs.Account(int64(id)), logs.Took(now.Since.Sub(old.Since)))
+	case provider.Offline:
+		if had {
+			logs.Info("an account lost its connection", logs.Account(int64(id)), logs.Err(err))
+		}
+	case provider.SignInRefused:
+		logs.Warn("a sign-in was refused", logs.Account(int64(id)))
+	case provider.Unsafe:
+		logs.Warn("a server is no longer as safe as before", logs.Account(int64(id)))
+	}
+}
+
+// sink is where a provider hands over an account's mail.
+type sink struct {
+	engine  *Engine
+	account accounts.Account
+}
+
+func (s *sink) Apply(ctx context.Context, b provider.Batch) error {
+	if err := s.engine.cache.Apply(ctx, int64(s.account.ID), s.account.Address(), b); err != nil {
+		return err
+	}
+	if n := len(b.Messages); n > 0 {
+		logs.Info("new messages stored", logs.Account(int64(s.account.ID)), logs.Count("messages", n))
+	}
+	return nil
+}
+
+func (s *sink) Status(status provider.Status, err error) { s.engine.set(s.account.ID, status, err) }
+
+func (s *sink) Stored(ctx context.Context) ([]provider.Stored, error) {
+	return s.engine.cache.Stored(ctx, int64(s.account.ID))
+}
+
+func (s *sink) Since() time.Time { return clock.Now().Add(-s.engine.maxAge()) }

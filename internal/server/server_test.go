@@ -61,7 +61,7 @@ func (c *counter) set(rows ...Row) {
 
 func (c *counter) watch() Watch {
 	return DefineWatch("counter", Command, func(context.Context, NoFields) (Live, error) {
-		changed, stop := c.signal.Listen()
+		changed, stop := signal.Listen(&c.signal)
 		return Live{Changed: changed, Stop: stop, Read: func(context.Context) (Rows, error) {
 			c.mu.Lock()
 			defer c.mu.Unlock()

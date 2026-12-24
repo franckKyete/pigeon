@@ -4,10 +4,20 @@ package protocol
 
 // Status answers the request "status".
 type Status struct {
-	Version  string    `json:"version"`
-	Format   int       `json:"format"`
-	Started  int64     `json:"started"`
-	Problems []Problem `json:"problems"`
+	Version  string         `json:"version"`
+	Format   int            `json:"format"`
+	Started  int64          `json:"started"`
+	Problems []Problem      `json:"problems"`
+	Accounts []AccountState `json:"accounts"`
+}
+
+// AccountState is how one account is doing.
+type AccountState struct {
+	ID    string `json:"id"` // the number that the log uses
+	Name  string `json:"name"`
+	State string `json:"state"` // "connecting", "online", "offline" or "sign_in"
+	Text  string `json:"text"`
+	Since int64  `json:"since"`
 }
 
 // Problem is something the user may want to know or do.

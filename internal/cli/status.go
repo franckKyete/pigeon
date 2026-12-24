@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/franckKyete/pigeon/internal/protocol"
+	"github.com/franckKyete/pigeon/internal/text"
 	"github.com/franckKyete/pigeon/internal/version"
 )
 
@@ -94,8 +95,11 @@ func (s *statusJSON) print(e *env) {
 		fmt.Fprintf(e.out, "This command has version %s\n", s.Command)
 		return
 	}
+	for _, a := range s.Daemon.Accounts {
+		fmt.Fprintf(e.out, "%s (%s): %s\n", text.Line(a.Name), a.ID, text.Line(a.Text))
+	}
 	for _, p := range s.Daemon.Problems {
-		fmt.Fprintln(e.out, p.Text)
+		fmt.Fprintln(e.out, text.Line(p.Text))
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/franckKyete/pigeon/internal/accounts"
+	"github.com/franckKyete/pigeon/internal/cache"
+	"github.com/franckKyete/pigeon/internal/engine"
 	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/paths"
@@ -22,18 +24,21 @@ const lookAgain = 2 * time.Second
 // askAgain is how long pigeon leaves the user alone after a dismissed dialog.
 const askAgain = 10 * time.Minute
 
-// data is the storage, or the reason why it isn't open. The zero value is still
-// opening.
+// data is the storage, or the reason why it isn't open. Without either it is
+// still opening.
 type data struct {
 	mu     sync.Mutex
 	opened *opened
 	why    error
+	maxAge func() time.Duration // the setting
 }
 
 // opened is what works once the storage is open.
 type opened struct {
 	store    *storage.Storage
 	accounts *accounts.Manager
+	cache    *cache.Cache
+	engine   *engine.Engine
 }
 
 // ring is what data needs from the keyring.
@@ -46,7 +51,7 @@ type ring interface {
 func (d *data) open(ctx context.Context, p paths.Paths, k ring) *opened {
 	asked := false
 	for {
-		o, err := tryOpen(ctx, p, k)
+		o, err := d.tryOpen(ctx, p, k)
 		if ctx.Err() != nil {
 			if o != nil {
 				o.store.Close()
@@ -77,17 +82,18 @@ func (d *data) open(ctx context.Context, p paths.Paths, k ring) *opened {
 	}
 }
 
-func tryOpen(ctx context.Context, p paths.Paths, k ring) (*opened, error) {
+func (d *data) tryOpen(ctx context.Context, p paths.Paths, k ring) (*opened, error) {
 	store, err := storage.Open(ctx, p, k)
 	if err != nil {
 		return nil, err
 	}
-	m, err := accounts.New(ctx, store, k, providers)
+	c := cache.New(store.Cache)
+	m, err := accounts.New(ctx, store, k, providers, func(ctx context.Context, id accounts.ID) error { return c.Forget(ctx, int64(id)) })
 	if err != nil {
 		store.Close()
 		return nil, err
 	}
-	return &opened{store, m}, nil
+	return &opened{store, m, c, engine.New(m, c, d.maxAge)}, nil
 }
 
 // set remembers the outcome of a try, and says whether it is a new one.

@@ -24,6 +24,10 @@ const (
 	StorageReady Step = "both databases are ready"
 	LogSetAside  Step = "the log of an unreadable database is set aside, the database isn't"
 
+	BatchFetched Step = "new messages are fetched, not stored"
+	BatchHalf    Step = "new messages are written, their transaction isn't complete"
+	BatchStored  Step = "new messages are stored"
+
 	AccountNoted    Step = "a new account is noted, its password isn't saved"
 	AccountSecret   Step = "a new account's password is saved, the account isn't ready"
 	AccountPassword Step = "an account's new password is saved, its settings aren't"
@@ -36,6 +40,9 @@ var FirstStart = []Step{KeyMade, KeySaved, FileMade, SchemaMade, StateOpened, St
 
 // LostKey lists the steps of a start after the key was lost.
 var LostKey = []Step{KeyMade, KeySaved, LogSetAside, FileMade, SchemaMade, StateOpened, StorageReady}
+
+// Sync lists the steps of storing new messages.
+var Sync = []Step{BatchFetched, BatchHalf, BatchStored}
 
 // AddAccount and RemoveAccount list the steps of managing accounts.
 var (

@@ -10,6 +10,9 @@ type Account struct {
 	Provider string            `json:"provider"` // only to show
 	Main     bool              `json:"main"`
 	Settings map[string]string `json:"settings"`
+	// Folders names the folders for the inbox, the archive and so on. One that is
+	// missing on the server isn't listed. It is absent before the first sync.
+	Folders map[string]string `json:"folders,omitempty"`
 }
 
 // AccountSettings are the fields of account.form, account.check and account.add.

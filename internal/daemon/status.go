@@ -16,11 +16,16 @@ func (d *Daemon) statusRequest() server.Request {
 		if err != nil {
 			return nil, err
 		}
+		states, err := d.accountStates(ctx)
+		if err != nil {
+			return nil, err
+		}
 		return protocol.Status{
 			Version:  version.String(),
 			Format:   protocol.Format,
 			Started:  protocol.Millis(d.started),
 			Problems: append(append([]protocol.Problem{}, problems...), d.prefs.problems()...),
+			Accounts: states,
 		}, nil
 	})
 }

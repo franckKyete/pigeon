@@ -12,6 +12,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/protocol"
 	"github.com/franckKyete/pigeon/internal/provider"
 	"github.com/franckKyete/pigeon/internal/server"
+	"github.com/franckKyete/pigeon/internal/signal"
 )
 
 // withAccounts runs f with the account manager, once the data is open, and
@@ -80,12 +81,24 @@ func (d *Daemon) accountsWatch() server.Watch {
 		if err != nil {
 			return server.Live{}, err
 		}
-		changed, stop := open.accounts.Changed.Listen()
+		changed, stop := signal.Listen(&open.accounts.Changed, &open.cache.Changed)
 		return server.Live{Changed: changed, Stop: stop, Read: func(ctx context.Context) (server.Rows, error) {
 			list, err := open.accounts.List(ctx)
 			var rows server.Rows
 			for _, a := range list {
 				row := describe(a)
+				folders, err := open.cache.Folders(ctx, int64(a.ID))
+				if err != nil {
+					return rows, err
+				}
+				for _, f := range folders {
+					if f.Role != "" {
+						if row.Folders == nil {
+							row.Folders = map[string]string{}
+						}
+						row.Folders[string(f.Role)] = f.Name
+					}
+				}
 				rows.List = append(rows.List, server.Row{ID: row.ID, Value: row})
 			}
 			return rows, err

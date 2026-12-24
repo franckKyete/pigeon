@@ -68,3 +68,24 @@ func TestEverySourceFileHasItsLicenceLine(t *testing.T) {
 		t.Errorf("only %d files were checked", checked)
 	}
 }
+
+// The provider contract is in the spec and in the code. They must not drift
+// apart.
+func TestContractIsTheSameInTheSpec(t *testing.T) {
+	root, err := testkit.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := os.ReadFile(filepath.Join(root, "docs/spec/contracts.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := os.ReadFile(filepath.Join(root, "internal/provider/provider.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, contract, _ := strings.Cut(string(code), "\n\n")
+	if !strings.Contains(string(spec), "```go\n"+contract+"```") {
+		t.Error("internal/provider/provider.go and docs/spec/contracts.md differ")
+	}
+}

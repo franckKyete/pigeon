@@ -5,7 +5,6 @@ package imap
 
 import (
 	"context"
-	"errors"
 
 	"github.com/emersion/go-imap/v2/imapclient"
 
@@ -29,7 +28,10 @@ func (p Provider) Check(ctx context.Context, s provider.Settings) (string, error
 	return p.Name(), mail.Check(ctx, s, func(*imapclient.Client) error { return nil })
 }
 
-// Open comes with the first sync.
-func (Provider) Open(context.Context, provider.Settings) (provider.Account, error) {
-	return nil, errors.ErrUnsupported
+func (Provider) Open(_ context.Context, s provider.Settings) (provider.Account, error) {
+	a, err := mail.Open(s)
+	if err != nil {
+		return nil, err
+	}
+	return a, nil
 }
