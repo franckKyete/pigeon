@@ -36,22 +36,36 @@ func FromEnv() (Paths, error) {
 	if err != nil {
 		return Paths{}, err
 	}
-	dir := func(variable, fallback string) string {
-		if v := os.Getenv(variable); filepath.IsAbs(v) {
-			return filepath.Join(v, "pigeon")
-		}
-		return filepath.Join(home, fallback, "pigeon")
-	}
 	return Paths{
 		Runtime: filepath.Join(runtime, "pigeon"),
-		Config:  dir("XDG_CONFIG_HOME", ".config"),
-		State:   dir("XDG_STATE_HOME", ".local/state"),
-		Cache:   dir("XDG_CACHE_HOME", ".cache"),
+		Config:  folder(home, "XDG_CONFIG_HOME", ".config"),
+		State:   folder(home, "XDG_STATE_HOME", ".local/state"),
+		Cache:   folder(home, "XDG_CACHE_HOME", ".cache"),
 	}, nil
+}
+
+func folder(home, variable, fallback string) string {
+	if v := os.Getenv(variable); filepath.IsAbs(v) {
+		return filepath.Join(v, "pigeon")
+	}
+	return filepath.Join(home, fallback, "pigeon")
+}
+
+// PreferencesFromEnv is where the preferences file is. Unlike FromEnv it also
+// works without a graphical session.
+func PreferencesFromEnv() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return Paths{Config: folder(home, "XDG_CONFIG_HOME", ".config")}.Preferences(), nil
 }
 
 // Socket is where the daemon listens.
 func (p Paths) Socket() string { return filepath.Join(p.Runtime, "socket") }
+
+// Preferences is the file that only the user edits.
+func (p Paths) Preferences() string { return filepath.Join(p.Config, "config.toml") }
 
 // Lock is held by the running daemon.
 func (p Paths) Lock() string { return filepath.Join(p.Runtime, "lock") }

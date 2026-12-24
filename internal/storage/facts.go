@@ -12,7 +12,10 @@ import (
 )
 
 // Facts are single values that exist only here.
-const factLossSeen = "loss seen"
+const (
+	factLossSeen    = "loss seen"
+	factPreferences = "last good preferences"
+)
 
 // DataLost says that older data was set aside, and that the user hasn't started
 // again since. The files themselves tell, so no crash can hide a loss.
@@ -45,6 +48,17 @@ func (s *Storage) newestAside() (string, error) {
 		}
 	}
 	return newest, err
+}
+
+// LastPreferences is the text of the last preferences file without a mistake. It
+// is empty if there was none.
+func (s *Storage) LastPreferences(ctx context.Context) (string, error) {
+	return s.fact(ctx, factPreferences)
+}
+
+// SetLastPreferences remembers such a text.
+func (s *Storage) SetLastPreferences(ctx context.Context, text string) error {
+	return s.setFact(ctx, factPreferences, text)
 }
 
 func (s *Storage) setFact(ctx context.Context, name, value string) error {

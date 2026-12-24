@@ -20,7 +20,7 @@ func (d *Daemon) statusRequest() server.Request {
 			Version:  version.String(),
 			Format:   protocol.Format,
 			Started:  protocol.Millis(d.started),
-			Problems: append([]protocol.Problem{}, problems...),
+			Problems: append(append([]protocol.Problem{}, problems...), d.prefs.problems()...),
 		}, nil
 	})
 }
