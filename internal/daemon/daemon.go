@@ -7,6 +7,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/server"
@@ -16,6 +17,7 @@ import (
 // Daemon is one running pigeond.
 type Daemon struct {
 	started time.Time
+	data    data
 }
 
 // Run is the whole life of the daemon. It ends when ctx does.
@@ -35,9 +37,28 @@ func Run(ctx context.Context, p paths.Paths) error {
 		return err
 	}
 	logs.Info("started", logs.Version(version.String()))
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	working := make(chan struct{})
+	logs.Go(func() {
+		defer close(working)
+		d.work(ctx, p)
+	})
 	err = s.Serve(ctx)
+	cancel()
+	<-working
 	logs.Info("stopped")
 	return err
+}
+
+// work is everything the daemon does by itself, beside answering clients.
+func (d *Daemon) work(ctx context.Context, p paths.Paths) {
+	store := d.data.open(ctx, p, &keyring.Keyring{})
+	if store == nil {
+		return
+	}
+	defer d.data.close()
+	<-ctx.Done()
 }
 
 // requests lists everything clients can ask for. Each request has a file of its

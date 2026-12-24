@@ -25,12 +25,15 @@ func want(t *testing.T, r testkit.Result, code int, texts ...string) {
 	}
 }
 
+func contains(s, part string) bool { return strings.Contains(s, part) }
+
 func TestStatus(t *testing.T) {
 	t.Parallel()
 	c := testkit.NewComputer(t)
 	want(t, c.Pigeon("status"), 3, "Pigeon isn't running")
 
 	d := c.Start()
+	ready(t, c)
 	want(t, c.Pigeon("status"), 0, "Pigeon is running, version ")
 	want(t, c.Pigeon("status", "--colour"), 2)
 	want(t, c.Pigeon("status", "extra"), 2)
@@ -60,6 +63,7 @@ func TestSecondCopyStops(t *testing.T) {
 	t.Parallel()
 	c := testkit.NewComputer(t)
 	first := c.Start()
+	ready(t, c)
 	second := c.Launch()
 	if code := second.Wait(); code != 1 || !strings.Contains(second.Log(), "already running") {
 		t.Errorf("the second copy ended with %d:\n%s", code, second.Log())
@@ -72,7 +76,7 @@ func TestSecondCopyStops(t *testing.T) {
 	}
 	want(t, c.Pigeon("status"), 3, "It stopped unexpectedly")
 	c.Start()
-	want(t, c.Pigeon("status"), 0)
+	ready(t, c)
 }
 
 func TestSocketIsPrivate(t *testing.T) {

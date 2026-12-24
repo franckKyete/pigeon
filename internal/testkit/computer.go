@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/franckKyete/pigeon/internal/crashstep"
 	"github.com/franckKyete/pigeon/internal/paths"
 )
 
@@ -35,6 +37,7 @@ type Computer struct {
 	Dir      string
 	Programs string // folder of pigeond and pigeon
 	BusAddr  string
+	Keyring  *Keyring
 
 	t   testing.TB
 	env []string
@@ -69,6 +72,7 @@ func NewComputer(t testing.TB) *Computer {
 		Cache:   filepath.Join(cache, "pigeon"),
 	}
 	c.BusAddr = StartBus(t)
+	c.Keyring = NewKeyring(t, c.BusAddr)
 	c.env = []string{
 		"PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8", "HOME=" + home, "TMPDIR=" + at("tmp"),
 		"XDG_RUNTIME_DIR=" + runtime, "XDG_CONFIG_HOME=" + config, "XDG_STATE_HOME=" + state, "XDG_CACHE_HOME=" + cache,
@@ -120,8 +124,20 @@ type Daemon struct {
 // Launch starts pigeond without waiting for it to be ready.
 func (c *Computer) Launch() *Daemon {
 	c.t.Helper()
+	return c.launch()
+}
+
+// LaunchCrashing starts a pigeond that ends itself at a step, once it has passed
+// the step as often as after says.
+func (c *Computer) LaunchCrashing(step crashstep.Step, after string) *Daemon {
+	c.t.Helper()
+	return c.launch(crashstep.Variable+"="+string(step), crashstep.CountVariable+"="+after)
+}
+
+func (c *Computer) launch(extra ...string) *Daemon {
+	c.t.Helper()
 	cmd := exec.Command(filepath.Join(c.Programs, "pigeond"))
-	cmd.Env = c.env
+	cmd.Env = append(slices.Clone(c.env), extra...)
 	d := &Daemon{c: c, cmd: cmd, log: &syncBuffer{}, done: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = d.log, d.log
 	if err := cmd.Start(); err != nil {
