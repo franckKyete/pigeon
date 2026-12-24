@@ -94,7 +94,12 @@ func TestHello(t *testing.T) {
 		{`{"hello":0,"version":"test"}`, `{"hello":0,"version":"test","access":"command"}`},
 		{`{"hello":1,"version":"test"}`, `"kind":"not_supported"`},
 		{`{"version":"test"}`, `"kind":"bad_request"`},
-		{`{"hello":0,"colour":"red"}`, `"kind":"bad_request"`},
+		{`{"hello":1,"version":"test","new":1}`, `"kind":"not_supported"`},
+		{`{"hello":0,"version":"test","colour":"red"}`, `"kind":"bad_request"`},
+		{`{"HELLO":0,"version":"test"}`, `"kind":"bad_request"`},
+		{`{"hello":0,"version":"test","access":"panel"}`, `"kind":"bad_request"`},
+		{`{"hello":0}`, `"kind":"bad_request"`},
+		{`{"hello":0,"version":"test"} more`, `"kind":"bad_request"`},
 		{`{"id":1,"do":"echo"}`, `"kind":"bad_request"`},
 		{`hi`, `"kind":"bad_request"`},
 	} {
@@ -121,6 +126,9 @@ func TestRequests(t *testing.T) {
 		{`{"id":2,"do":"nonsense"}`, `"kind":"unknown_request"`},
 		{`{"id":3,"do":"echo","word":"hi","colour":"red"}`, `"kind":"bad_request"`},
 		{`{"id":4,"do":"echo","word":7}`, `"kind":"bad_request"`},
+		{`{"id":4,"do":"echo","WORD":"hi"}`, `"kind":"bad_request"`},
+		{`{"id":4,"do":"echo","word":"hi","word":"ho"}`, `"kind":"bad_request"`},
+		{`{"id":null,"do":"echo"}`, `"kind":"bad_request"`},
 		{`{"id":5,"do":"private"}`, `"kind":"not_allowed"`},
 		{`{"id":6,"do":"huge"}`, `"kind":"too_large"`},
 		{`{"id":7,"do":"broken"}`, `"kind":"failed"`},
@@ -164,6 +172,32 @@ func TestLongestLineIsAccepted(t *testing.T) {
 	go r.say(line)
 	if got := r.hear(); !strings.Contains(got, `"kind":"unknown_request"`) {
 		t.Errorf("got %s", got)
+	}
+}
+
+// A client that connects at the last moment must not keep the socket in place.
+func TestStoppingRemovesTheSocket(t *testing.T) {
+	for range 50 {
+		socket := filepath.Join(t.TempDir(), "s")
+		s, err := Listen(socket, "test", testRequests())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(context.Background())
+		go func() {
+			for ctx.Err() == nil {
+				if c, err := net.Dial("unix", socket); err == nil {
+					c.Close()
+				}
+			}
+		}()
+		time.AfterFunc(2*time.Millisecond, stop)
+		if err := s.Serve(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(socket); err == nil {
+			t.Fatal("the socket is still there after stopping")
+		}
 	}
 }
 

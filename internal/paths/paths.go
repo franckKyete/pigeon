@@ -5,7 +5,6 @@ package paths
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -13,6 +12,10 @@ import (
 
 // ErrNoRuntimeDir means there is no private folder for the socket.
 var ErrNoRuntimeDir = errors.New("XDG_RUNTIME_DIR is not set, so there is no private folder for pigeon's socket")
+
+// ErrNotPrivate means that something else is in the place of one of pigeon's
+// folders.
+var ErrNotPrivate = errors.New("a folder that pigeon needs belongs to someone else, or isn't a folder")
 
 // Paths holds pigeon's own folder in each of the usual places.
 type Paths struct {
@@ -64,7 +67,7 @@ func Private(dir string) error {
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || !ok || int(st.Uid) != os.Getuid() {
-		return fmt.Errorf("%s is not a folder of yours", dir)
+		return ErrNotPrivate
 	}
 	if info.Mode().Perm() == 0o700 {
 		return nil

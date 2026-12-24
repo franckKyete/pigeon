@@ -13,7 +13,7 @@ Pigeon needs Go 1.27 and nothing else to build. `make build` puts `pigeond` and 
 | Command | Runs | Needs |
 |---|---|---|
 | `make test` | The quick tests | Nothing else |
-| `make test-all` | Everything automatic | `dbus` |
+| `make test-all` | Everything automatic | `dbus`, and `gcc` for the race detector |
 
 `make test-all` starts its own servers and its own D-Bus, and never touches your desktop or your mail. Run it as an ordinary user.
 

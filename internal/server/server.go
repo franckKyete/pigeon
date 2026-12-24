@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -50,6 +51,7 @@ func Listen(socket, version string, requests []Request) (*Server, error) {
 func (s *Server) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	defer s.listener.Close()
 	context.AfterFunc(ctx, func() { s.listener.Close() })
 
 	var clients sync.WaitGroup
@@ -57,7 +59,19 @@ func (s *Server) Serve(ctx context.Context) error {
 	for {
 		conn, err := s.listener.AcceptUnix()
 		if ctx.Err() != nil {
+			if err == nil {
+				conn.Close()
+			}
 			return nil
+		}
+		if errors.Is(err, unix.EMFILE) || errors.Is(err, unix.ENFILE) || errors.Is(err, unix.ECONNABORTED) {
+			// One program with too many connections must not stop pigeon.
+			logs.Warn("a connection could not be accepted", logs.Err(err))
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+			}
+			continue
 		}
 		if err != nil {
 			cancel()

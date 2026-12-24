@@ -4,7 +4,6 @@
 package e2e
 
 import (
-	"flag"
 	"os"
 	"testing"
 
@@ -12,10 +11,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	flag.Parse()
 	code := m.Run()
-	if !testing.Short() {
-		testkit.Clean()
-	}
+	testkit.Clean()
 	os.Exit(code)
 }

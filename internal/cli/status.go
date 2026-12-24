@@ -19,11 +19,13 @@ var statusCommand = command{
 	run:   runStatus,
 }
 
-// statusJSON is what scripts get.
+// statusJSON is what scripts get. A daemon of another version isn't asked, so
+// then only its version is known.
 type statusJSON struct {
 	Running bool             `json:"running"`
 	Reason  string           `json:"reason,omitempty"` // why it isn't running, if known
 	Command string           `json:"command_version"`
+	Version string           `json:"daemon_version,omitempty"`
 	Restart bool             `json:"restart_needed"`
 	Daemon  *protocol.Status `json:"daemon,omitempty"`
 }
@@ -74,11 +76,10 @@ func (s *statusJSON) ask() error {
 	}
 	defer c.Close()
 	s.Running = true
-	s.Restart = c.Daemon.Version != s.Command
+	s.Version = c.Daemon.Version
+	s.Restart = s.Version != s.Command
 	if s.Restart {
-		// Another version may answer in another way, so its version is all we show.
-		s.Daemon = &protocol.Status{Version: c.Daemon.Version, Format: *c.Daemon.Hello, Problems: []protocol.Problem{}}
-		return nil
+		return nil // it may answer in another way
 	}
 	if c.Daemon.Error != nil {
 		return c.Daemon.Error
@@ -88,9 +89,10 @@ func (s *statusJSON) ask() error {
 }
 
 func (s *statusJSON) print(e *env) {
-	fmt.Fprintf(e.out, "Pigeon is running, version %s\n", s.Daemon.Version)
+	fmt.Fprintf(e.out, "Pigeon is running, version %s\n", s.Version)
 	if s.Restart {
 		fmt.Fprintf(e.out, "This command has version %s\n", s.Command)
+		return
 	}
 	for _, p := range s.Daemon.Problems {
 		fmt.Fprintln(e.out, p.Text)

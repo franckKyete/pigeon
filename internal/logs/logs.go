@@ -22,8 +22,9 @@ type constant string
 // Attr is one detail of a log line.
 type Attr struct{ a slog.Attr }
 
-// Kind names a kind of thing, such as a kind of request.
-func Kind(kind constant) Attr { return Attr{slog.String("kind", string(kind))} }
+// OwnName names one of pigeon's own things that is chosen from a table, such as
+// a kind of request. It must never come from outside.
+func OwnName(name string) Attr { return Attr{slog.String("name", name)} }
 
 // Count is how many of something there are.
 func Count(what constant, n int) Attr { return Attr{slog.Int(string(what), n)} }
@@ -33,8 +34,8 @@ func Took(d time.Duration) Attr {
 	return Attr{slog.String("took", d.Round(time.Millisecond).String())}
 }
 
-// Version is the version of one of our programs.
-func Version(v string) Attr { return Attr{slog.String("version", printable(v))} }
+// Version is the version of this program.
+func Version(v string) Attr { return Attr{slog.String("version", v)} }
 
 // Err is the kind of an error, never its text, because error texts quote
 // addresses, file names and server replies.
@@ -82,18 +83,4 @@ func write(level slog.Level, event constant, attrs []Attr) {
 		list[i] = a.a
 	}
 	logger.Load().LogAttrs(context.Background(), level, string(event), list...)
-}
-
-// printable keeps a version short and harmless, as another program sent it.
-func printable(s string) string {
-	b := []byte(s)
-	if len(b) > 40 {
-		b = b[:40]
-	}
-	for i, c := range b {
-		if c != '.' && c != '-' && c != '+' && (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
-			b[i] = '?'
-		}
-	}
-	return string(b)
 }

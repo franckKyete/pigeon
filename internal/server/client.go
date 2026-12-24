@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"time"
@@ -61,7 +62,7 @@ func (c *client) run(ctx context.Context) {
 	for lines.Scan() {
 		request, err := parse(lines.Bytes())
 		if err != nil {
-			c.answer(request.id, nil, err)
+			c.answer(request, nil, err)
 			continue
 		}
 		free <- struct{}{}
@@ -69,11 +70,11 @@ func (c *client) run(ctx context.Context) {
 		logs.Go(func() {
 			defer func() { <-free; running.Done() }()
 			ok, err := c.do(ctx, request)
-			c.answer(request.id, ok, err)
+			c.answer(request, ok, err)
 		})
 	}
 	if errors.Is(lines.Err(), bufio.ErrTooLong) {
-		c.answer(0, nil, errTooLong)
+		c.answer(envelope{}, nil, errTooLong)
 	}
 }
 
@@ -91,15 +92,22 @@ func (c *client) hello(lines *bufio.Scanner) bool {
 		}
 		return false
 	}
-	var theirs protocol.Hello
-	if decodeStrict(lines.Bytes(), &theirs) != nil || theirs.Hello == nil {
+	// The number comes first, because another format may have other fields.
+	var number struct {
+		Hello *int `json:"hello"`
+	}
+	if json.Unmarshal(lines.Bytes(), &number) == nil && number.Hello != nil && *number.Hello != protocol.Format {
+		return refuse(&protocol.Error{Kind: protocol.NotSupported, Text: fmt.Sprintf("This pigeon speaks format number %d", protocol.Format)})
+	}
+	var theirs struct {
+		Hello   *int   `json:"hello"`
+		Version string `json:"version"`
+	}
+	if decodeStrict(lines.Bytes(), &theirs) != nil || theirs.Hello == nil || theirs.Version == "" {
 		return refuse(&protocol.Error{Kind: protocol.BadRequest, Text: `The first line has to be {"hello": 0, "version": "…"}`})
 	}
-	if *theirs.Hello != protocol.Format {
-		return refuse(&protocol.Error{Kind: protocol.NotSupported, Text: "This pigeon speaks format number 0"})
-	}
 	if theirs.Version != c.server.version {
-		logs.Info("a client has another version", logs.Version(theirs.Version))
+		logs.Info("a client has another version")
 	}
 	ours.Access = c.access.String()
 	return c.send(ours)
@@ -117,14 +125,14 @@ func (c *client) do(ctx context.Context, e envelope) (any, error) {
 }
 
 // answer sends the result of a request.
-func (c *client) answer(id int64, ok any, err error) {
+func (c *client) answer(to envelope, ok any, err error) {
 	if err != nil {
 		var known *protocol.Error
 		if !errors.As(err, &known) {
-			logs.Warn("a request failed", logs.Err(err))
+			logs.Warn("a request failed", logs.OwnName(c.server.requests[to.do].Name), logs.Err(err))
 			known = &protocol.Error{Kind: protocol.Failed, Text: "Something went wrong in pigeon"}
 		}
-		c.send(protocol.Reply{ID: id, Error: known})
+		c.send(protocol.Reply{ID: to.id, Error: known})
 		return
 	}
 	if ok == nil {
@@ -135,10 +143,10 @@ func (c *client) answer(id int64, ok any, err error) {
 		err = &protocol.Error{Kind: protocol.TooLarge, Text: "The answer is too long for one line"}
 	}
 	if err != nil {
-		c.answer(id, nil, err)
+		c.answer(to, nil, err)
 		return
 	}
-	c.send(protocol.Reply{ID: id, OK: b})
+	c.send(protocol.Reply{ID: to.id, OK: b})
 }
 
 // send writes one line. A client that doesn't read is disconnected.

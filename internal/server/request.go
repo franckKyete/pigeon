@@ -3,12 +3,10 @@
 package server
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
-	"io"
 
 	"github.com/franckKyete/pigeon/internal/protocol"
 )
@@ -42,7 +40,7 @@ func (a Access) String() string {
 type Request struct {
 	Name   string
 	Access Access
-	handle func(ctx context.Context, fields json.RawMessage) (any, error)
+	handle func(ctx context.Context, fields []byte) (any, error)
 }
 
 // NoFields is for requests that have none of their own.
@@ -50,7 +48,7 @@ type NoFields struct{}
 
 // Define describes a request. T holds its fields, and any other field is refused.
 func Define[T any](name string, access Access, handle func(context.Context, T) (any, error)) Request {
-	return Request{name, access, func(ctx context.Context, raw json.RawMessage) (any, error) {
+	return Request{name, access, func(ctx context.Context, raw []byte) (any, error) {
 		var fields T
 		if err := decodeStrict(raw, &fields); err != nil {
 			return nil, err
@@ -60,9 +58,7 @@ func Define[T any](name string, access Access, handle func(context.Context, T) (
 }
 
 func decodeStrict(raw []byte, into any) error {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(into); err != nil {
+	if err := json.Unmarshal(raw, into, json.RejectUnknownMembers(true)); err != nil {
 		// The error would quote what the client sent.
 		return &protocol.Error{Kind: protocol.BadRequest, Text: "The request has a field that pigeon doesn't know, or a value of the wrong type"}
 	}
@@ -73,22 +69,18 @@ func decodeStrict(raw []byte, into any) error {
 type envelope struct {
 	id     int64
 	do     string
-	fields json.RawMessage // the rest
+	fields []byte // the rest
 }
 
 var errNotRequest = &protocol.Error{Kind: protocol.BadRequest, Text: `A request is one line of JSON with a whole number "id" and a text "do"`}
 
 func parse(line []byte) (envelope, error) {
 	var e envelope
-	var all map[string]json.RawMessage
-	d := json.NewDecoder(bytes.NewReader(line))
-	if err := d.Decode(&all); err != nil || all == nil {
+	var all map[string]jsontext.Value
+	if json.Unmarshal(line, &all) != nil {
 		return e, errNotRequest
 	}
-	if _, err := d.Token(); !errors.Is(err, io.EOF) {
-		return e, errNotRequest
-	}
-	if json.Unmarshal(all["id"], &e.id) != nil || json.Unmarshal(all["do"], &e.do) != nil || e.do == "" {
+	if all["id"].Kind() != '0' || json.Unmarshal(all["id"], &e.id) != nil || json.Unmarshal(all["do"], &e.do) != nil || e.do == "" {
 		return e, errNotRequest
 	}
 	delete(all, "id")

@@ -47,14 +47,6 @@ func TestErrorTextsStayOut(t *testing.T) {
 	}
 }
 
-func TestVersionIsShortAndHarmless(t *testing.T) {
-	b := capture(t)
-	Info("a client has another version", Version("1.2 a@b.example\n"+strings.Repeat("x", 100)))
-	if got := b.String(); !strings.Contains(got, "version=1.2?a?b.example?xxx") || len(got) > 120 {
-		t.Errorf("logged %s", got)
-	}
-}
-
 func TestCrashKeepsTheTextOut(t *testing.T) {
 	if os.Getenv("PIGEON_CRASH") != "" {
 		Go(func() { panic(testkit.Marker("subject")) })

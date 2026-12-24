@@ -39,7 +39,7 @@ func main() {
 	}
 	switch {
 	case err == nil:
-	case errors.Is(err, daemon.ErrRunning), errors.Is(err, paths.ErrNoRuntimeDir):
+	case errors.Is(err, daemon.ErrRunning), errors.Is(err, paths.ErrNoRuntimeDir), errors.Is(err, paths.ErrNotPrivate):
 		// These texts are fixed, so they can go to the journal.
 		fmt.Fprintf(os.Stderr, "pigeond: %v\n", err)
 		os.Exit(1)

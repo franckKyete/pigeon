@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -15,12 +16,15 @@ import (
 // It happens once for each test program.
 func Build(t testing.TB) string {
 	t.Helper()
+	built.Store(true)
 	dir, err := programs()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return dir
 }
+
+var built atomic.Bool
 
 var programs = sync.OnceValues(func() (string, error) { return BuildWith("") })
 
@@ -49,7 +53,8 @@ func BuildWith(version string) (string, error) {
 
 // Clean removes what Build made. TestMain calls it at the end.
 func Clean() {
-	if dir, err := programs(); err == nil {
+	if built.Load() {
+		dir, _ := programs()
 		os.RemoveAll(dir)
 	}
 }

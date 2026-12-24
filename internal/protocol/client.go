@@ -15,6 +15,8 @@ import (
 type Client struct {
 	// Daemon is what the daemon said about itself.
 	Daemon Hello
+	// Patience is how long one answer may take.
+	Patience time.Duration
 
 	conn  net.Conn
 	lines *bufio.Reader
@@ -28,7 +30,7 @@ func Dial(socket, version string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{conn: conn, lines: bufio.NewReader(conn)}
+	c := &Client{Patience: 15 * time.Second, conn: conn, lines: bufio.NewReader(conn)}
 	if err := c.hello(version); err != nil {
 		conn.Close()
 		return nil, err
@@ -37,8 +39,7 @@ func Dial(socket, version string) (*Client, error) {
 }
 
 func (c *Client) hello(version string) error {
-	c.conn.SetDeadline(time.Now().Add(10 * time.Second))
-	defer c.conn.SetDeadline(time.Time{})
+	c.conn.SetDeadline(time.Now().Add(c.Patience))
 	if err := c.send(NewHello(version)); err != nil {
 		return err
 	}
@@ -64,6 +65,7 @@ func (c *Client) Ask(do string, fields, ok any) error {
 	c.next++
 	line["id"] = c.next
 	line["do"] = do
+	c.conn.SetDeadline(time.Now().Add(c.Patience))
 	if err := c.send(line); err != nil {
 		return err
 	}

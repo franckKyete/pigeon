@@ -9,8 +9,13 @@ permissions:
   contents: read
 
 jobs:
-  quick:
+  make:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [test, test-all]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container: archlinux:base-devel
     steps:
       # The test servers refuse to run as root, so an ordinary user runs the tests.
@@ -22,19 +27,4 @@ jobs:
         with:
           persist-credentials: false
       - run: chown -R tester .
-      - run: runuser -u tester -- env HOME=/home/tester make test
-
-  everything:
-    runs-on: ubuntu-latest
-    container: archlinux:base-devel
-    steps:
-      # The test servers refuse to run as root, so an ordinary user runs the tests.
-      - name: Install packages
-        run: |
-          pacman -Syu --noconfirm --needed git go dbus dovecot
-          useradd --create-home tester
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: chown -R tester .
-      - run: runuser -u tester -- env HOME=/home/tester make test-all
+      - run: runuser -u tester -- env HOME=/home/tester make ${{ matrix.target }}
