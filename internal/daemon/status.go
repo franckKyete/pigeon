@@ -11,12 +11,16 @@ import (
 )
 
 func (d *Daemon) statusRequest() server.Request {
-	return server.Define("status", server.Command, func(context.Context, server.NoFields) (any, error) {
+	return server.Define("status", server.Command, func(ctx context.Context, _ server.NoFields) (any, error) {
+		problems, err := d.data.problems(ctx)
+		if err != nil {
+			return nil, err
+		}
 		return protocol.Status{
 			Version:  version.String(),
 			Format:   protocol.Format,
 			Started:  protocol.Millis(d.started),
-			Problems: []protocol.Problem{},
+			Problems: append([]protocol.Problem{}, problems...),
 		}, nil
 	})
 }

@@ -150,8 +150,7 @@ Nothing here blocks the start. Each point is checked in the milestone named, eit
 | `emersion/go-imap/v2` | IMAP. Beta, so pin it (`v2.0.0-beta.10`) and keep it inside the shared mail library |
 | `emersion/go-smtp`, `go-message`, `go-msgauth` | Sending, building and reading emails, signatures |
 | `ncruces/go-sqlite3` | Encrypted database, no C compiler |
-| `zalando/go-keyring` | Keyring |
-| `fyne.io/systray`, `godbus/dbus` | Tray, notifications, sleep signal, file dialog |
+| `fyne.io/systray`, `godbus/dbus` | Tray, notifications, keyring, sleep signal, file dialog |
 | `golang.org/x/net`, `x/image`, `tdewolff/parse` | HTML, WebP, style rules |
 | `pelletier/go-toml/v2` | Preferences |
 | `emersion/go-webdav`, `kentonium3/rrule-go` | CalDAV, repeating events |

@@ -139,12 +139,15 @@ Folders are recognised by the server's marks before their names, because names a
 
 - Everything stored is encrypted. The key is in the system keyring.
 - **Keyring locked or missing:** the panel says "Unlock your keyring", and pigeon waits. It never writes mail unencrypted.
+- **At the start, a locked keyring is asked once to show its own dialog.** After that pigeon only looks every 2 seconds whether it is open.
 - **Key lost:** pigeon says so, and sets the unreadable file aside without deleting it. Accounts must be added again, and then mail is downloaded again. Snoozes and other local-only data are gone.
 - It protects a stolen disk or a copied backup. It does not protect against programs already running as the user.
 
 ### Notes for the build
 
 - Keep the cache and the local-only data in separate files, so the cache can be deleted safely.
+- `state.db` holds the local-only data and `cache.db` the cache. A file that the key doesn't open is renamed to `….unreadable-` with the date and time.
+- The keyring is used through its D-Bus interface directly. `zalando/go-keyring` shows the unlock dialog at every try and has no time limits, so pigeon couldn't wait quietly with it.
 - Set `PRAGMA temp_store = memory`, as the library recommends.
 - **To check early:** speed, memory use, and full-text search with encryption on. Nothing was run for this ticket.
 
