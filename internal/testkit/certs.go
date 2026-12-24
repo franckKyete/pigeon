@@ -57,9 +57,25 @@ func NewAuthority(t testing.TB) *Authority {
 }
 
 // Issue makes a certificate that the authority vouches for, for 127.0.0.1.
-func (a *Authority) Issue() Certificate {
+func (a *Authority) Issue() Certificate { return a.issue(serverTemplate()) }
+
+// IssueExpired makes one that is no longer valid.
+func (a *Authority) IssueExpired() Certificate {
+	template := serverTemplate()
+	template.NotAfter = time.Now().Add(-time.Minute)
+	return a.issue(template)
+}
+
+// IssueFor makes one for another server than 127.0.0.1.
+func (a *Authority) IssueFor(name string) Certificate {
+	template := serverTemplate()
+	template.IPAddresses, template.DNSNames = nil, []string{name}
+	return a.issue(template)
+}
+
+func (a *Authority) issue(template *x509.Certificate) Certificate {
 	key := newKey(a.t)
-	_, file := a.sign("server", serverTemplate(), a.cert, &key.PublicKey, a.key)
+	_, file := a.sign("server", template, a.cert, &key.PublicKey, a.key)
 	return Certificate{file, a.writeKey(key)}
 }
 

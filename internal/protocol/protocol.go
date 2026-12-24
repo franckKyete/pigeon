@@ -75,6 +75,7 @@ const (
 	TooLarge       Kind = "too_large"
 	BadRequest     Kind = "bad_request"
 	UnknownRequest Kind = "unknown_request"
+	SignIn         Kind = "sign_in" // the service refused the user name or the password
 	Failed         Kind = "failed"
 )
 

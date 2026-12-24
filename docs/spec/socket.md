@@ -56,7 +56,7 @@
 ```
 
 - **"ok" means the daemon has stored it,** not that the mail server has done it. Whatever comes later arrives through what you watch.
-- **Errors** have a kind for programs and a text for people: `not_allowed`, `not_found`, `not_supported`, `changed`, `offline`, `locked`, `too_large`, `bad_request`, `unknown_request`, `failed`. The server's own words are in a separate field.
+- **Errors** have a kind for programs and a text for people: `not_allowed`, `not_found`, `not_supported`, `changed`, `offline`, `locked`, `too_large`, `bad_request`, `unknown_request`, `sign_in`, `failed`. The server's own words are in a separate field.
 - **Questions are asked by the daemon,** so neither a panel mistake nor a tool can skip one. They cover suspicious links, a forgotten attachment, a different organizer, unsubscribing, certificates, removing an account and quitting. A key works once, only for exactly that request, and only while nothing about it has changed.
 - **After a lost connection** a client connects and watches again. It gets the whole state, so nothing has to be replayed.
 - **Repeating a request is safe.** A draft can be sent only once: a second `draft.send` returns the outbox entry of the first.

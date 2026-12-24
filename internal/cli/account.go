@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"maps"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -106,12 +105,13 @@ func accountAdd(e *env, args []string) error {
 		if err := c.Ask("account.form", protocol.AccountSettings{Settings: known}, &form); err != nil {
 			return err
 		}
-		known = form.Settings
 		if len(form.Ask) == 0 {
 			break
 		}
-		if known, err = e.fill(known, form.Ask); err != nil {
-			return err
+		for _, f := range form.Ask {
+			if known[f.Name], err = e.askFor(f); err != nil {
+				return err
+			}
 		}
 	}
 	e.problem("Signing in, nothing is sent ...")
@@ -119,27 +119,11 @@ func accountAdd(e *env, args []string) error {
 	if err := c.AskUser("account.add", protocol.AccountSettings{Settings: known}, &a, answer); err != nil {
 		return err
 	}
-	fmt.Fprintf(e.out, "Added %s\n", a.Name)
+	fmt.Fprintf(e.out, "Added %s\n", plain(a.Name))
 	if a.Main {
 		fmt.Fprintln(e.out, "It is the main account: new emails come from it")
 	}
 	return nil
-}
-
-// fill asks for the fields of a form.
-func (e *env) fill(known map[string]string, ask []protocol.FormField) (map[string]string, error) {
-	known = maps.Clone(known)
-	if known == nil {
-		known = map[string]string{}
-	}
-	for _, f := range ask {
-		value, err := e.askFor(f)
-		if err != nil {
-			return nil, err
-		}
-		known[f.Name] = value
-	}
-	return known, nil
 }
 
 func accountList(e *env, args []string) error {
@@ -243,7 +227,7 @@ func accountSet(e *env, args []string) error {
 	if err := c.AskUser("account.set", protocol.AccountChange{Account: a.ID, Settings: change}, &a, answer); err != nil {
 		return err
 	}
-	fmt.Fprintf(e.out, "Changed %s\n", a.Name)
+	fmt.Fprintf(e.out, "Changed %s\n", plain(a.Name))
 	return nil
 }
 

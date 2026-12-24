@@ -19,17 +19,17 @@ type AccountSettings struct {
 
 // AccountForm says what still has to be asked.
 type AccountForm struct {
-	Settings map[string]string `json:"settings"`
-	Ask      []FormField       `json:"ask"`
+	Ask []FormField `json:"ask"`
 }
 
 // FormField is one setting to ask for.
 type FormField struct {
-	Name   string `json:"name"`
-	Label  string `json:"label"`
-	Hint   string `json:"hint,omitempty"`
-	Value  string `json:"value,omitempty"` // a suggestion
-	Secret bool   `json:"secret,omitempty"`
+	Name     string `json:"name"`
+	Label    string `json:"label"`
+	Hint     string `json:"hint,omitempty"`
+	Value    string `json:"value,omitempty"` // a suggestion
+	Optional bool   `json:"optional,omitempty"`
+	Secret   bool   `json:"secret,omitempty"`
 }
 
 // AccountChange are the fields of account.set.

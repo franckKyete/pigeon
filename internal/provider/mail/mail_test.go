@@ -12,6 +12,8 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/emersion/go-imap/v2"
+
 	"github.com/franckKyete/pigeon/internal/provider"
 )
 
@@ -26,6 +28,7 @@ func TestParseServer(t *testing.T) {
 		"starttls://imap.a.example:900": {"imap.a.example", 900, true},
 		"[::1]:9000":                    {"::1", 9000, false},
 		"127.0.0.1":                     {"127.0.0.1", 993, false},
+		"imap.bücher.example":           {"imap.xn--bcher-kva.example", 993, false},
 	} {
 		got, err := receiving.parse(text)
 		if err != nil || got != want {
@@ -35,10 +38,64 @@ func TestParseServer(t *testing.T) {
 			t.Errorf("%s: written as %s, read as %v, %v", text, receiving.format(got), again, err)
 		}
 	}
-	for _, text := range []string{"", "a b", "a.example:0", "a.example:99999", "a.example:x", "http://a.example", "-a.example", "a..example", "a/b"} {
+	for _, text := range []string{"", "a b", "a.example:0", "a.example:99999", "a.example:x", "http://a.example", "-a.example", "a..example", "a/b", "a\u009b.example", "a\u202e.example"} {
 		if s, err := receiving.parse(text); !errors.Is(err, provider.ErrSettings) {
 			t.Errorf("%q was read as %v, %v", text, s, err)
 		}
+	}
+}
+
+// Only an answer about the password may count as a refused sign-in, because
+// pigeon stops trying after one.
+func TestRefusedOrNot(t *testing.T) {
+	s := Server{Host: "a.example"}
+	for code, want := range map[imap.ResponseCode]error{
+		"": provider.ErrSignIn, imap.ResponseCodeAuthenticationFailed: provider.ErrSignIn, imap.ResponseCodeExpired: provider.ErrSignIn,
+		imap.ResponseCodeUnavailable: provider.ErrOffline, imap.ResponseCodeInUse: provider.ErrOffline, imap.ResponseCodeContactAdmin: provider.ErrOffline,
+	} {
+		answer := &imap.Error{Type: imap.StatusResponseTypeNo, Code: code}
+		if err := imapProblem(s, answer); !errors.Is(err, want) {
+			t.Errorf("%q: got %v", code, err)
+		}
+	}
+
+	for _, c := range []struct {
+		greeting, hello, auth string
+		want                  error
+	}{
+		{"554 blocked for spam", "", "", provider.ErrOffline},
+		{"220 hi", "502 no", "", provider.ErrOffline},
+		{"220 hi", "250 AUTH PLAIN", "535 no", provider.ErrSignIn},
+		{"220 hi", "250 AUTH PLAIN", "530 encrypt first", provider.ErrOffline},
+		{"220 hi", "250 AUTH PLAIN", "454 later", provider.ErrOffline},
+		{"220 hi", "250 AUTH GSSAPI", "", provider.ErrSettings},
+	} {
+		ours, theirs := net.Pipe()
+		go func() {
+			io.WriteString(theirs, c.greeting+"\r\n")
+			l := &lineConn{theirs}
+			for {
+				line, err := l.line()
+				if err != nil {
+					return
+				}
+				switch {
+				case strings.HasPrefix(line, "EHLO"), strings.HasPrefix(line, "HELO"):
+					if strings.HasPrefix(c.hello, "250") {
+						io.WriteString(theirs, "250-hi\r\n")
+					}
+					io.WriteString(theirs, c.hello+"\r\n")
+				case strings.HasPrefix(line, "AUTH"):
+					io.WriteString(theirs, c.auth+"\r\n")
+				default:
+					io.WriteString(theirs, "500 what\r\n")
+				}
+			}
+		}()
+		if err := signInSending(ours, s, "user", "password"); !errors.Is(err, c.want) {
+			t.Errorf("%+v: got %v", c, err)
+		}
+		theirs.Close()
 	}
 }
 
@@ -96,7 +153,7 @@ func TestLookUp(t *testing.T) {
 	} {
 		f := finder{web: c.web, srv: func(_ context.Context, service, proto, domain string) (string, []*net.SRV, error) {
 			host, port, err := net.SplitHostPort(c.dns[service])
-			if err != nil || proto != "tcp" || domain != "a.example" {
+			if err != nil || proto != "tcp" || domain != "a.example." {
 				return "", nil, errors.New("no such entry")
 			}
 			n, _ := net.LookupPort("tcp", port)
@@ -110,26 +167,26 @@ func TestLookUp(t *testing.T) {
 
 func TestLookUpGivesUp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := finder{web: web{}, srv: func(ctx context.Context, _, _, _ string) (string, []*net.SRV, error) {
+		f := finder{web: web{"https://autoconfig.a.example/mail/config-v1.1.xml": autoconfigFile}, srv: func(ctx context.Context, _, _, _ string) (string, []*net.SRV, error) {
 			<-ctx.Done()
 			return "", nil, ctx.Err()
 		}}
-		if got := f.find(t.Context(), "a.example", "me@a.example"); got != (published{}) {
-			t.Errorf("got %v", got)
+		if got := f.find(t.Context(), "a.example", "me@a.example"); got.receiving != "in.a.example:993" {
+			t.Errorf("a silent DNS server kept the file from being used: %v", got)
 		}
 	})
 }
 
 func TestFormSuggests(t *testing.T) {
 	// Servers are given, so nothing is looked up.
-	known, ask, err := Form(t.Context(), provider.Settings{"address": "me@a.example", "receiving": "i.a.example", "sending": "s.a.example"})
-	if err != nil || known["address"] != "me@a.example" {
-		t.Fatal(known, err)
+	ask, err := Form(t.Context(), provider.Settings{"address": "me@a.example", "receiving": "i.a.example", "sending": "s.a.example"})
+	if err != nil {
+		t.Fatal(err)
 	}
 	if len(ask) != 2 || ask[0].Name != "user" || ask[0].Value != "me@a.example" || ask[1].Name != "password" || !ask[1].Secret {
 		t.Errorf("asks for %+v", ask)
 	}
-	if _, _, err := Form(t.Context(), provider.Settings{"address": "nonsense"}); !errors.Is(err, provider.ErrSettings) {
+	if _, err := Form(t.Context(), provider.Settings{"address": "nonsense"}); !errors.Is(err, provider.ErrSettings) {
 		t.Errorf("got %v", err)
 	}
 }

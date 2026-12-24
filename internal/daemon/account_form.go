@@ -13,13 +13,13 @@ import (
 func (d *Daemon) accountFormRequest() server.Request {
 	return server.Define("account.form", server.Command, func(ctx context.Context, f protocol.AccountSettings) (any, error) {
 		return d.withAccounts(func(m *accounts.Manager) (any, error) {
-			known, ask, err := m.Form(ctx, f.Settings)
+			ask, err := m.Form(ctx, f.Settings)
 			if err != nil {
 				return nil, err
 			}
-			form := protocol.AccountForm{Settings: known, Ask: []protocol.FormField{}}
+			form := protocol.AccountForm{Ask: []protocol.FormField{}}
 			for _, a := range ask {
-				form.Ask = append(form.Ask, protocol.FormField{Name: a.Name, Label: a.Label, Hint: a.Hint, Value: a.Value, Secret: a.Secret})
+				form.Ask = append(form.Ask, protocol.FormField{Name: a.Name, Label: a.Label, Hint: a.Hint, Value: a.Value, Optional: a.Optional, Secret: a.Secret})
 			}
 			return form, nil
 		})

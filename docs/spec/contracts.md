@@ -32,10 +32,11 @@ import (
 // Provider is one messaging service: Gmail, IMAP, Slack.
 type Provider interface {
 	Name() string
-	// Form fills in what can be found out from the settings so far, and returns
-	// what the user still has to be asked. Once those are known it is called again,
-	// until nothing is left. A setting that is there but empty counts as answered.
-	Form(ctx context.Context, s Settings) (known Settings, ask []Field, err error)
+	// Form returns what the user still has to be asked, with suggestions that can
+	// be found out from the settings so far. Once those are known it is called
+	// again, until nothing is left. A setting that is there but empty counts as
+	// answered.
+	Form(ctx context.Context, s Settings) ([]Field, error)
 	// Secrets names the settings that are kept only in the keyring.
 	Secrets() []string
 	// Check signs in once and names the provider that fits, which may be another
@@ -185,10 +186,15 @@ const (
 	SettingSender  = "sender"  // the user's name in new messages
 )
 
+// AcceptedPrefix starts the names of settings that say what the user has
+// accepted. They only ever come from NeedsYes, never from a client.
+const AcceptedPrefix = "accepted_"
+
 // Field is one setting to ask the user for.
 type Field struct {
 	Name, Label, Hint string
 	Value             string // a suggestion that the user can take over
+	Optional          bool   // may stay empty
 	Secret            bool   // never shown while typing, and never given out
 }
 
@@ -203,7 +209,8 @@ func (e *Failure) Error() string { return e.Text }
 func (e *Failure) Unwrap() error { return e.Err }
 
 // NeedsYes asks the user to accept something that is not safe. After a yes the
-// core adds Accept to the settings and tries again.
+// core adds Accept to the settings and tries again. All names in there start with
+// AcceptedPrefix.
 type NeedsYes struct {
 	Question string
 	Yes      string // the words for the button

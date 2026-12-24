@@ -47,7 +47,10 @@ func openFile(ctx context.Context, path string, key []byte, s schema) (*sql.DB, 
 		if _, err := c.Config(sqlite3.DBCONFIG_NO_CKPT_ON_CLOSE, true); err != nil {
 			return err
 		}
-		return c.Exec(`PRAGMA hexkey='` + hex.EncodeToString(key) + `';
+		if err := setKey(c, key); err != nil {
+			return err
+		}
+		return c.Exec(`
 			PRAGMA temp_store=memory;
 			PRAGMA busy_timeout=10000;
 			PRAGMA synchronous=full;
@@ -66,6 +69,20 @@ func openFile(ctx context.Context, path string, key []byte, s schema) (*sql.DB, 
 		return nil, err
 	}
 	return db, nil
+}
+
+// setKey makes sure that the encryption took the key. Without the encryption,
+// SQLite would ignore the statement and write everything readable.
+func setKey(c *sqlite3.Conn, key []byte) error {
+	stmt, _, err := c.Prepare(`PRAGMA hexkey='` + hex.EncodeToString(key) + `'`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	if !stmt.Step() || stmt.ColumnText(0) != "ok" {
+		return errors.Join(errors.New("the database isn't encrypted"), stmt.Err())
+	}
+	return stmt.Err()
 }
 
 // makeEmpty creates the file itself, so that it is private from the start.

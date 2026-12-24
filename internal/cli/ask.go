@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
 	"github.com/franckKyete/pigeon/internal/protocol"
@@ -29,22 +31,28 @@ func (e *env) askFor(f protocol.FormField) (string, error) {
 		switch {
 		case f.Value != "":
 			return "", wrongUse("%s is missing. Pigeon suggests %s=%s", f.Label, f.Name, f.Value)
-		case strings.HasSuffix(f.Hint, "May stay empty"):
+		case f.Optional:
 			return "", nil
 		}
 		return "", wrongUse("%s is missing. Add %s=...", f.Label, f.Name)
+	}
+	if f.Secret {
+		return e.readSecret(f.Label + ": ")
 	}
 	if e.terminal() != nil {
 		label := f.Label
 		if f.Hint != "" {
 			label += " (" + f.Hint + ")"
 		}
+		if f.Optional {
+			label += ", may stay empty"
+		}
 		if f.Value != "" {
 			label += " [" + plain(f.Value) + "]"
 		}
 		fmt.Fprint(e.err, label+": ")
 	}
-	value, err := e.readLine(f.Secret)
+	value, err := e.readLine()
 	if err != nil {
 		return "", err
 	}
@@ -54,12 +62,42 @@ func (e *env) askFor(f protocol.FormField) (string, error) {
 	return value, nil
 }
 
-func (e *env) readLine(secret bool) (string, error) {
-	if t := e.terminal(); t != nil && secret {
-		b, err := term.ReadPassword(int(t.Fd()))
-		fmt.Fprintln(e.err)
-		return string(b), err
+// readSecret shows a label and reads a line. In a terminal the typing isn't
+// shown, from before the label appears.
+func (e *env) readSecret(label string) (string, error) {
+	t := e.terminal()
+	if t == nil {
+		return e.readLine()
 	}
+	fd := int(t.Fd())
+	before, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if err != nil {
+		return "", err
+	}
+	silent := *before
+	silent.Lflag &^= unix.ECHO
+	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &silent); err != nil {
+		return "", err
+	}
+	restore := func() {
+		unix.IoctlSetTermios(fd, unix.TCSETS, before)
+		fmt.Fprintln(e.err)
+	}
+	defer restore()
+	// Ctrl+C must not leave the terminal silent.
+	interrupted := make(chan os.Signal, 1)
+	signal.Notify(interrupted, os.Interrupt)
+	defer signal.Stop(interrupted)
+	go func() {
+		<-interrupted
+		restore()
+		os.Exit(exitFailed)
+	}()
+	fmt.Fprint(e.err, label)
+	return e.readLine()
+}
+
+func (e *env) readLine() (string, error) {
 	// Byte by byte, because the next question reads on from here.
 	var line []byte
 	b := make([]byte, 1)
@@ -91,7 +129,7 @@ func (e *env) ask(q protocol.Confirm, yes bool) bool {
 		return false
 	}
 	fmt.Fprintf(e.err, "%s? [y/N] ", q.Yes)
-	line, err := e.readLine(false)
+	line, err := e.readLine()
 	line = strings.ToLower(strings.TrimSpace(line))
 	return err == nil && (line == "y" || line == "yes")
 }

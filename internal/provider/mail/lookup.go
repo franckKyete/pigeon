@@ -3,12 +3,14 @@
 package mail
 
 import (
+	"cmp"
 	"context"
 	"encoding/xml"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -35,13 +37,23 @@ type finder struct {
 func (f finder) find(ctx context.Context, domain, address string) published {
 	ctx, cancel := context.WithTimeout(ctx, lookUpTime)
 	defer cancel()
-	p := published{
-		receiving: f.fromDNS(ctx, receiving, domain, "imaps", "imap"),
-		sending:   f.fromDNS(ctx, sending, domain, "submissions", "submission"),
+	// At the same time, because either can take all of it.
+	var in, out string
+	var file published
+	var both sync.WaitGroup
+	both.Go(func() {
+		in = f.fromDNS(ctx, receiving, domain, "imaps", "imap")
+		out = f.fromDNS(ctx, sending, domain, "submissions", "submission")
+	})
+	both.Go(func() { file = f.fromFile(ctx, domain, address) })
+	both.Wait()
+	if in != "" && out != "" {
+		return published{receiving: in, sending: out}
 	}
-	if p.receiving != "" && p.sending != "" {
-		return p
-	}
+	return published{cmp.Or(in, file.receiving), cmp.Or(out, file.sending), file.user}
+}
+
+func (f finder) fromFile(ctx context.Context, domain, address string) published {
 	for _, url := range []string{
 		"https://autoconfig." + domain + "/mail/config-v1.1.xml",
 		"https://" + domain + "/.well-known/autoconfig/mail/config-v1.1.xml",
@@ -53,17 +65,18 @@ func (f finder) find(ctx context.Context, domain, address string) published {
 		in, user := file.server(receiving, "imap", file.Incoming, address)
 		out, _ := file.server(sending, "smtp", file.Outgoing, address)
 		if in != "" || out != "" {
-			return published{orElse(p.receiving, in), orElse(p.sending, out), user}
+			return published{in, out, user}
 		}
 	}
-	return p
+	return published{}
 }
 
 // fromDNS returns the first server of the encrypted service, or else of the one
 // that starts encryption later.
 func (f finder) fromDNS(ctx context.Context, p protocol, domain, encrypted, upgrading string) string {
 	for _, service := range []string{encrypted, upgrading} {
-		_, list, err := f.srv(ctx, service, "tcp", domain)
+		// The final dot keeps the search domains of the local network out.
+		_, list, err := f.srv(ctx, service, "tcp", domain+".")
 		if err != nil || len(list) == 0 || list[0].Target == "." {
 			continue // "." says that the domain doesn't offer this service
 		}

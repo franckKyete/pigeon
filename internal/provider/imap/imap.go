@@ -19,7 +19,7 @@ type Provider struct{}
 // Name is stored with each account.
 func (Provider) Name() string { return "imap" }
 
-func (Provider) Form(ctx context.Context, s provider.Settings) (provider.Settings, []provider.Field, error) {
+func (Provider) Form(ctx context.Context, s provider.Settings) ([]provider.Field, error) {
 	return mail.Form(ctx, s)
 }
 

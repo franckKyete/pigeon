@@ -3,6 +3,7 @@
 package mail
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	netmail "net/mail"
@@ -15,9 +16,9 @@ import (
 // The settings of a mail account, beside those that every account has.
 const (
 	settingReceiving         = "receiving"
-	settingReceivingAccepted = "receiving_accepted"
+	settingReceivingAccepted = provider.AcceptedPrefix + "receiving"
 	settingSending           = "sending"
-	settingSendingAccepted   = "sending_accepted"
+	settingSendingAccepted   = provider.AcceptedPrefix + "sending"
 	settingUser              = "user"
 	settingPassword          = "password"
 )
@@ -69,7 +70,7 @@ func readAccount(s provider.Settings) (account, error) {
 
 func checkAddress(address string) error {
 	parsed, err := netmail.ParseAddress(address)
-	if err != nil || parsed.Address != address || !isHostName(strings.ToLower(domainOf(address))) {
+	if err != nil || parsed.Address != address || hostName(domainOf(address)) == "" {
 		return &provider.Failure{Err: provider.ErrSettings, Text: fmt.Sprintf("%q isn't an email address", address)}
 	}
 	return nil
@@ -80,37 +81,30 @@ func domainOf(address string) string { return address[strings.LastIndexByte(addr
 // Form asks for the address first, then for the rest, with the servers that the
 // mail domain publishes as suggestions. The user sees them before the password
 // goes there, because the domain's answer could be forged.
-func Form(ctx context.Context, s provider.Settings) (provider.Settings, []provider.Field, error) {
+func Form(ctx context.Context, s provider.Settings) ([]provider.Field, error) {
 	address, ok := s[provider.SettingAddress]
 	if !ok {
-		return s, []provider.Field{{Name: provider.SettingAddress, Label: "Email address"}}, nil
+		return []provider.Field{{Name: provider.SettingAddress, Label: "Email address"}}, nil
 	}
 	if err := checkAddress(address); err != nil {
-		return s, nil, err
+		return nil, err
 	}
 	_, hasIn := s[settingReceiving]
 	_, hasOut := s[settingSending]
 	var found published
 	if !hasIn || !hasOut {
-		found = lookUp(ctx, domainOf(address), address)
+		found = lookUp(ctx, hostName(domainOf(address)), address)
 	}
 	var ask []provider.Field
 	for _, f := range []provider.Field{
 		{Name: settingReceiving, Label: "Receiving server", Hint: "IMAP, such as imap.example.org", Value: found.receiving},
 		{Name: settingSending, Label: "Sending server", Hint: "SMTP, such as smtp.example.org", Value: found.sending},
-		{Name: settingUser, Label: "User name", Value: orElse(found.user, address)},
+		{Name: settingUser, Label: "User name", Value: cmp.Or(found.user, address)},
 		{Name: settingPassword, Label: "Password", Secret: true},
 	} {
 		if _, answered := s[f.Name]; !answered {
 			ask = append(ask, f)
 		}
 	}
-	return s, ask, nil
-}
-
-func orElse(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
+	return ask, nil
 }

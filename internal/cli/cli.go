@@ -35,7 +35,12 @@ type env struct {
 	out, err io.Writer
 }
 
-func (e *env) problem(format string, a ...any) { fmt.Fprintf(e.err, format+"\n", a...) }
+// problem prints to the error output. The text may come from a server.
+func (e *env) problem(format string, a ...any) {
+	for line := range strings.Lines(fmt.Sprintf(format, a...)) {
+		fmt.Fprintln(e.err, plain(line))
+	}
+}
 
 // command is one word after "pigeon".
 type command struct {
@@ -97,13 +102,13 @@ func (e *env) exitCode(err error) int {
 	}
 	var p *protocol.Error
 	if errors.As(err, &p) && p.Server != "" {
-		e.problem("The server says: %s", plain(p.Server))
+		e.problem("The server says: %s", p.Server)
 	}
 	var c *coded
 	if errors.As(err, &c) {
 		return c.code
 	}
-	if p != nil && p.Kind == protocol.Locked || errors.Is(err, protocol.ErrDeclined) {
+	if p != nil && (p.Kind == protocol.Locked || p.Kind == protocol.SignIn) || errors.Is(err, protocol.ErrDeclined) {
 		return exitNeedsYou
 	}
 	return exitFailed

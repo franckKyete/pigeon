@@ -26,6 +26,7 @@ const (
 
 	AccountNoted    Step = "a new account is noted, its password isn't saved"
 	AccountSecret   Step = "a new account's password is saved, the account isn't ready"
+	AccountPassword Step = "an account's new password is saved, its settings aren't"
 	AccountLeaving  Step = "an account is marked for removal"
 	AccountUnlocked Step = "a removed account's password is gone, the account isn't"
 )

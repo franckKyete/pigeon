@@ -36,8 +36,12 @@ func forClients(err error) error {
 			kind = protocol.BadRequest
 		case errors.Is(err, provider.ErrOffline):
 			kind = protocol.Offline
+		case errors.Is(err, provider.ErrSignIn):
+			kind = protocol.SignIn
 		}
 		return &protocol.Error{Kind: kind, Text: f.Text, Server: f.Server}
+	case errors.Is(err, accounts.ErrChanged):
+		return &protocol.Error{Kind: protocol.Changed, Text: "The account was changed at the same time. Try again"}
 	case errors.Is(err, accounts.ErrNotFound):
 		return &protocol.Error{Kind: protocol.NotFound, Text: "There is no such account"}
 	case errors.Is(err, keyring.ErrLocked), errors.Is(err, keyring.ErrMissing):

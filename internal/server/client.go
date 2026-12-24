@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/franckKyete/pigeon/internal/logs"
@@ -64,7 +65,7 @@ func (c *client) run(ctx context.Context) {
 	free := make(chan struct{}, atOnce)
 	watching, stopWatching := context.WithCancel(ctx)
 	defer stopWatching()
-	watches := 0
+	var watches atomic.Int32
 	for lines.Scan() {
 		request, err := parse(lines.Bytes())
 		if err != nil {
@@ -72,13 +73,15 @@ func (c *client) run(ctx context.Context) {
 			continue
 		}
 		if request.watch != "" {
-			if watches++; watches > maxWatches {
+			if watches.Load() >= maxWatches {
 				c.answer(request, nil, &protocol.Error{Kind: protocol.TooLarge, Text: "This program watches too many things at once"})
 				continue
 			}
 			running.Add(1)
+			watches.Add(1)
 			logs.Go(func() {
 				defer running.Done()
+				defer watches.Add(-1)
 				c.runWatch(watching, request)
 			})
 			continue

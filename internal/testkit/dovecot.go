@@ -140,6 +140,12 @@ func StartDovecot(t testing.TB, o DovecotOptions) *Dovecot {
 	return d
 }
 
+// SignInTries is how many clients have tried to sign in, with any result.
+func (d *Dovecot) SignInTries() int {
+	log, _ := os.ReadFile(filepath.Join(d.dir, "log"))
+	return bytes.Count(log, []byte("method="))
+}
+
 func answers(address string) bool {
 	c, err := net.DialTimeout("tcp", address, time.Second)
 	if err != nil {

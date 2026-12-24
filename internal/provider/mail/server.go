@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/net/idna"
+
 	"github.com/franckKyete/pigeon/internal/provider"
 )
 
@@ -54,8 +56,10 @@ func (p protocol) parse(text string) (Server, error) {
 		s.Host, s.Port = host, n
 		s.StartTLS = prefixed || n == p.startTLSPort
 	}
-	s.Host = strings.ToLower(strings.TrimSuffix(s.Host, "."))
-	if net.ParseIP(s.Host) == nil && !isHostName(s.Host) {
+	if net.ParseIP(s.Host) == nil {
+		s.Host = hostName(s.Host)
+	}
+	if s.Host == "" {
 		return Server{}, bad
 	}
 	return s, nil
@@ -72,20 +76,17 @@ func (p protocol) format(s Server) string {
 
 func (s Server) address() string { return net.JoinHostPort(s.Host, strconv.Itoa(s.Port)) }
 
-func isHostName(s string) bool {
-	if s == "" || len(s) > 253 {
-		return false
+// hostName checks a name and writes it the way DNS does. International names may
+// be typed as people write them. It returns nothing if the name can't be one.
+func hostName(s string) string {
+	name, err := idna.Lookup.ToASCII(strings.TrimSuffix(s, "."))
+	if err != nil || len(name) > 253 {
+		return ""
 	}
-	for label := range strings.SplitSeq(s, ".") {
-		if label == "" || len(label) > 63 || strings.Trim(label, "-") != label {
-			return false
-		}
-		for _, r := range label {
-			// International names may be typed as they are written.
-			if r < 0x80 && r != '-' && r != '_' && (r < '0' || r > '9') && (r < 'a' || r > 'z') {
-				return false
-			}
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" || len(label) > 63 {
+			return ""
 		}
 	}
-	return true
+	return name
 }

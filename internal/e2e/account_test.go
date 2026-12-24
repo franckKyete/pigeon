@@ -90,7 +90,7 @@ func TestAccounts(t *testing.T) {
 	want(t, c.Pigeon("account", "add", "address=nonsense"), 1, "isn't an email address")
 	want(t, c.Pigeon("account", "main", "nobody"), 1, "no such account")
 	want(t, c.PigeonWithInput(testkit.Password, m.arguments("first")...), 1, "already has an account with this address")
-	want(t, c.PigeonWithInput("wrong\n", m.arguments("fourth")...), 1, "refused the user name or the password")
+	want(t, c.PigeonWithInput("wrong\n", m.arguments("fourth")...), 4, "refused the user name or the password")
 	want(t, c.PigeonWithInput("", m.arguments("fourth")...), 1, "ended too early")
 	if n := len(listAccounts(t, c)); n != 3 {
 		t.Errorf("%d accounts", n)
@@ -101,7 +101,7 @@ func TestAccounts(t *testing.T) {
 	want(t, c.Pigeon("account", "set", list[1].ID, "name="+testkit.Marker("first")), 1, "already has this name")
 	want(t, c.Pigeon("account", "set", list[1].ID, "address="+address("other")), 1, "can't be changed")
 	want(t, c.Pigeon("account", "set", list[1].ID, "colour=red"), 1, "no setting called")
-	want(t, c.PigeonWithInput("wrong\n", "account", "set", list[1].ID, "password"), 1, "refused")
+	want(t, c.PigeonWithInput("wrong\n", "account", "set", list[1].ID, "password"), 4, "refused")
 	want(t, c.PigeonWithInput(testkit.Password+"\n", "account", "set", list[1].ID, "password"), 0, "Changed")
 	want(t, c.Pigeon("account", "main", testkit.Marker("WORK")), 0)
 	list = listAccounts(t, c)
@@ -166,9 +166,11 @@ func TestUnsafeServer(t *testing.T) {
 	c.Start()
 	ready(t, c)
 	want(t, c.PigeonWithInput(testkit.Password, m.arguments("unsafe")...), 4, "can't be verified", "fingerprint", "--yes")
-	if n := m.smtp.SignIns(); n != 0 {
+	if m.smtp.SignIns() != 0 || m.dovecot.SignInTries() != 0 {
 		t.Error("the password was sent before the user agreed")
 	}
+	skipping := append(m.arguments("unsafe"), "accepted_receiving="+m.dovecot.TLS+" none", "accepted_sending="+m.smtp.TLS+" none")
+	want(t, c.PigeonWithInput(testkit.Password, skipping...), 1, "Pigeon asks before")
 	want(t, c.PigeonWithInput(testkit.Password, append(m.arguments("unsafe"), "--yes")...), 0)
 	// The yes is remembered.
 	want(t, c.PigeonWithInput(testkit.Password, "account", "set", address("unsafe"), "password"), 0)

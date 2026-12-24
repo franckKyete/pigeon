@@ -135,6 +135,9 @@ func (k *Keyring) Delete(ctx context.Context, name string) error {
 		return err
 	}
 	item, err := s.find(name)
+	if errors.Is(err, ErrPartLocked) {
+		return ErrLocked // it could be in there
+	}
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}

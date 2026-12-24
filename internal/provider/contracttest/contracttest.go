@@ -33,19 +33,19 @@ func Run(t *testing.T, s Service) {
 }
 
 func (s Service) form(t *testing.T) {
-	_, ask, err := s.Provider.Form(t.Context(), nil)
+	ask, err := s.Provider.Form(t.Context(), nil)
 	if err != nil || len(ask) == 0 || ask[0].Name != provider.SettingAddress {
 		t.Fatalf("the first question is %v, %v", ask, err)
 	}
 	all := s.Settings("form")
-	if _, ask, err = s.Provider.Form(t.Context(), all); err != nil || len(ask) != 0 {
+	if ask, err = s.Provider.Form(t.Context(), all); err != nil || len(ask) != 0 {
 		t.Errorf("still asks for %v, %v", ask, err)
 	}
 	// Without its secrets, exactly those are asked for.
 	for _, secret := range s.Provider.Secrets() {
 		delete(all, secret)
 	}
-	_, ask, err = s.Provider.Form(t.Context(), all)
+	ask, err = s.Provider.Form(t.Context(), all)
 	if err != nil || len(ask) != len(s.Provider.Secrets()) {
 		t.Fatalf("asks for %v, %v", ask, err)
 	}
@@ -113,11 +113,11 @@ func (s Service) check(t *testing.T) {
 	}
 }
 
-// Unsafe tests that a provider asks before using an unsafe server, and that a yes
-// covers nothing else. good uses servers that can be trusted, bad ones that can't.
-func Unsafe(t *testing.T, p provider.Provider, good, bad provider.Settings, words ...string) {
+// Unsafe tests that a provider asks before using servers that can't be trusted,
+// and remembers the yes. It returns the settings with the yes.
+func Unsafe(t *testing.T, p provider.Provider, s provider.Settings, words ...string) provider.Settings {
 	t.Helper()
-	_, err := p.Check(t.Context(), bad)
+	_, err := p.Check(t.Context(), s)
 	var q *provider.NeedsYes
 	if !errors.As(err, &q) {
 		t.Fatalf("got %v", err)
@@ -127,15 +127,15 @@ func Unsafe(t *testing.T, p provider.Provider, good, bad provider.Settings, word
 			t.Errorf("%q is missing in the question: %s", w, q.Question)
 		}
 	}
-	accepted := maps.Clone(bad)
-	maps.Copy(accepted, q.Accept)
+	accepted := maps.Clone(s)
+	for name, value := range q.Accept {
+		if !strings.HasPrefix(name, provider.AcceptedPrefix) {
+			t.Errorf("a client could set %s by itself", name)
+		}
+		accepted[name] = value
+	}
 	if _, err := p.Check(t.Context(), accepted); err != nil {
 		t.Errorf("after a yes: %v", err)
 	}
-	// The same yes with servers it wasn't given for.
-	other := maps.Clone(good)
-	maps.Copy(other, q.Accept)
-	if _, err := p.Check(t.Context(), other); err != nil {
-		t.Errorf("a yes gets in the way of safe servers: %v", err)
-	}
+	return accepted
 }

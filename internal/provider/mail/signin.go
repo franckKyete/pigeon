@@ -25,9 +25,12 @@ func signInReceiving(conn net.Conn, s Server, user, password string, options *im
 	}
 	caps := c.Caps()
 	var err error
-	if caps.Has(imap.AuthCap(sasl.Plain)) {
+	switch {
+	case caps.Has(imap.AuthCap(sasl.Plain)):
 		err = c.Authenticate(sasl.NewPlainClient("", user, password))
-	} else {
+	case caps.Has(imap.CapLoginDisabled):
+		return nil, noPasswords(s)
+	default:
 		err = c.Login(user, password).Wait()
 	}
 	if err != nil {
@@ -42,6 +45,13 @@ var passing = map[imap.ResponseCode]bool{
 	imap.ResponseCodeInUse:       true,
 	imap.ResponseCodeLimit:       true,
 	imap.ResponseCodeServerBug:   true,
+
+	imap.ResponseCodeContactAdmin:    true,
+	imap.ResponseCodePrivacyRequired: true,
+}
+
+func noPasswords(s Server) error {
+	return &provider.Failure{Err: provider.ErrSettings, Text: fmt.Sprintf("%s doesn't offer to sign in with a password", s.Host)}
 }
 
 func imapProblem(s Server, err error) error {
@@ -68,7 +78,7 @@ func refused(s Server, words string) error {
 func signInSending(conn net.Conn, s Server, user, password string) error {
 	c := smtp.NewClient(conn)
 	defer c.Close()
-	if err := c.Noop(); err != nil { // says hello first
+	if err := c.Hello("localhost"); err != nil {
 		return smtpProblem(s, err)
 	}
 	var way sasl.Client
@@ -78,9 +88,13 @@ func signInSending(conn net.Conn, s Server, user, password string) error {
 	case c.SupportsAuth(sasl.Login):
 		way = sasl.NewLoginClient(user, password)
 	default:
-		return &provider.Failure{Err: provider.ErrSettings, Text: fmt.Sprintf("%s doesn't offer to sign in with a password", s.Host)}
+		return noPasswords(s)
 	}
 	if err := c.Auth(way); err != nil {
+		var answer *smtp.SMTPError
+		if errors.As(err, &answer) && (answer.Code == 535 || answer.Code == 534) {
+			return refused(s, answer.Message)
+		}
 		return smtpProblem(s, err)
 	}
 	c.Quit()
@@ -91,9 +105,6 @@ func smtpProblem(s Server, err error) error {
 	var answer *smtp.SMTPError
 	if !errors.As(err, &answer) {
 		return unreachable(s, err)
-	}
-	if answer.Code/100 == 5 {
-		return refused(s, answer.Message)
 	}
 	f := unreachable(s, err).(*provider.Failure)
 	f.Text, f.Server = fmt.Sprintf("%s has a problem", s.Host), answer.Message

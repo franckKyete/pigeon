@@ -59,6 +59,9 @@ type Manager struct {
 	changing sync.Mutex
 }
 
+// ErrChanged means that something else changed the account at the same time.
+var ErrChanged = logs.Known(errors.New("account changed meanwhile"))
+
 // ErrNotFound means that there is no such account.
 var ErrNotFound = logs.Known(errors.New("no such account"))
 
@@ -123,21 +126,34 @@ func (m *Manager) provider(name string) (provider.Provider, error) {
 	return nil, fmt.Errorf("this version has no provider for an account")
 }
 
+// fromClient refuses settings that only a question to the user may set.
+func fromClient(s provider.Settings) error {
+	for name := range s {
+		if strings.HasPrefix(name, provider.AcceptedPrefix) {
+			return &provider.Failure{Err: provider.ErrSettings, Text: "Pigeon asks before it uses an unsafe server. That can't be given as a setting"}
+		}
+	}
+	return nil
+}
+
 // Form says what still has to be asked for a new account.
-func (m *Manager) Form(ctx context.Context, s provider.Settings) (provider.Settings, []provider.Field, error) {
-	known, ask, err := m.providers[0].Form(ctx, s)
-	if err != nil || known[provider.SettingAddress] == "" {
-		return known, ask, err
+func (m *Manager) Form(ctx context.Context, s provider.Settings) ([]provider.Field, error) {
+	if err := fromClient(s); err != nil {
+		return nil, err
+	}
+	ask, err := m.providers[0].Form(ctx, s)
+	if err != nil || s[provider.SettingAddress] == "" {
+		return ask, err
 	}
 	for _, f := range []provider.Field{
-		{Name: provider.SettingSender, Label: "Your name", Hint: "Shown to people you write to. May stay empty"},
-		{Name: provider.SettingName, Label: "Name of the account", Hint: "Such as Personal or Work", Value: known[provider.SettingAddress]},
+		{Name: provider.SettingSender, Label: "Your name", Hint: "Shown to people you write to", Optional: true},
+		{Name: provider.SettingName, Label: "Name of the account", Hint: "Such as Personal or Work", Value: s[provider.SettingAddress]},
 	} {
-		if _, answered := known[f.Name]; !answered {
+		if _, answered := s[f.Name]; !answered {
 			ask = append(ask, f)
 		}
 	}
-	return known, ask, nil
+	return ask, nil
 }
 
 // Ask puts a question to the user, and returns nil for a yes.
@@ -173,6 +189,9 @@ func (m *Manager) check(ctx context.Context, name string, s provider.Settings, a
 
 // Check only tests the settings.
 func (m *Manager) Check(ctx context.Context, s provider.Settings, ask Ask) error {
+	if err := fromClient(s); err != nil {
+		return err
+	}
 	_, _, err := m.check(ctx, m.providers[0].Name(), s, ask)
 	return err
 }
@@ -180,6 +199,9 @@ func (m *Manager) Check(ctx context.Context, s provider.Settings, ask Ask) error
 // Add tests the settings and saves the account. The first one becomes the main
 // account.
 func (m *Manager) Add(ctx context.Context, s provider.Settings, ask Ask) (Account, error) {
+	if err := fromClient(s); err != nil {
+		return Account{}, err
+	}
 	if err := m.free(ctx, 0, s); err != nil {
 		return Account{}, err
 	}
@@ -210,10 +232,10 @@ func (m *Manager) Add(ctx context.Context, s provider.Settings, ask Ask) (Accoun
 	if err != nil {
 		return Account{}, err
 	}
-	if err := m.store.ForgetLoss(ctx); err != nil {
-		return Account{}, err
-	}
 	m.Changed.Send()
+	if err := m.store.ForgetLoss(ctx); err != nil {
+		logs.Warn("the message about lost data can't be dismissed", logs.Err(err))
+	}
 	return m.Get(ctx, a.ID)
 }
 
@@ -239,6 +261,9 @@ func (m *Manager) insert(ctx context.Context, a *Account) error {
 // Set changes settings of an account. Unless only its names change, the result
 // is tested before it is saved.
 func (m *Manager) Set(ctx context.Context, id ID, change provider.Settings, ask Ask) (Account, error) {
+	if err := fromClient(change); err != nil {
+		return Account{}, err
+	}
 	old, err := m.Get(ctx, id)
 	if err != nil {
 		return Account{}, err
@@ -265,15 +290,34 @@ func (m *Manager) Set(ctx context.Context, id ID, change provider.Settings, ask 
 			return Account{}, err
 		}
 	}
+	if _, err := m.takeSecrets(&a); err != nil {
+		return Account{}, err
+	}
+
 	m.changing.Lock()
 	defer m.changing.Unlock()
-	secrets, err := m.takeSecrets(&a)
+	// The check took a while, so what it was based on may be outdated.
+	now, err := m.Get(ctx, id)
 	if err != nil {
 		return Account{}, err
 	}
-	if err := m.saveSecrets(ctx, id, secrets); err != nil {
+	if now.Provider != old.Provider || !maps.Equal(now.Settings, old.Settings) {
+		return Account{}, ErrChanged
+	}
+	if err := m.free(ctx, id, a.Settings); err != nil {
 		return Account{}, err
 	}
+	// Only a secret that was given is saved. If pigeon is stopped right after
+	// that, the account keeps its other settings. At worst its server then refuses
+	// the new password, and pigeon asks for it again.
+	given, err := m.takeSecrets(&Account{Provider: a.Provider, Settings: change})
+	if err != nil {
+		return Account{}, err
+	}
+	if err := m.saveSecrets(ctx, id, given); err != nil {
+		return Account{}, err
+	}
+	crashstep.At(crashstep.AccountPassword)
 	settings, err := json.Marshal(a.Settings)
 	if err != nil {
 		return Account{}, err
@@ -296,6 +340,8 @@ func onlyNames(s provider.Settings) bool {
 
 // SetMain chooses the main account.
 func (m *Manager) SetMain(ctx context.Context, id ID) error {
+	m.changing.Lock()
+	defer m.changing.Unlock()
 	if _, err := m.Get(ctx, id); err != nil {
 		return err
 	}
@@ -313,6 +359,10 @@ func (m *Manager) Remove(ctx context.Context, id ID) error {
 	defer m.changing.Unlock()
 	a, err := m.Get(ctx, id)
 	if err != nil {
+		return err
+	}
+	// The keyring has to be open, or the password would stay behind.
+	if _, err := m.WithSecrets(ctx, a); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return err
 	}
 	_, err = m.store.State.ExecContext(ctx, `UPDATE accounts SET ready = (id <> ?1) * ready, main = CASE
