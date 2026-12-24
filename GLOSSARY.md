@@ -43,5 +43,6 @@ The words used in pigeon's code, docs and interface.
 | **Conflict** | An invitation overlaps one of your own events or one you accepted. |
 | **Possible conflict** | An invitation overlaps something less certain: an event you answered with maybe or haven't answered, or an all-day event marked busy. |
 | **Panel** | The quick Quickshell window opened from the tray icon. |
+| **Tool** | A program of the user's own that talks to pigeon, such as a script. The panel pigeon starts is not a tool, even if the user wrote it. |
 | **Full client** | The complete mail program opened from the panel, such as aerc. |
 | **Hand-off** | Opening one email from pigeon in the full client, as the real email or as a copy. |
