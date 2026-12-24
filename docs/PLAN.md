@@ -1,98 +1,168 @@
 # Plan
 
-Status: draft, to be challenged before any code is written. Settled decisions will be recorded in `docs/adr/`.
+Pigeon is a small mail daemon for Linux desktops with a quick panel. This is the build-ready spec for its email version, milestones M0 to M5. The rules for each area are in [`spec/`](spec/), hard-to-reverse choices are in [`adr/`](adr/), and the words used are in the [glossary](../GLOSSARY.md).
+
+**Status:** planned in full, not built yet.
 
 ## Why
 
-A terminal mail client only shows mail while it is open. Pigeon is light and always running: a tray icon signals new mail and opens a panel for reading threads, replying and writing, with a button to open the full client. Slack and other messaging apps come later, so the core must not be email-only.
-
-## Decisions so far
-
-| Topic | Decision |
-|---|---|
-| Names | Daemon `pigeond`, command line `pigeon` |
-| Language | Go for the daemon, QML (Quickshell) for the panel |
-| Compose | Full compose in the panel: attachments, drafts, signatures |
-| First provider | Email (Gmail over IMAP/SMTP), then Slack |
-| Full client | aerc by default, set by a configurable command |
+A terminal mail program only shows mail while it is open. Pigeon is light and always running. A tray icon signals new mail and opens a panel for reading, answering and writing, with a way to open the full client. Slack and other services come later, so the core must not be email-only.
 
 ## Overview
 
 ```
-Gmail  <-- IMAP IDLE / SMTP -->  pigeond  <-- Unix socket, JSON -->  Quickshell panel
-Slack  <-- later ------------->     |     <-- same socket -------->  pigeon (command line)
-                                    +-- tray icon, notifications, SQLite cache, keyring
+Gmail, IMAP servers  <-- IMAP / SMTP -->  pigeond  <-- socket, JSON -->  Quickshell panel
+Calendars  <-- iCal link / CalDAV ----->     |     <-- same socket --->  pigeon (command)
+Slack  <-- later ---------------------->     |     <-- same socket --->  your own tools, if allowed
+                                             +-- tray icon, popups, encrypted database, keyring
 ```
 
-## Daemon
+| Part | Choice |
+|---|---|
+| Daemon | `pigeond`, in Go |
+| Panel | QML, run by Quickshell. Wayland with layer-shell, Hyprland first |
+| Command | `pigeon` |
+| Accounts | Several from the start: Gmail and any IMAP server |
+| Full client | aerc, or one command of your own |
+| Licence | GPL-3.0-only ([#20](https://github.com/franckKyete/pigeon/issues/20)) |
 
-Entry point `cmd/pigeond`, packages under `internal/`:
+## Principles
 
-- **`core`**: provider-neutral types (Account, Conversation, Message, Draft, Attachment) and an event bus.
-- **`provider`**: a small interface (sync, fetch, send, change state) plus capability flags such as archive, subject, HTML and reactions. The panel shows only what a provider supports, so Slack does not have to pretend to be email.
-- **`provider/email`**: IMAP IDLE on the inbox, reconnect with backoff, resync after sleep. Built for slow networks: recent headers first, bodies on demand, attachments only on click. Fetching uses `BODY.PEEK`, so nothing is marked read by accident.
-- **`store`**: SQLite cache in the user's state folder, readable only by the user, with a size and age limit.
-- **`outbox`**: every send is stored first, with a short undo delay. If the connection drops when the server may already have accepted the message, it becomes *unconfirmed* and pigeon asks. It never resends automatically.
-- **`render`**: HTML to safe text, with no remote images or trackers.
-- **`tray`**: StatusNotifierItem over D-Bus. Left click toggles the panel. The right-click menu has New email, Open mail client, Pause notifications and Quit.
-- **`api`**: newline-delimited JSON requests and events on a socket in `$XDG_RUNTIME_DIR`, mode 0600, with a protocol version.
+1. **One way to call every service.** The core uses the same interfaces for Gmail, IMAP and later Slack, and never checks which one it is. Differences stay inside the provider.
+2. **The daemon decides, the panel draws.** Rules, stored data and safety questions are in the daemon.
+3. **Never lose mail, never send twice, never delete for good.** The one exception is pigeon's own outdated copies of a draft. When it isn't clear whether something was sent, pigeon asks.
+4. **Private by default.** Everything stored is encrypted, nothing in an email is loaded from the internet by itself, and logs never contain mail.
+5. **What strangers wrote is only ever text.** It never becomes markup, a command or a file name without being checked.
 
-**Badge:** counts messages that arrived since the panel was last opened, not everything unread, so it stays useful with a large unread backlog.
+## The spec
 
-**Secrets:** passwords and tokens live in the system keyring. Config files hold only the keyring lookup.
+| File | Covers |
+|---|---|
+| [Contracts](spec/contracts.md) | The Go interfaces for providers, calendars and the outbox |
+| [Accounts](spec/accounts.md) | Signing in, passwords, encryption of connections |
+| [Mail](spec/mail.md) | Connections, Gmail, conversations, folders, storage, search |
+| [New mail](spec/new-mail.md) | Badge, popups, pause, quiet hours, snooze |
+| [Reading](spec/reading.md) | HTML, links, pictures, unsubscribe, read state |
+| [Writing](spec/writing.md) | Sender, suggestions, replies, attachments, drafts |
+| [Sending](spec/sending.md) | Undo, outbox, unconfirmed emails, sent copies |
+| [Invitations](spec/invitations.md) | Conflicts, answers, calendars |
+| [Panel](spec/panel.md) | Layout, colours, keys, tray icon |
+| [Full client](spec/full-client.md) | Opening an email in aerc or another program |
+| [Socket](spec/socket.md) | How panel, command and your own tools talk to the daemon |
+| [Running](spec/running.md) | Settings, commands, service, install, logs, updates |
+| [Testing](spec/testing.md) | Test servers, faults, the real Gmail check |
 
-## Panel
-
-A Quickshell config in `panel/`.
-
-- List of recent conversations, thread view and compose view.
-- Actions: reply, reply all, forward, archive, delete, mark read or unread, open in the full client.
-- Drafts save automatically to the daemon, so closing the panel loses nothing.
-- Connects with Quickshell's `Socket`. An `IpcHandler` lets the tray icon and a keyboard shortcut toggle it.
-- Takes keyboard focus, and closes with Esc or a click outside.
-- Follows the Waybar colours.
-
-**Opening the full client:** focus its window if it is running, or start it in the configured terminal. aerc has no documented command to jump straight to one email by its ID, so "open this email in aerc" needs a small experiment first.
-
-## Libraries
-
-- `emersion/go-imap/v2`: still beta, so pin it and keep it behind the provider interface
-- `emersion/go-message` and `emersion/go-smtp`
-- `fyne.io/systray` or `godbus/dbus` for the tray
-- `modernc.org/sqlite`: needs no C compiler
-- `zalando/go-keyring`
-- `slack-go/slack`, later
+Tables called "Decided by the maintainer" change only with the maintainer's agreement. The other details follow from them. If building shows that one doesn't work, change it here in the same commit.
 
 ## Milestones
 
-| # | Result | Done when |
+Each one ends with something usable. It is done when the automatic tests pass, its checks are done, and every difference is fixed or written into the spec.
+
+### M0: risky parts tried out. Done
+
+A tray click opens a focused panel, mail recovers after sleep, and an email can be handed to aerc. The results are in [#6](https://github.com/franckKyete/pigeon/issues/6), [#7](https://github.com/franckKyete/pigeon/issues/7) and [#9](https://github.com/franckKyete/pigeon/issues/9).
+
+### M1: the daemon, read-only
+
+- **First, before anything is built on them:** measure the encrypted database with 500 MB of made-up mail, including text search. Check whether Quickshell stays the same process after its own crash.
+- **Base:** contracts, encrypted storage, keyring, preferences file, logs, socket with format number 0, test servers, GitHub tests
+- **Accounts** by command: add, list, set, main, remove
+- **Mail:** Gmail and IMAP sync, conversations, recovery after sleep
+- **Signals:** tray icon with number, popups, pause, quiet hours, Waybar
+- **Commands:** `list`, `status`, `badge`, `pause`, `resume`, `account`, `config`
+
+**Done when** new mail on two accounts, one of them Gmail, changes the number and shows a popup, also after sleep, and `pigeon list` prints the conversations.
+
+Until the panel exists, a click on the tray icon only sets the number to zero, and popups have no "Open".
+
+### M2: the reading panel
+
+- **Panel:** window, list, folders, conversations, keys, crash recovery, screenshots
+- **Emails:** HTML as blocks, links, pictures, quoted text, opening and saving attachments
+- **Search** on this computer and on the servers
+- **Full client:** aerc and one command of your own
+- **Popups** get "Open". `pigeon toggle`
+
+**Done when** mail can be read and searched in the panel, also offline, and opened in aerc.
+
+**The real mailbox is still read-only.** Reading in the panel therefore doesn't mark mail as read yet, neither here nor on the server.
+
+### M3: actions
+
+- **Read state:** marking on sight, mark read and unread
+- **Archive, move, delete**, held for 10 seconds, with undo. Missing Archive, Trash and Sent folders are created
+- **Snooze** with its view
+- **Updates that keep data:** an encrypted copy before converting, because from here on pigeon holds data that exists nowhere else
+
+**Done when** these match Gmail, undo is exact, and the real Gmail check has passed. Only then may pigeon change the real mailbox.
+
+### M4: writing and sending
+
+- **Writing:** new, reply, forward, quotes, signatures, aliases, suggestions, attachments, `pigeon compose` and email links
+- **Drafts** saved and synced
+- **Sending:** outbox with all its states, undo, sent copies
+- **Unsubscribe**, all three ways
+
+**Done when** every fault in [testing](spec/testing.md) leaves no email lost or sent twice, and the real Gmail check has passed for sending and drafts.
+
+### M5: invitations and daily use
+
+This is the largest one. Its parts don't depend on each other and can be built in any order:
+
+1. **Invitations and calendars:** card, conflicts, answers, iCal links, CalDAV, `pigeon calendar`
+2. **Settings in the panel:** account and calendar forms, "Sign in again"
+3. **Your own tools:** `[tools] access`, the popup, `[panel] command`, `docs/protocol.md`. The format becomes number 1 and stays stable
+4. **Running:** service, install, `restore`, `uninstall`, `mail-links`, shortcut
+
+**Done when** pigeon has been the maintainer's daily mail tool for a week, installed as described, without a lost email or a lost draft.
+
+### Later
+
+Slack was M6 in the first plan, and stays a later effort of its own.
+
+## What still has to be proven
+
+Nothing here blocks the start. Each point is checked in the milestone named, either in the real Gmail check or by hand in about 10 minutes.
+
+| When | Real Gmail | By hand |
 |---|---|---|
-| M0 | Risky parts tried out | A tray click opens a test panel; IDLE recovers after sleep; the full-client hand-off is chosen |
-| M1 | Read-only daemon | New mail updates the badge and sends a notification; `pigeon list` prints threads |
-| M2 | Reading panel | List and threads work, also offline from the cache |
-| M3 | Actions | Archive, delete and read state match Gmail, with undo |
-| M4 | Compose | New, reply, forward, attachments, drafts, signatures and undo send |
-| M5 | Daily use | systemd user service, keyboard shortcut, install and uninstall steps |
-| M6 | Slack | Added without changing core types beyond new capability flags |
+| **M1** | Read-only: app password, features offered, both connections, thread IDs, which address an email reached, daily reconnects | One real sleep, switching networks, popups and do-not-disturb, locked screen, number on the tray, Waybar |
+| **M2** | Read-only: search, long conversations | Focus, `Esc`, click outside, unfolding, two monitors, scale, keyboard layout, a few real newsletters, colours, whether 3 lines feel right for *seen*, aerc and its window |
+| **M3** | Archive, move, delete, read state across labels. Whether moving to Trash drops the connection ([go-imap #666](https://github.com/emersion/go-imap/issues/666)) | Whether 10 seconds feel right |
+| **M4** | `Message-ID` kept, how soon a copy is in Sent, the same email twice, drafts replaced, an alias that isn't set up | The formatted copy in Gmail and on a phone, file dialog, pasting, a draft changed on the phone |
+| **M5** | What a private iCal link contains and how late it is, what an emailed answer changes in Google Calendar | Answer an invitation sent from another address of yours. Service, login, shutdown during a send, delay before sleep, shortcut, email links from a browser, install, update, uninstall |
 
-## Testing
+**Checked by the automatic tests**, because nothing was run against them yet: the pretend Gmail, servers without MOVE, UIDPLUS or CONDSTORE, both calendar servers, every fault, and the same screenshots on the desk computer and on GitHub.
 
-- Unit tests for threading, HTML rendering, outbox states and the socket protocol.
-- Email tests run against a local fake IMAP/SMTP server, never a real inbox.
-- Failure tests: network drop during sync and during send, laptop sleep, daemon restart with the panel open.
-- Manual checks on a real inbox are read-only. Test emails go only to the tester's own address.
+**Not tested by us.** These stay assumptions: Microsoft 365, iCloud, Fastmail and other services, Sway, niri and KDE, clients other than aerc, and unsubscribing from real senders.
 
-## Open questions
+**Known limits**
 
-1. One email account, or several from the start?
-2. App password or OAuth? OAuth is safer, but needs a Google Cloud project, and Gmail scopes have extra review rules for public apps.
-3. Threads from standard mail headers, or Gmail's own thread IDs? The second is closer to the web version, but may need work on the IMAP library.
-4. How much should be cached, and is an unencrypted cache acceptable?
-5. Which messages deserve a notification: everything, or only people and chosen senders? Quiet hours?
-6. Does opening a thread in the panel mark it read?
-7. Are drafts local only, or synced to Gmail so other devices see them?
-8. Tray icon only, or also a Waybar module with a visible number?
-9. Panel shape: a dropdown under the bar, or a side panel?
-10. Which Slack workspaces, and will their admins allow a custom app?
-11. Does anything overlap with other personal tools, such as notifications or phone sharing?
-12. Licence: MIT, GPL, or none for now?
+- A reply that arrives in the instant an archive goes out may be archived too. It stays unread.
+- An email from a restored home-folder backup can go out twice if its copy in Sent is gone and you pressed send less than an hour before.
+- A program running as you can get around the `[tools]` switch.
+- Gmail's daily limit, spam decisions and bounces are only visible as far as Gmail reports them.
+
+## Libraries
+
+| Library | For |
+|---|---|
+| `emersion/go-imap/v2` | IMAP. Beta, so pin it (`v2.0.0-beta.10`) and keep it inside the shared mail library |
+| `emersion/go-smtp`, `go-message`, `go-msgauth` | Sending, building and reading emails, signatures |
+| `ncruces/go-sqlite3` | Encrypted database, no C compiler |
+| `zalando/go-keyring` | Keyring |
+| `fyne.io/systray`, `godbus/dbus` | Tray, notifications, sleep signal, file dialog |
+| `golang.org/x/net`, `x/image`, `tdewolff/parse` | HTML, WebP, style rules |
+| `pelletier/go-toml/v2` | Preferences |
+| `emersion/go-webdav`, `kentonium3/rrule-go` | CalDAV, repeating events |
+
+A new library must be compatible with GPL-3.0. MIT, BSD, Apache-2.0, MPL-2.0 and LGPL are. Every source file starts with `// SPDX-License-Identifier: GPL-3.0-only`, in Go followed by an empty line.
+
+## Out of scope
+
+- Slack and other services, and Google sign-in (OAuth)
+- Packaging, releases and support documents
+- GNOME and X11
+- A calendar view
+- Reporting spam
+- Marking several emails at once, creating or renaming folders, adding a Gmail label without moving: use the full client

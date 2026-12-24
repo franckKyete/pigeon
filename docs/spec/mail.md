@@ -1,0 +1,189 @@
+# Mail: connections, folders, storage and search
+
+## Connections
+
+**Never trust the old connection or the server's live hints.** On any sign of trouble pigeon reconnects, then asks "what changed since my last saved position?" and saves the mail and the new position together.
+
+### Decisions
+
+- **On wake or a network change:** drop the connections and reconnect at once, without testing the old one. Retry twice a second for 30 seconds, then wait longer each time, up to 1 minute.
+- **Silent failures:** a full check every 2 minutes. Any reply that takes longer than 15 seconds closes the connection and starts a reconnect.
+- **Live mail:** the inbox only, one live connection per account. Other folders update during the regular check and when opened.
+- **No repeats:** an email is announced once, recognised by its `Message-ID`, even if it gets a new number on the server.
+- **While offline:** after 1 minute the panel shows "Offline since …" for that account and the tray icon dims. Being offline sends no notification. A refused sign-in does ([accounts](accounts.md)).
+- **Gmail's second connection** follows the same rules. Mail still arrives when only that one is down.
+
+### Notes for the build
+
+- Close the network connection when a time limit expires. That is what unblocks a hanging `go-imap` call.
+- One `FETCH 1:* (CHANGEDSINCE n)` returns new messages and flag changes together. Deletions need a comparison with the server's UID list, because CONDSTORE does not report them.
+- Don't wait for NetworkManager to report full connectivity: it never did during a real sleep test. Treat its signals as hints, since not every desktop has it.
+- Go's timers stop during sleep, so they can't be relied on, including the library's 28-minute IDLE timer. Comparing the real clock with them detects a sleep, and works without D-Bus.
+- After a real sleep of 5.5 minutes, a new connection worked 7.7 seconds after waking.
+- The first sync of an account announces nothing.
+
+## Gmail's own features
+
+**Pigeon uses Gmail's thread IDs and search syntax, through a small IMAP client of our own.** `go-imap` v2 stays unmodified and does everything else.
+
+| Topic | On Gmail | On other servers |
+|---|---|---|
+| Conversations | Gmail thread IDs (`X-GM-THRID`) | Standard mail headers |
+| Search | Gmail syntax (`X-GM-RAW`) | Standard IMAP search |
+| Labels | Treated as folders, no Gmail extension | Folders |
+
+### How it works
+
+- **Boundary:** the second client starts with only what these two features need: sign in, open a folder, fetch thread IDs, run a Gmail search. It may take on more Gmail work later.
+- **Hidden:** it lives inside the Gmail provider. Nothing outside that provider knows it exists.
+- **Detection:** the provider uses it when the server announces Gmail's extensions (`X-GM-EXT-1`), not because of an account setting.
+- **Connection:** always open, one extra per Gmail account.
+- **Failure:** new mail is shown at once, grouped by its headers, and regrouped if Gmail's thread ID differs. Notifications never wait for it.
+
+## Conversations
+
+**Gmail groups by its own thread IDs. Every other server groups by reply headers only.** A conversation belongs to one account and spans all its folders except Trash and Spam.
+
+### Grouping
+
+- **Gmail:** thread IDs, through pigeon's own small client. Until an ID arrives, the message is grouped by its headers.
+- **Other servers:** `Message-ID`, `In-Reply-To` and `References` only. The subject is never used: equal subjects don't join messages, and a changed subject doesn't split them.
+- **Accounts:** never merged. An email that reaches two accounts appears once in each.
+- **Copies:** the same email in several folders of one account counts as one message.
+
+### Folders and the inbox list
+
+- Opening a conversation shows its messages from every folder except Trash and Spam, including your own replies.
+- It is in the inbox list while at least one of its messages is in the inbox.
+- The list is ordered by each conversation's newest message, and your own replies count.
+- Replying to an archived conversation does not bring it back to the inbox list, because the reply goes to Sent.
+
+### Older messages
+
+- The list uses what is already synced.
+- Opening a conversation shows that at once, then fetches missing older messages: Inbox, Sent and archive first, then other folders in the background.
+
+### When messages regroup
+
+- If the conversation is open, nothing moves until you leave it.
+- A reply belongs to the message it answers, not to the conversation, so regrouping never misdirects it. Read marks and drafts also stay with their messages.
+- If two conversations turn out to be one, the joined conversation is shown, even if one of them was snoozed.
+
+### Notes for the build
+
+- Dovecot's THREAD command is not used for grouping. Its `REFERENCES` method also joins by subject, which breaks the headers-only rule.
+- Thread IDs and headers can disagree, so pigeon needs its own conversation identity that survives a regroup.
+
+## Folders
+
+**Everything is a folder.** A Gmail label is a folder. The only difference in the model is that a message can be in several folders on Gmail, and in one on most servers. Code and panel use the word "folder" everywhere.
+
+### Actions
+
+| Action | Which messages | Gmail | Other servers |
+|---|---|---|---|
+| **Archive** | The conversation's messages in the inbox | Move from the inbox to All Mail; other labels stay | Move from the inbox to the Archive folder |
+| **Move** | The conversation's messages in the folder being viewed | That label is swapped for the new one; other labels stay | Move to the chosen folder |
+| **Delete** | The whole conversation, including your replies | Move to Trash | Move to Trash |
+
+Pigeon never deletes for good. Emptying Trash is left to the server or the full client.
+
+Archive, move and delete are held for 10 seconds before the server is told, so they can be undone ([sending](sending.md)).
+
+### In the panel
+
+- Open any folder and browse its conversations.
+- Archive, move and delete.
+- Not included: adding a Gmail label without moving, and creating, renaming or deleting folders. Use the full client or Gmail's website.
+
+### Finding Archive, Trash and Sent
+
+When an account is added, pigeon looks for each folder in this order:
+
+1. The folder the server marks for that purpose. On Gmail, All Mail is the archive.
+2. A folder with a usual name, such as `Archive` or `Archives`.
+3. Otherwise it creates one, without asking.
+
+Folders are recognised by the server's marks before their names, because names are translated.
+
+### Servers without MOVE
+
+`go-imap` v2's own fallback is not used, because it can delete the original when the copy failed. Pigeon copies, waits for the server to confirm, and only then removes the originals, by message number (this needs UIDPLUS). Without UIDPLUS, archive, move and delete are not offered on that account.
+
+### Notes for the build
+
+- Delete covers messages pigeon may not have synced, so it must first complete the conversation.
+- Never use "mark deleted and expunge" as delete or archive on Gmail: the result depends on the user's settings.
+- Gmail's behaviour here rests on help pages from 2015 and 2016 ([#3](https://github.com/franckKyete/pigeon/issues/3)). The check at M3 confirms or corrects it ([testing](testing.md)).
+
+## Storage
+
+**Pigeon keeps headers and text for 90 days, encrypted.** Attachments are never kept unless saved.
+
+### What is kept
+
+| Data | Kept |
+|---|---|
+| Headers and text | 90 days per account, 500 MB in total, oldest text removed first. Both limits can be changed |
+| Headers of inbox messages | Always, whatever their age |
+| Attachments | Not kept. Fetched on click into private, memory-backed storage that is gone at logout. "Save" puts them in Downloads |
+| Pictures inside an email, up to 1 MB each | Fetched by themselves when the email is opened, into the same storage ([reading](reading.md)) |
+| Files added to a draft or a waiting email | A stored copy, until the email is sent or discarded |
+| Data that exists only in pigeon, such as snoozes | Never expires and does not count towards the limit |
+
+- **In advance:** Inbox and Sent. Other folders are kept once opened, within the same limits.
+- **Older text:** downloaded when the conversation is opened.
+- **Removing an account** deletes its local data.
+
+### Protection
+
+- Everything stored is encrypted. The key is in the system keyring.
+- **Keyring locked or missing:** the panel says "Unlock your keyring", and pigeon waits. It never writes mail unencrypted.
+- **Key lost:** pigeon says so, and sets the unreadable file aside without deleting it. Accounts must be added again, and then mail is downloaded again. Snoozes and other local-only data are gone.
+- It protects a stolen disk or a copied backup. It does not protect against programs already running as the user.
+
+### Notes for the build
+
+- Keep the cache and the local-only data in separate files, so the cache can be deleted safely.
+- Set `PRAGMA temp_store = memory`, as the library recommends.
+- **To check early:** speed, memory use, and full-text search with encryption on. Nothing was run for this ticket.
+
+## Search
+
+**Both.** Typing searches the mail on this computer at once. Pressing Enter also searches the servers.
+
+### Scope
+
+- All accounts and all folders except Trash and Spam. Each result shows its account.
+- Results are conversations, each listed once.
+
+### Filters
+
+| Filter | Works on |
+|---|---|
+| Plain words, `from:`, `to:`, `subject:`, `before:`, `after:`, `is:unread` | Everywhere, including offline |
+| Any other Gmail filter, such as `filename:pdf` | Gmail's server only |
+
+With a Gmail-only filter, the local copy and other accounts are skipped, not searched with the filter ignored. A note names what was left out.
+
+### Results
+
+- One list, newest first. Server results slot in as they arrive, and the selected row stays selected and in view.
+- The list loads more as you scroll.
+- "Open in full client" is always available for longer work.
+- **Incomplete searches always say so**, for example "Offline: only mail on this computer" or "Account not searched. Retry". A slow or failing account never holds back the others.
+
+### Storage
+
+- Results stay in memory while searching.
+- Opening a conversation caches it within the storage limits above. Text older than 90 days is therefore kept only until pigeon restarts.
+
+### Notes for the build
+
+- Other servers search one folder at a time, so their results arrive gradually. Gmail's can come from All Mail in one search.
+- A new search must cancel the previous one, and late results from the old one must be dropped.
+- Search and mail sync must not block each other: IMAP works on one selected folder per connection, and the live connection is busy with the inbox.
+- Results come back as messages. Grouping them into conversations follows the rules above.
+
+---
+Reasons, tests and sources: [#7](https://github.com/franckKyete/pigeon/issues/7), [#21](https://github.com/franckKyete/pigeon/issues/21), [#11](https://github.com/franckKyete/pigeon/issues/11), [#15](https://github.com/franckKyete/pigeon/issues/15), [#12](https://github.com/franckKyete/pigeon/issues/12), [#18](https://github.com/franckKyete/pigeon/issues/18)
