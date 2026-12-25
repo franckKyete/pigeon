@@ -234,6 +234,84 @@ func TestLookUpGivesUp(t *testing.T) {
 	})
 }
 
+const never = time.Hour
+
+// Go's resolver needs five seconds to notice a lost question, and the rest of
+// the time has to be enough for the others.
+func TestLookUpAsksAtOnce(t *testing.T) {
+	const url = "https://autoconfig.a.example/mail/config-v1.1.xml"
+	const wellKnown = "https://a.example/.well-known/autoconfig/mail/config-v1.1.xml"
+	for name, c := range map[string]struct {
+		dns  map[string]time.Duration // when each service answers
+		web  web
+		want published
+		took time.Duration
+	}{
+		"slow, and nobody waits for the file": {
+			map[string]time.Duration{"imaps": 5 * time.Second, "submissions": 5 * time.Second}, nil,
+			published{"imaps.a.example:2000", "submissions.a.example:2000", ""}, 5 * time.Second},
+		"encrypted wins, although later": {
+			map[string]time.Duration{"imaps": 3 * time.Second, "imap": 0, "submissions": 3 * time.Second, "submission": 0}, nil,
+			published{"imaps.a.example:2000", "submissions.a.example:2000", ""}, 3 * time.Second},
+		"encrypted never answers": {
+			map[string]time.Duration{"imaps": never, "imap": 0, "submissions": never, "submission": 0}, nil,
+			published{"starttls://imap.a.example:2000", "starttls://submission.a.example:2000", ""}, lookUpTime},
+		"first file never answers": {
+			nil, web{wellKnown: autoconfigFile},
+			published{"in.a.example:993", "out.a.example:587", "me"}, lookUpTime},
+		"second file never answers": {
+			nil, web{url: autoconfigFile},
+			published{"in.a.example:993", "out.a.example:587", "me"}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				f := finder{web: silentWeb{c.web}, srv: func(ctx context.Context, service, _, _ string) (string, []*net.SRV, error) {
+					wait, ok := c.dns[service]
+					if !ok {
+						return "", nil, errors.New("no such entry")
+					}
+					select {
+					case <-time.After(wait):
+						return "", []*net.SRV{{Target: service + ".a.example.", Port: 2000}}, nil
+					case <-ctx.Done():
+						return "", nil, ctx.Err()
+					}
+				}}
+				if got := f.find(t.Context(), "a.example", "me@a.example"); got != c.want {
+					t.Errorf("got %+v, want %+v", got, c.want)
+				}
+				if took := time.Since(start); took != c.took {
+					t.Errorf("took %v, want %v", took, c.took)
+				}
+			})
+		})
+	}
+}
+
+// silentWeb never answers for what it doesn't have.
+type silentWeb struct{ web web }
+
+func (w silentWeb) RoundTrip(r *http.Request) (*http.Response, error) {
+	if _, ok := w.web[r.URL.String()]; ok {
+		return w.web.RoundTrip(r)
+	}
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+func TestFormSaysWhatWasNotFound(t *testing.T) {
+	const in, out = "imap.a.example:993", "smtp.a.example:465"
+	for _, found := range []published{{}, {receiving: in}, {sending: out}, {receiving: in, sending: out}} {
+		ask := missing(provider.Settings{"address": "me@a.example"}, "me@a.example", found)
+		for i, value := range []string{found.receiving, found.sending} {
+			if ask[i].Value != value || strings.Contains(ask[i].Hint, "not found") != (value == "") {
+				t.Errorf("%+v: asks for %+v", found, ask[i])
+			}
+		}
+	}
+}
+
 func TestFormSuggests(t *testing.T) {
 	// Servers are given, so nothing is looked up.
 	ask, err := Form(t.Context(), provider.Settings{"address": "me@a.example", "receiving": "i.a.example", "sending": "s.a.example"})

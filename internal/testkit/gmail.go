@@ -5,6 +5,7 @@ package testkit
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
@@ -314,12 +315,12 @@ func (g *Gmail) sort(user string) {
 	for _, pattern := range []string{"cur/*", "new/*", ".*/cur/*", ".*/new/*"} {
 		found, _ := filepath.Glob(filepath.Join(g.Dovecot.dir, "mail", strings.ToLower(user), pattern))
 		for _, f := range found {
-			files[filepath.Base(f)] = f // the name starts with the time
+			files[filepath.Base(f)] = f
 		}
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, name := range slices.Sorted(maps.Keys(files)) {
+	for _, name := range slices.SortedFunc(maps.Keys(files), byArrival) {
 		b, err := os.ReadFile(files[name])
 		if err != nil {
 			continue // moved meanwhile
@@ -345,4 +346,21 @@ func (g *Gmail) sort(user string) {
 		}
 		g.sizes[g.threads[id]]++
 	}
+}
+
+var arrival = regexp.MustCompile(`^(\d+)\.M(\d+)P`)
+
+// byArrival compares the names that Dovecot gives to files. They start with the
+// seconds and microseconds, which have no leading zeros.
+func byArrival(a, b string) int {
+	when := func(name string) (seconds, micros int) {
+		if m := arrival.FindStringSubmatch(name); m != nil {
+			seconds, _ = strconv.Atoi(m[1])
+			micros, _ = strconv.Atoi(m[2])
+		}
+		return seconds, micros
+	}
+	aSeconds, aMicros := when(a)
+	bSeconds, bMicros := when(b)
+	return cmp.Or(cmp.Compare(aSeconds, bSeconds), cmp.Compare(aMicros, bMicros), strings.Compare(a, b))
 }

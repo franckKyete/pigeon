@@ -96,10 +96,15 @@ func Form(ctx context.Context, s provider.Settings) ([]provider.Field, error) {
 	if !hasIn || !hasOut {
 		found = lookUp(ctx, hostName(domainOf(address)), address)
 	}
+	return missing(s, address, found), nil
+}
+
+// missing are the fields without an answer, with what was found as suggestions.
+func missing(s provider.Settings, address string, found published) []provider.Field {
 	var ask []provider.Field
 	for _, f := range []provider.Field{
-		{Name: settingReceiving, Label: "Receiving server", Hint: "IMAP, such as imap.example.org", Value: found.receiving},
-		{Name: settingSending, Label: "Sending server", Hint: "SMTP, such as smtp.example.org", Value: found.sending},
+		{Name: settingReceiving, Label: "Receiving server", Hint: serverHint(found.receiving, "IMAP, such as imap.example.org"), Value: found.receiving},
+		{Name: settingSending, Label: "Sending server", Hint: serverHint(found.sending, "SMTP, such as smtp.example.org"), Value: found.sending},
 		{Name: settingUser, Label: "User name", Value: cmp.Or(found.user, address)},
 		{Name: settingPassword, Label: "Password", Secret: true},
 	} {
@@ -107,5 +112,14 @@ func Form(ctx context.Context, s provider.Settings) ([]provider.Field, error) {
 			ask = append(ask, f)
 		}
 	}
-	return ask, nil
+	return ask
+}
+
+// serverHint says when the search failed, because an empty suggestion alone
+// looks as if there had been none.
+func serverHint(found, example string) string {
+	if found == "" {
+		return "not found automatically; " + example
+	}
+	return example
 }
