@@ -69,6 +69,21 @@ func (c *Computer) FakePanel() *FakePanel {
 	return p
 }
 
+// Install puts the stand-in into a folder, as installing Quickshell would.
+func (p *FakePanel) Install(folder string) {
+	p.t.Helper()
+	program, err := fake()
+	if err == nil {
+		err = os.MkdirAll(folder, 0o700)
+	}
+	if err == nil {
+		err = os.Symlink(filepath.Join(program, "quickshell"), filepath.Join(folder, "quickshell"))
+	}
+	if err != nil {
+		p.t.Fatal(err)
+	}
+}
+
 // Set steers the stand-in: "mode" is "crash", "silent" or empty, "version" and
 // "qt" are what it says about itself.
 func (p *FakePanel) Set(name, value string) {

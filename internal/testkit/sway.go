@@ -20,6 +20,7 @@ type Screen struct {
 	socket string
 	env    []string
 	mouse  *pointer
+	width  int // of all screens, side by side
 }
 
 // StartScreen runs a desktop of 1280x800 with a bar at the top, and gives the
@@ -34,7 +35,7 @@ func (c *Computer) StartScreen() *Screen {
 	runtime := filepath.Dir(c.Paths.Runtime)
 	config := filepath.Join(c.Dir, "sway.conf")
 	// Without a bar command of its own, sway's bar takes its usual place.
-	if err := os.WriteFile(config, []byte("xwayland disable\noutput HEADLESS-1 resolution 1280x800\nbar {\n  position top\n  height 30\n  tray_output none\n}\n"), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte("xwayland disable\noutput HEADLESS-1 resolution 1280x800 position 0 0\noutput HEADLESS-2 resolution 1280x800 position 1280 0\nbar {\n  position top\n  height 30\n  tray_output none\n}\n"), 0o600); err != nil {
 		c.t.Fatal(err)
 	}
 	log := &syncBuffer{}
@@ -51,7 +52,7 @@ func (c *Computer) StartScreen() *Screen {
 			c.t.Logf("log of sway:\n%s", log.String())
 		}
 	})
-	s := &Screen{t: c.t}
+	s := &Screen{t: c.t, width: 1280}
 	var display string
 	Eventually(c.t, "sway listens", func() bool {
 		sockets, _ := filepath.Glob(filepath.Join(runtime, "sway-ipc.*.sock"))
@@ -114,10 +115,17 @@ func (s *Screen) Where(want color.RGBA) (box image.Rectangle) {
 	return box
 }
 
+// AddScreen plugs in a second one of the same size, right of the first.
+func (s *Screen) AddScreen() {
+	s.t.Helper()
+	s.run("swaymsg", "create_output")
+	s.width = 2560
+}
+
 // Click presses the left button at a point.
 func (s *Screen) Click(x, y int) {
 	s.t.Helper()
-	s.mouse.click(x, y, 1280, 800)
+	s.mouse.click(x, y, s.width, 800)
 }
 
 // Key types a key, such as "Escape" or "j".

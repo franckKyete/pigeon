@@ -276,11 +276,14 @@ func TestNoUsableQuickshell(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
 		set  func(*testkit.Computer, *testkit.FakePanel)
+		mend func(*testkit.Computer, *testkit.FakePanel)
 		says string
 	}{
-		"old": {func(_ *testkit.Computer, p *testkit.FakePanel) { p.Set("version", "0.2.1") }, "Quickshell 0.2.1 is too old. The panel needs 0.3.0 or newer."},
+		"old": {func(_ *testkit.Computer, p *testkit.FakePanel) { p.Set("version", "0.2.1") }, func(_ *testkit.Computer, p *testkit.FakePanel) { p.Set("version", "0.3.0") }, "Quickshell 0.2.1 is too old. The panel needs 0.3.0 or newer."},
 		"missing": {func(c *testkit.Computer, _ *testkit.FakePanel) {
 			c.Setenv("PATH", filepath.Join(c.Dir, "nothing"))
+		}, func(c *testkit.Computer, p *testkit.FakePanel) {
+			p.Install(filepath.Join(c.Dir, "nothing"))
 		}, "Quickshell isn't installed."},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -311,8 +314,44 @@ func TestNoUsableQuickshell(t *testing.T) {
 			if n := len(p.Starts()); n != 0 {
 				t.Errorf("it was started %d times", n)
 			}
+
+			t.Log("installed or updated: the first try opens it")
+			test.mend(c, p)
+			want(t, c.Pigeon("toggle"), 0)
+			p.Wait("opened", 1)
+			want(t, c.Pigeon("status"), 0)
 		})
 	}
+}
+
+func TestPanelFilesNotWritten(t *testing.T) {
+	t.Parallel()
+	c := testkit.NewComputer(t)
+	p := c.FakePanel()
+	popups := testkit.StartPopups(t, c.BusAddr)
+	// Something in the way that pigeon can't remove.
+	stuck := filepath.Join(c.Paths.Runtime, "panel-stuck")
+	if err := os.MkdirAll(filepath.Join(stuck, "in"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(stuck, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(stuck, 0o700) })
+	c.Start()
+	says := "couldn't write the panel's files"
+	testkit.Eventually(t, "status says it", func() bool { return contains(c.Pigeon("status").Out, says) })
+	testkit.Eventually(t, "a popup says it", func() bool {
+		all, _ := popups.Screen()
+		return len(all) == 1 && contains(all[0].Text, "write the panel")
+	})
+	want(t, c.Pigeon("toggle"), 1, says)
+
+	if err := os.Chmod(stuck, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want(t, c.Pigeon("toggle"), 0)
+	p.Wait("opened", 1)
 }
 
 func TestPanelThatNeverConnects(t *testing.T) {

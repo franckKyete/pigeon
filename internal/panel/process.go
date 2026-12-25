@@ -64,7 +64,7 @@ func (p *Panel) Run(ctx context.Context, c Config) {
 		case dir == "":
 			if dir, err = write(c.Runtime); err != nil {
 				logs.Warn("the panel's files couldn't be written", logs.Err(err))
-				trouble, dir = Failing, ""
+				trouble, dir = Unwritten, ""
 			}
 		}
 		if ctx.Err() != nil {

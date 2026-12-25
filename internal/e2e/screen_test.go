@@ -130,4 +130,11 @@ func TestPanelOnScreen(t *testing.T) {
 	// And pigeon knows: what arrives now is new.
 	box.Put("INBOX", testkit.Mail{})
 	testkit.Eventually(t, "it counts", func() bool { return badge(t, c) == "1" })
+
+	t.Log("with a second screen, a click there closes it too")
+	screen.AddScreen()
+	time.Sleep(time.Second)
+	open()
+	screen.Click(1280+600, 400)
+	closed()
 }

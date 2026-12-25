@@ -50,6 +50,26 @@ Item {
             compare(asked("panel.closed")[0].serial, serial);
         }
 
+        function test_closed_while_the_connection_is_lost() {
+            openWithMail();
+            const serial = daemon.serial;
+            daemon.drop();
+            keyClick(Qt.Key_Escape);
+            compare(asked("panel.closed").length, 0);
+            daemon.connect();
+            verify(!app.open);
+            compare(asked("panel.closed").length, 1);
+            compare(asked("panel.closed")[0].serial, serial);
+        }
+
+        function test_says_again_that_it_is_on_screen_after_a_lost_connection() {
+            openWithMail();
+            daemon.drop();
+            daemon.connect();
+            verify(app.open);
+            compare(asked("panel.opened").length, 2);
+        }
+
         function test_closed_by_pigeond() {
             openWithMail();
             daemon.setOpen(false);

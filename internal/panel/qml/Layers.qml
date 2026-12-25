@@ -11,28 +11,35 @@ Scope {
 
     readonly property App app: content
 
-    // An invisible layer over everything, also the bar. A click on it closes the
-    // panel, and doesn't reach what is behind.
-    PanelWindow {
-        id: catcher
+    // An invisible layer over everything on each screen, also the bar. A click
+    // on one closes the panel, and doesn't reach what is behind.
+    Variants {
+        id: catchers
 
-        visible: content.open
-        anchors {
-            top: true
-            bottom: true
-            left: true
-            right: true
-        }
-        exclusionMode: ExclusionMode.Ignore
-        color: "transparent"
-        WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.namespace: "pigeon-catcher"
-        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+        model: Quickshell.screens
 
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.AllButtons
-            onPressed: content.close()
+        PanelWindow {
+            required property var modelData
+
+            screen: modelData
+            visible: content.open
+            anchors {
+                top: true
+                bottom: true
+                left: true
+                right: true
+            }
+            exclusionMode: ExclusionMode.Ignore
+            color: "transparent"
+            WlrLayershell.layer: WlrLayer.Overlay
+            WlrLayershell.namespace: "pigeon-catcher"
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                onPressed: content.close()
+            }
         }
     }
 
@@ -40,8 +47,8 @@ Scope {
     PanelWindow {
         id: side
 
-        // Only once the catcher is there, so that the card is above it.
-        visible: content.open && catcher.backingWindowVisible
+        // Only once the catchers are there, so that the card is above them.
+        visible: content.open && catchers.instances.every(c => c.backingWindowVisible)
         anchors {
             top: true
             bottom: true

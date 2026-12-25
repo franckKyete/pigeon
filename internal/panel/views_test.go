@@ -181,9 +181,6 @@ func compare(t *testing.T, committed, out, versions string) {
 	}
 	if recorded := string(read(filepath.Join(committed, versionsFile))); recorded != versions {
 		why := fmt.Sprintf("The panel's pictures were drawn with other versions, so new ones are needed, in a commit of their own (internal/panel/test/README.md). Recorded: %q. Here: %q", recorded, versions)
-		if os.Getenv("GITHUB_ACTIONS") != "" {
-			fmt.Println("::warning::" + strings.ReplaceAll(why, "\n", " "))
-		}
 		t.Log(why)
 		return
 	}

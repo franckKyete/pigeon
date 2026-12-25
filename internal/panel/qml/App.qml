@@ -41,8 +41,15 @@ FocusScope {
 
     // pigeond wants it open or closed.
     function asked(wanted, number) {
-        if (number === serial)
+        if (number === serial) {
+            // Told again, such as after a lost connection: what was said may
+            // not have arrived.
+            if (wanted && !open)
+                panel.closed(serial);
+            else if (wanted && !unreported)
+                panel.opened(serial);
             return;
+        }
         serial = number;
         if (wanted) {
             card.now = clock();

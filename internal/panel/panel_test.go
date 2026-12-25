@@ -42,7 +42,7 @@ func TestEnvironment(t *testing.T) {
 // Five ends within a minute stop pigeon from starting it, until it is opened.
 func TestGivingUp(t *testing.T) {
 	p := New(true)
-	p.Toggle()
+	p.Toggle(t.Context())
 	for i := range tries {
 		if again := p.ended(); again != (i < tries-1) {
 			t.Fatalf("after %d ends it tries again: %v", i+1, again)
@@ -52,7 +52,7 @@ func TestGivingUp(t *testing.T) {
 	if open, _ := p.State(); open || trouble != Failing || told != 1 {
 		t.Errorf("open %v, trouble %v, told %d times", open, trouble, told)
 	}
-	if open, trouble := p.Toggle(); !open || trouble != Fine || len(p.again) != 1 {
+	if open, trouble := p.Toggle(t.Context()); !open || trouble != Fine || len(p.again) != 1 {
 		t.Errorf("open %v, trouble %v", open, trouble)
 	}
 }
@@ -60,10 +60,10 @@ func TestGivingUp(t *testing.T) {
 // An answer about an earlier opening changes nothing.
 func TestOldAnswers(t *testing.T) {
 	p := New(true)
-	p.Toggle()
+	p.Toggle(t.Context())
 	_, first := p.State()
-	p.Toggle()
-	p.Toggle()
+	p.Toggle(t.Context())
+	p.Toggle(t.Context())
 	p.Shown(first)
 	if p.OnScreen() {
 		t.Error("an old answer counted")

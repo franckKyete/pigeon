@@ -44,7 +44,7 @@ func (d *Daemon) syncMarks(ctx context.Context) {
 // clickPanel is a click on the tray icon. Without a panel it only sets the number
 // to zero, as nothing else could.
 func (d *Daemon) clickPanel(ctx context.Context) {
-	if _, trouble := d.panel.Toggle(); trouble == panel.Fine {
+	if _, trouble := d.panel.Toggle(ctx); trouble == panel.Fine {
 		d.syncMarks(ctx)
 		return
 	}
@@ -108,6 +108,8 @@ func troubleText(t panel.Trouble, v panel.Versions) string {
 		return fmt.Sprintf("Quickshell %s is too old. The panel needs %s or newer.", v.Quickshell, panel.Oldest)
 	case panel.Failing:
 		return "The panel failed 5 times in a minute. Open it again to try once more."
+	case panel.Unwritten:
+		return "Pigeon couldn't write the panel's files. Its log says why."
 	}
 	return ""
 }

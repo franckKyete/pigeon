@@ -6,6 +6,7 @@
 package panel
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"time"
@@ -19,6 +20,8 @@ const (
 	// stops starting it until the user opens the panel again.
 	tries  = 5
 	within = time.Minute
+	// lookTime is how long Toggle waits for Quickshell to be looked for again.
+	lookTime = 3 * time.Second
 )
 
 // Trouble is why there is no panel.
@@ -32,6 +35,7 @@ const (
 	Missing           // Quickshell isn't installed
 	Old               // Quickshell is older than the panel needs
 	Failing           // it ended too often
+	Unwritten         // its files couldn't be written
 )
 
 // Versions are those of Quickshell and of Qt. They are empty if unknown.
@@ -57,12 +61,13 @@ type Panel struct {
 	failures int         // how often the user should have been told
 	versions Versions
 	again    chan struct{} // the user wants another try
+	looked   chan struct{} // closed, and made anew, after each look for Quickshell
 }
 
 // New prepares a panel. Run starts it. session says whether there is a Wayland
 // desktop to show it on.
 func New(session bool) *Panel {
-	p := &Panel{again: make(chan struct{}, 1)}
+	p := &Panel{again: make(chan struct{}, 1), looked: make(chan struct{})}
 	if !session {
 		p.trouble = NoSession
 	}
@@ -84,10 +89,23 @@ func (p *Panel) OnScreen() bool {
 }
 
 // Toggle opens the panel, or closes it if it should be open. It returns the
-// trouble that keeps it from opening, or Fine.
-func (p *Panel) Toggle() (open bool, trouble Trouble) {
+// trouble that keeps it from opening, or Fine. What can have been mended since
+// is looked at again first.
+func (p *Panel) Toggle(ctx context.Context) (open bool, trouble Trouble) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	switch p.trouble {
+	case Missing, Old, Unwritten:
+		looked := p.looked
+		p.try()
+		p.mu.Unlock()
+		select {
+		case <-looked:
+		case <-time.After(lookTime):
+		case <-ctx.Done():
+		}
+		p.mu.Lock()
+	}
 	switch p.trouble {
 	case Fine:
 		p.open = !p.open
@@ -99,10 +117,8 @@ func (p *Panel) Toggle() (open bool, trouble Trouble) {
 		p.serial++
 		p.try()
 	default:
-		// It may have been installed or updated meanwhile. A click while it is
-		// still missing is answered again.
+		// A click while it is still wrong is answered again.
 		p.failures++
-		p.try()
 		p.Changed.Send()
 		return false, p.trouble
 	}
@@ -190,10 +206,12 @@ func (p *Panel) cant(trouble Trouble) {
 		p.serial++
 		p.failures++
 	}
-	if trouble == Failing && p.trouble != Failing {
+	// This one is told without being asked for.
+	if trouble == Unwritten && p.trouble != Unwritten {
 		p.failures++
 	}
 	p.trouble = trouble
+	p.hasLooked()
 	p.Changed.Send()
 }
 
@@ -202,7 +220,14 @@ func (p *Panel) found(v Versions) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.trouble, p.versions = Fine, v
+	p.hasLooked()
 	p.Changed.Send()
+}
+
+// hasLooked wakes whoever waits for the look. p is locked.
+func (p *Panel) hasLooked() {
+	close(p.looked)
+	p.looked = make(chan struct{})
 }
 
 func (p *Panel) noteVersions(v Versions) {
