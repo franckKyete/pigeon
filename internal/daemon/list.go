@@ -44,8 +44,19 @@ func (d *Daemon) listWatch() server.Watch {
 			}
 			filter.Account = int64(id)
 		}
-		changed, stop := signal.Listen(&open.cache.Changed)
+		signals := []*signal.Signal{&open.cache.Changed}
+		if f.New {
+			signals = append(signals, &open.marks.Changed)
+		}
+		changed, stop := signal.Listen(signals...)
 		return server.Live{Changed: changed, Stop: stop, Read: func(ctx context.Context) (server.Rows, error) {
+			if f.New {
+				fresh, err := open.marks.Fresh(ctx)
+				if err != nil {
+					return server.Rows{}, err
+				}
+				filter.New = fresh
+			}
 			list, more, err := open.cache.List(ctx, filter)
 			rows := server.Rows{More: more}
 			for _, c := range list {
@@ -66,6 +77,7 @@ func listRow(c cache.Conversation) protocol.ListRow {
 		Subject: c.Subject,
 		Time:    c.Newest,
 		Unread:  c.Unread,
+		New:     c.New,
 	}
 	for _, s := range c.Senders {
 		row.Senders = append(row.Senders, protocol.Sender{Name: s.Name, Own: s.Own})

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Command fakequickshell stands in for Quickshell in the daemon's tests. It does
+// on the socket what the panel does, and writes down what happens. The folder in
+// FAKE_PANEL steers it and takes its notes.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/franckKyete/pigeon/internal/protocol"
+)
+
+var folder = os.Getenv("FAKE_PANEL")
+
+func read(name, otherwise string) string {
+	b, err := os.ReadFile(filepath.Join(folder, name))
+	if err != nil {
+		return otherwise
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func note(format string, a ...any) {
+	f, err := os.OpenFile(filepath.Join(folder, "notes"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+	fmt.Fprintf(f, format+"\n", a...)
+}
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		fmt.Printf("===== Version Information =====\nQuickshell: %s (revision none, distributed by tests)\nQt: %s\n",
+			read("version", "0.3.0"), read("qt", "6.10.2 (built against 6.10.2)"))
+		return
+	}
+	note("start %d %s", os.Getpid(), strings.Join(os.Args[1:], " "))
+	switch read("mode", "") {
+	case "crash":
+		os.Exit(1)
+	case "silent":
+		select {}
+	}
+	if err := run(); err != nil {
+		note("error %v", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// SIGUSR1 is the user closing the panel.
+	close := make(chan os.Signal, 1)
+	signal.Notify(close, syscall.SIGUSR1)
+
+	watching, err := protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+	if err != nil {
+		return err
+	}
+	asking, err := protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+	if err != nil {
+		return err
+	}
+	note("access %s", watching.Daemon.Access)
+	rows := make(chan protocol.PanelRow)
+	ended := make(chan error)
+	go func() {
+		ended <- watching.Follow("panel", nil, func(raw protocol.Raw) error {
+			var row protocol.PanelRow
+			if err := json.Unmarshal(raw, &row); err != nil {
+				return err
+			}
+			rows <- row
+			return nil
+		})
+	}()
+	var last protocol.PanelRow
+	for {
+		select {
+		case err := <-ended:
+			return err
+		case last = <-rows:
+			note("row open=%v", last.Open)
+			if last.Open {
+				if err := asking.Ask("panel.opened", protocol.PanelSerial{Serial: last.Serial}, nil); err != nil {
+					return err
+				}
+				note("opened")
+			}
+		case <-close:
+			if err := asking.Ask("panel.closed", protocol.PanelSerial{Serial: last.Serial}, nil); err != nil {
+				return err
+			}
+			note("closed")
+		}
+	}
+}

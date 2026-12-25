@@ -4,11 +4,11 @@ A small message daemon for Linux desktops. It sits in the tray, tells you when n
 
 Email comes first. Slack and other messaging apps are planned.
 
-**Status: being built.** The first milestone can be tried: new mail from Gmail and other IMAP servers in a tray icon, in popups and on the command line. It only reads and never changes your mailbox. There is no panel yet, and nothing is ready for daily use. See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, [docs/spec](docs/spec) for the rules of each area, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
+**Status: being built.** The first milestone can be tried: new mail from Gmail and other IMAP servers in a tray icon, in popups and on the command line. It only reads and never changes your mailbox. The panel is being built: so far it lists the inbox. Nothing is ready for daily use. See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, [docs/spec](docs/spec) for the rules of each area, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
 
 ## Trying it
 
-You need Go 1.27, a keyring that runs and is unlocked, such as gnome-keyring, KWallet or KeePassXC, and a notification service. There is no installer yet, so pigeon runs from its folder.
+You need Go 1.27, a keyring that runs and is unlocked, such as gnome-keyring, KWallet or KeePassXC, and a notification service. The panel needs Wayland with layer-shell and Quickshell 0.3.0 or newer, and looks best with the Inter font. There is no installer yet, so pigeon runs from its folder.
 
 1. `make build`
 2. `bin/pigeond` in one terminal. It keeps running and prints its log, which never contains mail or addresses.
@@ -17,17 +17,18 @@ You need Go 1.27, a keyring that runs and is unlocked, such as gnome-keyring, KW
 
 | Command | Does |
 |---|---|
+| `pigeon toggle` | Opens or closes the panel |
 | `pigeon list --unread` | Prints the conversations in the inbox |
 | `pigeon pause 1h`, `pigeon resume` | Keeps popups back. The number goes on counting |
 | `pigeon status --trace 10m` | Logs every step for ten minutes, without mail or addresses |
 | `pigeon config example` | Prints a settings file with quiet hours and how long mail is stored |
 | `pigeon account remove NAME` | Forgets an account and its mail on this computer |
 
-A left click on the tray icon sets the number to zero. Its menu has the pauses and "Quit".
+A left click on the tray icon opens the panel, which sets the number to zero. `j` and `k` move, `Esc` or a click outside closes it. Its menu has the pauses and "Quit".
 
 ## The number in Waybar
 
-The tray icon shows how many messages arrived since you last clicked it. Waybar can show the same number, without a tray. Until there is an installer, write the full path to `bin/pigeon`:
+The tray icon shows how many messages arrived since you last opened the panel. Waybar can show the same number, without a tray. Until there is an installer, write the full path to `bin/pigeon`:
 
 ```jsonc
 "custom/pigeon": {
@@ -35,7 +36,8 @@ The tray icon shows how many messages arrived since you last clicked it. Waybar 
   "return-type": "json",
   "format": "✉ {}",
   "hide-empty-text": true,
-  "restart-interval": 5
+  "restart-interval": 5,
+  "on-click": "/path/to/bin/pigeon toggle"
 }
 ```
 
@@ -51,8 +53,8 @@ Pigeon needs Go 1.27 and nothing else to build. `make build` puts `pigeond` and 
 
 | Command | Runs | Needs |
 |---|---|---|
-| `make test` | The quick tests | Nothing else |
-| `make test-all` | Everything automatic | `dbus`, `dovecot` 2.4, and `gcc` for the race detector |
+| `make test` | The quick tests | Nothing else. The panel's view tests run too if what they need is installed |
+| `make test-all` | Everything automatic | `dbus`, `dovecot` 2.4, `gcc` for the race detector, and for the panel Quickshell, `qmltestrunner`, Inter, `sway`, `wtype`, `grim` and `pgrep` |
 
 `make test-all` starts its own servers and its own D-Bus, and never touches your desktop or your mail. Run it as an ordinary user.
 

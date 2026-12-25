@@ -7,8 +7,11 @@ import (
 	"context"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/logs"
+	"github.com/franckKyete/pigeon/internal/panel"
 	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/popup"
 	"github.com/franckKyete/pigeon/internal/prefs"
@@ -32,12 +35,14 @@ type Daemon struct {
 	prefs   *preferences
 
 	desktop popup.Desktop
+	panel   *panel.Panel
 
 	badgeChanged signal.Signal
 }
 
 // Run is the whole life of the daemon. It ends when ctx does.
 func Run(ctx context.Context, p paths.Paths) error {
+	noCrashDumps()
 	if err := paths.Private(p.Runtime); err != nil {
 		return err
 	}
@@ -47,7 +52,8 @@ func Run(ctx context.Context, p paths.Paths) error {
 	}
 	defer lock.Close()
 
-	d := &Daemon{started: time.Now(), prefs: newPreferences()}
+	d := &Daemon{started: time.Now(), prefs: newPreferences(), panel: panel.New(panel.HasSession())}
+	d.data.panelOpen = d.panel.OnScreen
 	d.data.maxAge = func() time.Duration {
 		now, _ := d.prefs.get()
 		return now.MaxAge
@@ -57,7 +63,7 @@ func Run(ctx context.Context, p paths.Paths) error {
 		return now.QuietHours
 	}
 	d.prefs.load(ctx, p.Preferences())
-	s, err := server.Listen(p.Socket(), version.String(), d.requests(), d.watches())
+	s, err := server.Listen(p.Socket(), version.String(), d.panel.Is, d.requests(), d.watches())
 	if err != nil {
 		return err
 	}
@@ -69,13 +75,33 @@ func Run(ctx context.Context, p paths.Paths) error {
 		defer close(working)
 		d.work(ctx, p)
 	})
+	drawing := make(chan struct{})
+	logs.Go(func() {
+		defer close(drawing)
+		d.panel.Run(ctx, panel.Config{Runtime: p.Runtime, Socket: p.Socket(), Version: version.String()})
+	})
 	// Nothing waits for its end: the icon goes away with the program.
 	logs.Go(func() { d.showTray(ctx, cancel) })
 	err = s.Serve(ctx)
 	cancel()
 	<-working
+	<-drawing
 	logs.Info("stopped")
 	return err
+}
+
+// noCrashDumps keeps pigeon and what it starts from leaving dumps behind, which
+// can hold mail and aren't encrypted.
+func noCrashDumps() {
+	var limit unix.Rlimit
+	err := unix.Getrlimit(unix.RLIMIT_CORE, &limit)
+	if err == nil {
+		limit.Cur = 0
+		err = unix.Setrlimit(unix.RLIMIT_CORE, &limit)
+	}
+	if err != nil {
+		logs.Warn("crash dumps couldn't be switched off", logs.Err(err))
+	}
 }
 
 // work is everything the daemon does by itself, beside answering clients.
@@ -90,6 +116,16 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 	})
 	defer func() { <-watching }() // it writes to the data
 
+	// Popups about the panel don't need the data.
+	showing := make(chan struct{})
+	logs.Go(func() {
+		defer close(showing)
+		d.desktop.Run(ctx)
+	})
+	defer func() { <-showing }() // it closes the warnings
+	logs.Go(func() { d.warnPanel(ctx) })
+	logs.Go(func() { d.followPanel(ctx) })
+
 	o := d.data.open(ctx, p, &keyring.Keyring{})
 	if o == nil {
 		return
@@ -103,12 +139,6 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 	defer func() { <-quiet }()
 	logs.Go(func() { wake.Watch(ctx, o.engine.Wake) })
 	logs.Go(func() { d.followBadge(ctx, o) })
-	showing := make(chan struct{})
-	logs.Go(func() {
-		defer close(showing)
-		d.desktop.Run(ctx)
-	})
-	defer func() { <-showing }() // it closes the warnings
 	marking := make(chan struct{})
 	logs.Go(func() {
 		defer close(marking)
@@ -139,6 +169,9 @@ func (d *Daemon) requests() []server.Request {
 		d.accountSetRequest(),
 		d.accountMainRequest(),
 		d.accountRemoveRequest(),
+		d.panelToggleRequest(),
+		d.panelOpenedRequest(),
+		d.panelClosedRequest(),
 	}
 }
 
@@ -148,5 +181,6 @@ func (d *Daemon) watches() []server.Watch {
 		d.accountsWatch(),
 		d.listWatch(),
 		d.badgeWatch(),
+		d.panelWatch(),
 	}
 }

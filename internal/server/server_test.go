@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -85,7 +86,7 @@ func start(t *testing.T) string {
 		t.Fatal(err)
 	}
 	socket := filepath.Join(dir, "socket")
-	s, err := Listen(socket, "test", testRequests(), testWatches())
+	s, err := Listen(socket, "test", nil, testRequests(), testWatches())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +281,7 @@ func TestLongestLineIsAccepted(t *testing.T) {
 func TestStoppingRemovesTheSocket(t *testing.T) {
 	for range 50 {
 		socket := filepath.Join(t.TempDir(), "s")
-		s, err := Listen(socket, "test", testRequests(), testWatches())
+		s, err := Listen(socket, "test", nil, testRequests(), testWatches())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -312,7 +313,7 @@ func TestSocketIsPrivateAndReplaced(t *testing.T) {
 	old.SetUnlinkOnClose(false)
 	old.Close()
 
-	s, err := Listen(socket, "test", testRequests(), testWatches())
+	s, err := Listen(socket, "test", nil, testRequests(), testWatches())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,4 +346,58 @@ func FuzzParse(f *testing.F) {
 			t.Errorf("accepted %q", line)
 		}
 	})
+}
+
+// A watch with the id of a running one replaces it, and the old one is gone.
+func TestWatchReplaced(t *testing.T) {
+	r := hello(t)
+	testCounter.set(row("a", 1))
+	for range maxWatches + 5 {
+		r.say(`{"id":1,"watch":"counter"}`)
+		if got := r.hear(); !strings.Contains(got, `"all"`) {
+			t.Fatalf("got %s", got)
+		}
+	}
+	testCounter.set(row("a", 2))
+	r.say(`{"id":2,"do":"echo","word":"after"}`)
+	got := []string{r.hear(), r.hear()}
+	slices.Sort(got)
+	if !strings.Contains(got[0], `"word":"after"`) && !strings.Contains(got[1], `"word":"after"`) {
+		t.Errorf("got %q", got)
+	}
+	// One change is told once, not once for each watch that was asked for.
+	r.SetDeadline(time.Now().Add(300 * time.Millisecond))
+	if got := r.hear(); got != "closed" {
+		t.Errorf("another line: %s", got)
+	}
+}
+
+// Only the process that the daemon names gets the panel's access.
+func TestPanelAccess(t *testing.T) {
+	for _, is := range []bool{true, false} {
+		socket := filepath.Join(t.TempDir(), "socket")
+		s, err := Listen(socket, "test", func(pid int) bool { return is && pid == os.Getpid() },
+			[]Request{Define("panel.only", Panel, func(context.Context, NoFields) (any, error) { return nil, nil })}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(context.Background())
+		done := make(chan error)
+		go func() { done <- s.Serve(ctx) }()
+		r := open(t, socket)
+		r.say(`{"hello":0,"version":"test"}`)
+		level, answer := `"access":"command"`, `"kind":"not_allowed"`
+		if is {
+			level, answer = `"access":"panel"`, `"ok"`
+		}
+		if got := r.hear(); !strings.Contains(got, level) {
+			t.Errorf("panel %v: %s", is, got)
+		}
+		r.say(`{"id":1,"do":"panel.only"}`)
+		if got := r.hear(); !strings.Contains(got, answer) {
+			t.Errorf("panel %v: %s", is, got)
+		}
+		stop()
+		<-done
+	}
 }

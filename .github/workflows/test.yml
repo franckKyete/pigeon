@@ -21,10 +21,20 @@ jobs:
       # The test servers refuse to run as root, so an ordinary user runs the tests.
       - name: Install packages
         run: |
-          pacman -Syu --noconfirm --needed git go dbus dovecot
+          pacman -Syu --noconfirm --needed git go dbus dovecot \
+            quickshell qt6-declarative qt6-wayland inter-font sway wtype grim procps-ng
           useradd --create-home tester
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: chown -R tester .
-      - run: runuser -u tester -- env HOME=/home/tester make ${{ matrix.target }}
+      # GITHUB_ACTIONS turns a note about old screenshots into a warning on the page.
+      - run: runuser -u tester -- env HOME=/home/tester GITHUB_ACTIONS=true make ${{ matrix.target }}
+      # The panel's pictures as this container draws them, and old and difference
+      # where one changed. internal/panel/test/README.md says how to commit them.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shots-${{ matrix.target }}
+          path: shots-out
+          if-no-files-found: ignore
