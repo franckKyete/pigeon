@@ -41,3 +41,13 @@ jobs:
           name: shots-${{ matrix.target }}
           path: shots-out
           if-no-files-found: ignore
+      # The same as text, for where the artifact's storage can't be reached but
+      # the logs can. Only when they aren't the committed ones.
+      - name: Print pictures that changed
+        if: always() && matrix.target == 'test-all'
+        run: |
+          [ -d shots-out/new ] || exit 0
+          if diff -rq shots-out/new internal/panel/test/shots; then exit 0; fi
+          echo "-----BEGIN SHOTS-----"
+          tar -cz -C shots-out . | base64
+          echo "-----END SHOTS-----"

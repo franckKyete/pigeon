@@ -38,6 +38,14 @@ The test fails and leaves old, new and difference in `shots-out/`. **Committed p
    rm -rf /tmp/shots && unzip -q /tmp/shots.zip -d /tmp/shots
    ```
 
+   The artifact is stored outside api.github.com. Where that host is blocked, the job's log holds the same files as text, if they aren't the committed ones:
+
+   ```sh
+   job=$(gh api "repos/{owner}/{repo}/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "make (test-all)") | .id')
+   rm -rf /tmp/shots && mkdir /tmp/shots
+   gh api "repos/{owner}/{repo}/actions/jobs/$job/logs" | sed 's/^[^ ]* //' | sed -n '/^-----BEGIN SHOTS-----/,/^-----END SHOTS-----/{//!p}' | base64 -d | tar -xz -C /tmp/shots
+   ```
+
 3. **Look at every picture** in `/tmp/shots/new`, and at `/tmp/shots/diff` if it is there.
 4. `make shots-approve FROM=/tmp/shots`, and commit them with the change that caused them. If only the versions changed, commit them on their own.
 
