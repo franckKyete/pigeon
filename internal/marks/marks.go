@@ -70,8 +70,11 @@ type Mark struct {
 	Told bool // a popup has shown it
 }
 
-// List returns all marks.
+// List returns all marks, after bringing them up to date with the cache.
 func (m *Marks) List(ctx context.Context) ([]Mark, error) {
+	if err := m.change(ctx, false); err != nil {
+		return nil, err
+	}
 	return list(ctx, m.state, `SELECT account, message, told FROM marks JOIN accounts a ON a.id = account WHERE a.ready = 1`)
 }
 
