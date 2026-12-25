@@ -4,6 +4,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -184,7 +185,7 @@ func (c *client) answer(to envelope, ok any, err error) {
 	if ok == nil {
 		ok = struct{}{}
 	}
-	b, err := json.Marshal(ok)
+	b, err := encode(ok)
 	if err == nil && len(b) > protocol.MaxReply-100 {
 		err = &protocol.Error{Kind: protocol.TooLarge, Text: "The answer is too long for one line"}
 	}
@@ -195,9 +196,20 @@ func (c *client) answer(to envelope, ok any, err error) {
 	c.send(protocol.Reply{ID: to.id, OK: b})
 }
 
+// encode writes a value as JSON. Unlike json.Marshal it leaves "<", ">" and "&"
+// as they are: six bytes for each would let a text of nothing else burst the
+// longest line.
+func encode(v any) ([]byte, error) {
+	var b bytes.Buffer
+	w := json.NewEncoder(&b)
+	w.SetEscapeHTML(false)
+	err := w.Encode(v)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), err
+}
+
 // send writes one line. A client that doesn't read is disconnected.
 func (c *client) send(v any) bool {
-	b, err := json.Marshal(v)
+	b, err := encode(v)
 	if err != nil {
 		logs.Warn("an answer could not be written", logs.Err(err))
 		return false

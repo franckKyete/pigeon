@@ -193,6 +193,14 @@ func (a *Account) use(ctx context.Context, f func(*session) error) error {
 	defer func() { <-e.turn }()
 	for {
 		s, fresh, err := e.open(a.settings, a.gate)
+		if errors.Is(err, errYield) {
+			// The connections that sync sign in first. That is waited for, as the
+			// server is not unreachable.
+			if err := a.gate.wait(ctx); err != nil {
+				return err
+			}
+			continue
+		}
 		if err != nil {
 			return unavailable(err)
 		}
@@ -248,15 +256,18 @@ type gate struct {
 	turn    chan struct{}
 	mu      sync.Mutex
 	refusal error
-	urgent  int       // connections that sync and wait or sign in
-	behind  *yielding // the other sign-in under way
+	urgent  int           // connections that sync and wait or sign in
+	calm    chan struct{} // closed once none of those is left
+	behind  *yielding     // the other sign-in under way
 }
 
 // yielding is a sign-in that others don't have to wait for.
 type yielding struct {
-	stop func()
-	sent bool // the password is out
-	done chan struct{}
+	stop    func()
+	sent    bool // the password is out
+	over    bool // there is nothing left to stop
+	stopped bool
+	done    chan struct{}
 }
 
 // answerTime is how long a connection that syncs waits for the answer to a
@@ -275,13 +286,18 @@ func (g *gate) signIn(ctx context.Context, f func() error) error {
 		return f()
 	}
 	g.mu.Lock()
+	if g.urgent == 0 {
+		g.calm = make(chan struct{})
+	}
 	g.urgent++
 	behind, sent := g.behind, g.behind != nil && g.behind.sent
 	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		g.urgent--
+		if g.urgent--; g.urgent == 0 {
+			close(g.calm)
+		}
 	}()
 	if behind != nil {
 		if sent {
@@ -292,7 +308,13 @@ func (g *gate) signIn(ctx context.Context, f func() error) error {
 				return ctx.Err()
 			}
 		}
-		behind.stop()
+		g.mu.Lock()
+		if !behind.over {
+			// One that is done keeps its connection.
+			behind.stopped = true
+			behind.stop()
+		}
+		g.mu.Unlock()
 	}
 	select {
 	case g.turn <- struct{}{}:
@@ -307,7 +329,8 @@ func (g *gate) signIn(ctx context.Context, f func() error) error {
 }
 
 // signInBehind is for any other connection. stop ends the sign-in, and f calls
-// sending just before the password goes out.
+// sending just before the password goes out. A sign-in that was stopped gives
+// errYield.
 func (g *gate) signInBehind(ctx context.Context, stop func(), f func(sending func() error) error) error {
 	if weak.Without(weak.OneSignIn) {
 		return f(nil)
@@ -337,7 +360,7 @@ func (g *gate) signInBehind(ctx context.Context, stop func(), f func(sending fun
 		g.behind = nil
 		close(one.done)
 	}()
-	return g.note(f(func() error {
+	err := g.note(f(func() error {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if g.urgent > 0 {
@@ -346,6 +369,29 @@ func (g *gate) signInBehind(ctx context.Context, stop func(), f func(sending fun
 		one.sent = true
 		return nil
 	}))
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	one.over = true
+	if one.stopped && !errors.Is(err, provider.ErrSignIn) {
+		return errYield
+	}
+	return err
+}
+
+// wait waits until no connection that syncs waits or signs in.
+func (g *gate) wait(ctx context.Context) error {
+	g.mu.Lock()
+	urgent, calm := g.urgent, g.calm
+	g.mu.Unlock()
+	if urgent == 0 {
+		return nil
+	}
+	select {
+	case <-calm:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (g *gate) refused() error {

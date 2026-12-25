@@ -4,7 +4,7 @@ A small message daemon for Linux desktops. It sits in the tray, tells you when n
 
 Email comes first. Slack and other messaging apps are planned.
 
-**Status: being built.** The first milestone can be tried: new mail from Gmail and other IMAP servers in a tray icon, in popups and on the command line. It only reads and never changes your mailbox. The panel is being built: so far it lists the inbox. Nothing is ready for daily use. See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, [docs/spec](docs/spec) for the rules of each area, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
+**Status: being built.** The first milestone can be tried: new mail from Gmail and other IMAP servers in a tray icon, in popups and on the command line. It only reads and never changes your mailbox. The panel is being built: so far it lists the inbox and shows conversations. Nothing is ready for daily use. See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, [docs/spec](docs/spec) for the rules of each area, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
 
 ## Trying it
 

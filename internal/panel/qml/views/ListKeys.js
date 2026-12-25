@@ -12,6 +12,9 @@ function action(event) {
     switch (event.key) {
     case Qt.Key_Escape:
         return "close";
+    case Qt.Key_Return:
+    case Qt.Key_Enter:
+        return "open";
     case Qt.Key_Down:
         return "next";
     case Qt.Key_Up:

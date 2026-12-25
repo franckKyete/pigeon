@@ -55,6 +55,50 @@ func main() {
 	}
 }
 
+// readFirst opens the first conversation of the inbox as the panel does, and
+// notes its texts.
+func readFirst(asking *protocol.Client) error {
+	dial := func() (*protocol.Client, error) {
+		return protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+	}
+	listing, err := dial()
+	if err != nil {
+		return err
+	}
+	defer listing.Close()
+	var list []protocol.ListRow
+	if _, err := listing.Look("list", protocol.ListFields{Folder: "inbox", Limit: 10}, &list); err != nil || len(list) == 0 {
+		return err
+	}
+	watching, err := dial()
+	if err != nil {
+		return err
+	}
+	defer watching.Close()
+	var rows []protocol.MessageRow
+	if _, err := watching.Look("conversation", protocol.ConversationFields{Conversation: list[0].ID}, &rows); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if !strings.HasPrefix(row.ID, "m") {
+			continue
+		}
+		var text protocol.Text
+		if err := asking.Ask("message.text", protocol.TextFields{Message: row.ID}, &text); err != nil {
+			return err
+		}
+		var words []string
+		for _, b := range text.Blocks {
+			for _, s := range b.Spans {
+				words = append(words, s.Text)
+			}
+		}
+		note("text unread=%v %s", row.Unread, strings.Join(words, " "))
+	}
+	note("read")
+	return nil
+}
+
 func run() error {
 	// SIGUSR1 is the user closing the panel.
 	close := make(chan os.Signal, 1)
@@ -93,6 +137,11 @@ func run() error {
 					return err
 				}
 				note("opened")
+				if read("mode", "") == "read" {
+					if err := readFirst(asking); err != nil {
+						return err
+					}
+				}
 			}
 		case <-close:
 			if err := asking.Ask("panel.closed", protocol.PanelSerial{Serial: last.Serial}, nil); err != nil {

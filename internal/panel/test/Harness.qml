@@ -9,7 +9,9 @@ Item {
     property alias app: content
     property alias daemon: pretend
 
-    width: 388
+    // At the right, as on a desktop: it unfolds to the left.
+    x: parent ? parent.width - width : 0
+    width: content.wantedWidth
     height: 624
 
     App {

@@ -69,7 +69,7 @@
 | `badge` | One row with number, states and tooltip ([new mail](new-mail.md)). Also available while the stored data isn't open |
 | `state` | Connection and problem of each account, pause, settings errors, keys in use, a failed update, locked keyring, how many wait in the outbox, and what can be undone until when |
 | `folders`, `list` | Folders of each account. Rows of a folder, Snoozed or Drafts, filtered by account if wanted |
-| `conversation` | Its messages with text as blocks, files, pictures, invitation and conflicts. If it is joined with another one, the new ID |
+| `conversation` | Its messages, without their texts, and files, pictures, invitation and conflicts. If it is joined with another one, the new ID. Watching the conversation `""` in its place ends it. If the messages don't fit on one line, the oldest are left out and `more` is set |
 | `search` | Results as they arrive, which accounts are done, and what was not searched and why. A new search ends the old one |
 | `draft` | Text, sender, recipients, files with progress, limits, notes such as "Sending from Club" |
 | `outbox` | Entries with state, words and buttons |
@@ -89,7 +89,7 @@ A watch with the `id` of a running one takes its place, which is how a client as
 | `account.` | `form`, `check`, `add`, `set`, `main`, `remove`, `sign_in`, `alias_yes`, `alias_no`, `alias_test` | Command |
 | `calendar.` | `form`, `check`, `add`, `set`, `main`, `remove`, `open_web` | Command |
 | `conversation.` | `archive`, `move`, `delete`, `snooze`, `unsnooze`, `mark_read`, `mark_unread`, `open_full_client` | All |
-| `message.` | `seen`, `more_text`, `show_pictures`, `open_file`, `save_file`, `unsubscribe` | All |
+| `message.` | `seen`, `text`, `show_pictures`, `open_file`, `save_file`, `unsubscribe` | All |
 | `link.` | `open`, `address` for copying | All |
 | `invitation.` | `answer`, `update`, `remove`, `retry` | All |
 | `draft.` | `new`, `save`, `sender`, `add_file`, `remove_file`, `add_pictures`, `close`, `discard`, `restore`, `send` | All |
@@ -100,6 +100,7 @@ A watch with the `id` of a running one takes its place, which is how a client as
 | `panel.` | `opened`, `closed`, `place`, `pick_file`, `cancel_pick`, `paste`, `saved` | Panel |
 
 - **`draft.new`** names the kind: new, reply, reply to all, forward, or forward as a file, with or without the quote. The daemon returns the finished draft, so quoting and choosing the sender exist in one place.
+- **`message.text`** gives one part of a message's text as blocks, and fetches it first if it isn't stored. It isn't part of the watch, because all rows of a watch have to fit on one line, and the texts of a few long emails wouldn't.
 - **`message.seen`** carries the IDs of messages on screen ([reading](reading.md)).
 - **`open_full_client`** answers with one of [full client](full-client.md)'s four results.
 
@@ -151,7 +152,7 @@ They never travel through the socket. The daemon puts them in its private folder
 - **Recognising the panel:** compare the process number from `SO_PEERCRED` with the child that pigeon started. Pigeon learns of the child's end itself, so the number can't be reused meanwhile. For that, Quickshell's own crash handling has to be off ([running](running.md)). The panel must connect from that same process: a starting script has to use `exec`.
 - **IDs are text.** JavaScript rounds large numbers, as the test below shows. Times are milliseconds since 1970, which fit. IDs mean nothing to clients and may change after the cache is cleared.
 - **Sorting:** rows carry an `order` text, so the panel sorts Inbox and Snoozed the same way.
-- **Line length:** at most 4 MB towards the daemon. The daemon stays below 1 MB: a message's text comes in parts of 200 kB ([reading](reading.md)).
+- **Line length:** at most 4 MB towards the daemon. The daemon stays below 1 MB: a message's text comes in parts of 200 kB ([reading](reading.md)). The daemon writes `<`, `>` and `&` as they are, because six bytes for each would burst that.
 - **One type per request, in one file,** with its name, its access and its handler. A test fails if a request has no access level.
 - **Text from strangers** is cleaned by the daemon, but remains plain text for every client. The documentation has to say so to people writing tools.
 - **Logs** name the kind of request only ([running](running.md)).

@@ -12,6 +12,7 @@ TestCase {
     readonly property var app: harness?.app
     readonly property var daemon: harness?.daemon
     readonly property var inbox: harness?.app.card.inbox
+    readonly property var conversation: harness?.app.card.conversation
 
     property Component make: Component {
         Harness {}
@@ -29,6 +30,34 @@ TestCase {
         daemon.set("accounts", MadeUp.accounts);
         daemon.set("list", MadeUp.inbox());
         daemon.open();
+    }
+
+    // The panel, open on a conversation of the list.
+    function read(id, messages, texts, head) {
+        daemon.conversations[id] = {
+            "head": head,
+            "messages": messages
+        };
+        Object.assign(daemon.texts, texts);
+        daemon.open();
+        inbox.opened(id);
+    }
+
+    // The messages that are unfolded, from the top.
+    function unfolded() {
+        const keys = [];
+        for (let i = 0; i < conversation.messages.count; i++) {
+            const one = conversation.messages.itemAt(i);
+            if (one.open)
+                keys.push(one.key);
+        }
+        return keys;
+    }
+
+    // Where a message starts, in the view.
+    function at(key) {
+        waitForRendering(harness);
+        return conversation.item(key).y - conversation.flick.contentY;
     }
 
     // The keys of the rows as they are drawn, from the top.

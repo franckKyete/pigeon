@@ -108,6 +108,25 @@ func TestPanelOnScreen(t *testing.T) {
 		closed()
 	}
 
+	t.Log("Enter unfolds the email to the left, and Escape goes back one step")
+	// The open email is drawn on the card's own colour.
+	plain := color.RGBA{0x17, 0x17, 0x17, 0xff}
+	left := func(x int) func() bool {
+		return func() bool { at := screen.Where(plain); return !at.Empty() && at.Min.X >= x-2 && at.Min.X <= x+2 }
+	}
+	open()
+	screen.Key("Return")
+	testkit.Eventually(t, "the card is 976 wide", left(1280-10-976))
+	// The list and its header stay where they are.
+	opened()
+	screen.Click(600, 300) // on the open email
+	time.Sleep(300 * time.Millisecond)
+	opened()
+	screen.Key("Escape")
+	testkit.Eventually(t, "only the list is left", func() bool { return screen.Where(plain).Min.X >= 1280-10-388-2 })
+	screen.Key("Escape")
+	closed()
+
 	open()
 	screen.Key("j")
 	screen.Click(1000, 300) // on the card

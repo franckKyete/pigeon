@@ -176,6 +176,7 @@ func (d *Daemon) requests() []server.Request {
 		d.panelToggleRequest(),
 		d.panelOpenedRequest(),
 		d.panelClosedRequest(),
+		d.messageTextRequest(),
 	}
 }
 
@@ -186,5 +187,6 @@ func (d *Daemon) watches() []server.Watch {
 		d.listWatch(),
 		d.badgeWatch(),
 		d.panelWatch(),
+		d.conversationWatch(),
 	}
 }
