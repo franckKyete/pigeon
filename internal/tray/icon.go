@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package tray
+
+import (
+	"image"
+	"image/color"
+	"image/draw"
+	"strconv"
+	"sync"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
+	"golang.org/x/image/vector"
+)
+
+// size is the icon's width and height. Trays make it smaller, usually to about
+// 20, so everything in it is large and simple.
+const size = 64
+
+// colours are opaque, also those of the dimmed icon, because trays disagree about
+// what half-transparent means. The outline keeps the icon visible on a light bar.
+type colours struct{ paper, outline, badge, number color.Color }
+
+var (
+	bright = colours{grey(0xf3), grey(0x30), color.NRGBA{0xb4, 0x23, 0x2f, 0xff}, color.White}
+	dimmed = colours{grey(0x80), grey(0x30), grey(0x50), grey(0xc8)}
+)
+
+func grey(v uint8) color.Color { return color.NRGBA{v, v, v, 0xff} }
+
+// Icon draws an envelope with the number of new messages: nothing for 0, and "9+"
+// above 9. It is dimmed while an account is offline.
+func Icon(number int, dim bool) *image.NRGBA {
+	c := bright
+	if dim {
+		c = dimmed
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	fill(img, c.outline, box(1, 9, 63, 55, 8))
+	fill(img, c.paper, box(4, 12, 60, 52, 5))
+	fill(img, c.outline, flap)
+	if number > 0 {
+		label(img, c, number)
+	}
+	// The library behind the tray gets the colour of half-transparent points
+	// wrong. As trays make the icon smaller, its edge is smooth without them.
+	for i := 0; i < len(img.Pix); i += 4 {
+		if img.Pix[i+3] < 0x80 {
+			clear(img.Pix[i : i+4])
+		} else {
+			img.Pix[i+3] = 0xff
+		}
+	}
+	return img
+}
+
+// label puts the number in the corner.
+func label(img draw.Image, c colours, number int) {
+	text, left := strconv.Itoa(number), float32(24)
+	if number > 9 {
+		text, left = "9+", 8
+	}
+	fill(img, c.outline, box(left-3, 21, size, size, 14))
+	fill(img, c.badge, box(left, 24, size, size, 11))
+	write(img, c.number, text, (left+size)/2)
+}
+
+type outline func(*vector.Rasterizer)
+
+func fill(img draw.Image, c color.Color, shape outline) {
+	r := vector.NewRasterizer(size, size)
+	shape(r)
+	r.Draw(img, img.Bounds(), image.NewUniform(c), image.Point{})
+}
+
+// box is a rectangle with round corners.
+func box(left, top, right, bottom, round float32) outline {
+	return func(r *vector.Rasterizer) {
+		r.MoveTo(left+round, top)
+		r.LineTo(right-round, top)
+		r.QuadTo(right, top, right, top+round)
+		r.LineTo(right, bottom-round)
+		r.QuadTo(right, bottom, right-round, bottom)
+		r.LineTo(left+round, bottom)
+		r.QuadTo(left, bottom, left, bottom-round)
+		r.LineTo(left, top+round)
+		r.QuadTo(left, top, left+round, top)
+		r.ClosePath()
+	}
+}
+
+// flap is the thick line of a closed envelope.
+func flap(r *vector.Rasterizer) {
+	r.MoveTo(5, 14)
+	r.LineTo(32, 36)
+	r.LineTo(59, 14)
+	r.LineTo(59, 21)
+	r.LineTo(32, 43)
+	r.LineTo(5, 21)
+	r.ClosePath()
+}
+
+// numbers is the Go font, which is part of the program and has Go's own licence.
+var numbers = sync.OnceValue(func() font.Face {
+	f, err := opentype.Parse(gobold.TTF)
+	if err != nil {
+		panic(err) // the font never changes
+	}
+	face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: 45, DPI: 72})
+	if err != nil {
+		panic(err)
+	}
+	return face
+})
+
+func write(img draw.Image, c color.Color, text string, middle float32) {
+	d := font.Drawer{Dst: img, Src: image.NewUniform(c), Face: numbers()}
+	d.Dot = fixed.Point26_6{X: fixed.Int26_6(middle*64) - d.MeasureString(text)/2, Y: fixed.I(60)}
+	d.DrawString(text)
+}

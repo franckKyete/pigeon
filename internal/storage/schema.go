@@ -19,6 +19,20 @@ var stateSchema = schema{steps: []string{
 		ready    INTEGER NOT NULL,
 		main     INTEGER NOT NULL
 	) STRICT`,
+
+	// A mark is a message that arrived and hasn't been dealt with since. They are
+	// made from the cache's arrivals, up to the number in marked. As a new cache
+	// counts from the start again, marked also says which cache it means.
+	`CREATE TABLE marks (
+		account INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE,
+		message TEXT NOT NULL,
+		PRIMARY KEY (account, message)
+	) STRICT, WITHOUT ROWID;
+	CREATE TABLE marked (
+		only   INTEGER PRIMARY KEY CHECK (only = 1),
+		cache  TEXT NOT NULL,
+		number INTEGER NOT NULL
+	) STRICT`,
 }}
 
 // cacheSchema is what can be downloaded again.
@@ -85,4 +99,24 @@ var cacheSchema = schema{steps: []string{
 		PRIMARY KEY (account, id)
 	) STRICT, WITHOUT ROWID;
 	INSERT INTO arrivals SELECT account, id, 0 FROM messages WHERE inbox`,
+
+	// Arrivals get a number, which is never used again, and note when a message is
+	// over: read, or no longer in the inbox. It stays over if it comes back or is
+	// marked unread. new is also 0 for what arrived read, own messages and drafts.
+	//
+	// An account is settled once something was stored after its first sync. Until
+	// then a missing message may just not be downloaded yet.
+	`CREATE TABLE numbered (
+		number  INTEGER PRIMARY KEY AUTOINCREMENT,
+		account INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE,
+		id      TEXT NOT NULL,
+		new     INTEGER NOT NULL,
+		over    INTEGER NOT NULL DEFAULT 0,
+		UNIQUE (account, id)
+	) STRICT;
+	INSERT INTO numbered (account, id, new, over) SELECT account, id, new, 1 FROM arrivals;
+	DROP TABLE arrivals;
+	ALTER TABLE numbered RENAME TO arrivals;
+	ALTER TABLE accounts ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
+	INSERT INTO facts VALUES ('this cache', lower(hex(randomblob(16))))`,
 }}

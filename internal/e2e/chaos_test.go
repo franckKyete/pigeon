@@ -49,7 +49,8 @@ func TestChaos(t *testing.T) {
 	count := map[string]int{}
 	delivered := 0
 	elsewhere := []string{}
-	known := map[string]bool{} // what pigeon has shown, so that it may be deleted
+	handled := map[string]bool{} // marked or moved at least once
+	known := map[string]bool{}   // what pigeon has shown, so that it may be deleted
 	look := func() {
 		for id := range box.State("INBOX") {
 			known[id] = known[id] || slices.ContainsFunc(listInbox(t, c), func(row listedRow) bool { return row.Subject == subject(id) })
@@ -74,6 +75,7 @@ func TestChaos(t *testing.T) {
 		case n < 52:
 			if id := pick(); id != "" {
 				what = "marked"
+				handled[id] = true
 				box.SetRead("INBOX", id, r.IntN(2) == 0)
 			}
 		case n < 57:
@@ -84,6 +86,7 @@ func TestChaos(t *testing.T) {
 		case n < 62:
 			if id := pick(); id != "" {
 				what = "moved away"
+				handled[id] = true
 				box.Move("INBOX", id, "Other")
 				elsewhere = append(elsewhere, id)
 			}
@@ -159,6 +162,20 @@ func TestChaos(t *testing.T) {
 			}
 		}
 		return true
+	})
+	// How many of the handled ones count depends on what pigeon saw in between.
+	surely, atMost := 0, 0
+	for id, read := range box.State("INBOX") {
+		if !handled[id] {
+			surely++
+		}
+		if !read {
+			atMost++
+		}
+	}
+	testkit.Eventually(t, fmt.Sprintf("the number is between %d and %d", surely, atMost), func() bool {
+		n, _ := strconv.Atoi(badge(t, c)) // empty means 0
+		return n >= surely && n <= atMost
 	})
 	d.Stop()
 	note(d)

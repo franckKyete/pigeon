@@ -173,7 +173,7 @@ func TestBrokenPreferences(t *testing.T) {
 	d = c.Start()
 	says(t, c, "Unlock your keyring")
 	want(t, c.Pigeon("status"), 4, "Settings not loaded: line 5")
-	if contains(d.Log(), "bytes=") {
+	if contains(d.Log(), "settings loaded") || contains(d.Log(), "last good settings") {
 		t.Errorf("settings were loaded from somewhere:\n%s", d.Log())
 	}
 	c.Keyring.SetLocked(false)

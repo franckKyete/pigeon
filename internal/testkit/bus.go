@@ -35,8 +35,15 @@ func StartBus(t testing.TB) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	config := filepath.Join(dir, "bus.conf")
-	text := strings.Replace(busConfig, "SOCKET", filepath.Join(dir, "bus"), 1)
+	address, _ := StartBusAt(t, filepath.Join(dir, "bus"))
+	return address
+}
+
+// StartBusAt runs one on a socket that the test chooses. stop ends it early.
+func StartBusAt(t testing.TB, socket string) (address string, stop func()) {
+	t.Helper()
+	config := socket + ".conf"
+	text := strings.Replace(busConfig, "SOCKET", socket, 1)
 	if err := os.WriteFile(config, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -48,13 +55,15 @@ func StartBus(t testing.TB) string {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting a private D-Bus: %v", err)
 	}
-	t.Cleanup(func() {
+	stop = func() {
 		cmd.Process.Kill()
 		cmd.Wait()
-	})
-	address, err := bufio.NewReader(out).ReadString('\n')
+		os.Remove(socket)
+	}
+	t.Cleanup(stop)
+	address, err = bufio.NewReader(out).ReadString('\n')
 	if err != nil {
 		t.Fatalf("the private D-Bus did not start: %v", err)
 	}
-	return strings.TrimSpace(address)
+	return strings.TrimSpace(address), stop
 }

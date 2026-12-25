@@ -19,7 +19,7 @@ import (
 
 // Apply stores a batch and its position together, or nothing at all. own is the
 // account's address, which tells the user's own messages. arrived is how many
-// messages came into the inbox that were never there before.
+// messages came into the inbox that were never there before and count as new.
 func (c *Cache) Apply(ctx context.Context, account int64, own string, b provider.Batch) (arrived int, err error) {
 	if weak.Without(weak.Together) {
 		if _, err := c.db.ExecContext(ctx, `UPDATE accounts SET position = ? WHERE id = ?`, []byte(b.Position), account); err != nil {
@@ -57,7 +57,7 @@ type writer struct {
 }
 
 func (w *writer) write(b provider.Batch) error {
-	result, err := w.tx.ExecContext(w.ctx, `UPDATE accounts SET position = coalesce(?, x'') WHERE id = ?`, []byte(b.Position), w.account)
+	result, err := w.tx.ExecContext(w.ctx, `UPDATE accounts SET position = coalesce(?, x''), settled = settled OR ? WHERE id = ?`, []byte(b.Position), !b.Initial, w.account)
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,12 @@ func (w *writer) update(u provider.Update) error {
 		return err
 	}
 	if u.InInbox {
-		if err := w.arrive(u.ID); err != nil {
+		if err := w.arrive(number); err != nil {
+			return err
+		}
+	}
+	if u.Read || !u.InInbox {
+		if err := w.over(u.ID); err != nil {
 			return err
 		}
 	}
@@ -225,20 +230,27 @@ func (w *writer) update(u provider.Update) error {
 }
 
 // arrive notes that a message is in the inbox, and counts it the first time.
-func (w *writer) arrive(id provider.MessageID) error {
+func (w *writer) arrive(number int64) error {
 	again := `NOTHING`
 	if weak.Without(weak.KnownBefore) {
 		again = `UPDATE SET new = new + 1`
 	}
-	result, err := w.tx.ExecContext(w.ctx, `INSERT INTO arrivals VALUES (?, ?, ?) ON CONFLICT DO `+again, w.account, id, !w.initial)
-	if err != nil {
-		return err
+	var isNew bool
+	err := w.tx.QueryRowContext(w.ctx, `INSERT INTO arrivals (account, id, new)
+		SELECT account, id, ? AND read = 0 AND own = 0 AND draft = 0 FROM messages WHERE number = ?
+		ON CONFLICT DO `+again+` RETURNING new > 0`, !w.initial, number).Scan(&isNew)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // it was here before
 	}
-	n, err := result.RowsAffected()
-	if !w.initial {
-		w.arrived += int(n)
+	if isNew {
+		w.arrived++
 	}
 	return err
+}
+
+// over notes that a message was read or has left the inbox.
+func (w *writer) over(id provider.MessageID) error {
+	return w.exec(`UPDATE arrivals SET over = 1 WHERE account = ? AND id = ? AND over = 0`, w.account, id)
 }
 
 func (w *writer) remove(id provider.MessageID) error {
@@ -250,6 +262,9 @@ func (w *writer) remove(id provider.MessageID) error {
 		return err
 	}
 	w.touched[conversation] = true
+	if err := w.over(id); err != nil {
+		return err
+	}
 	return w.exec(`DELETE FROM messages WHERE account = ? AND id = ?`, w.account, id)
 }
 
