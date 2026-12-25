@@ -3,7 +3,9 @@
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/franckKyete/pigeon/internal/version.stamped=$(VERSION)
 
-.PHONY: build check test test-all
+TIME ?= 5m
+
+.PHONY: build check test test-all chaos
 
 build:
 	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
@@ -15,10 +17,14 @@ check:
 
 # The quick tests: nothing outside the program.
 test: check
-	go test -short ./...
+	go test -tags pigeontest -short ./...
 
 # Everything automatic. Needs dbus-daemon and dovecot, and a C compiler for the
 # race detector. Nothing is cached, because Go doesn't see that some tests build
 # the programs themselves.
 test-all: check
-	go test -race -count=1 -timeout 20m ./...
+	go test -tags pigeontest -race -count=1 -timeout 20m ./...
+
+# A long random run with faults and crashes: make chaos TIME=1h
+chaos:
+	PIGEON_CHAOS=$(TIME) go test -tags pigeontest -race -count=1 -timeout 0 -v -run TestChaos ./internal/e2e

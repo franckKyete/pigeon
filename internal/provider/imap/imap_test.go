@@ -22,6 +22,10 @@ func settings(receiving, sending string) func(string) provider.Settings {
 	}
 }
 
+// faults needs the test build. It runs within TestContract, because Go reads the
+// file with the authority only once.
+var faults func(*testing.T, testkit.Certificate, *testkit.Dovecot)
+
 func TestContract(t *testing.T) {
 	authority := testkit.NewAuthority(t)
 	t.Setenv("SSL_CERT_FILE", authority.File)
@@ -41,6 +45,10 @@ func TestContract(t *testing.T) {
 		few := testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: cert, Hide: []string{"MOVE", "UIDPLUS", "CONDSTORE", "QRESYNC", "ESEARCH", "SPECIAL-USE"}})
 		contracttest.Run(t, contracttest.Service{Provider: imap.Provider{}, Settings: settings(few.TLS, smtp.TLS), Sending: smtp, Dovecot: few})
 	})
+
+	if faults != nil {
+		t.Run("Faults", func(t *testing.T) { faults(t, cert, dovecot) })
+	}
 
 	asks := func(t *testing.T, s provider.Settings, words ...string) provider.Settings {
 		t.Helper()

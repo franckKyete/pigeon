@@ -6,6 +6,9 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/franckKyete/pigeon/internal/clock"
+	"github.com/franckKyete/pigeon/internal/weak"
 )
 
 // replyTime is how long a server may stay silent while pigeon waits for it.
@@ -37,7 +40,12 @@ func (p *patient) await(f func() error) error {
 	return f()
 }
 
-func (p *patient) extend() { p.Conn.SetReadDeadline(time.Now().Add(replyTime)) }
+func (p *patient) extend() {
+	if weak.Without(weak.ReplyLimit) {
+		return
+	}
+	p.Conn.SetReadDeadline(time.Now().Add(clock.Real(replyTime)))
+}
 
 func (p *patient) Read(b []byte) (int, error) {
 	n, err := p.Conn.Read(b)

@@ -75,4 +75,13 @@ var cacheSchema = schema{steps: []string{
 		ref     TEXT NOT NULL,
 		PRIMARY KEY (message, folder, ref)
 	) STRICT, WITHOUT ROWID`,
+
+	// Every message that was ever in an inbox, so that one that comes back isn't
+	// taken for a new one. new is 0 for those of the first sync.
+	`CREATE TABLE arrivals (
+		account INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE,
+		id      TEXT NOT NULL,
+		new     INTEGER NOT NULL,
+		PRIMARY KEY (account, id)
+	) STRICT, WITHOUT ROWID`,
 }}

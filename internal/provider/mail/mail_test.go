@@ -5,16 +5,22 @@ package mail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-smtp"
 
+	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/provider"
+	"github.com/franckKyete/pigeon/internal/testkit"
 )
 
 func TestParseServer(t *testing.T) {
@@ -97,6 +103,43 @@ func TestRefusedOrNot(t *testing.T) {
 		}
 		theirs.Close()
 	}
+}
+
+func TestServerCodesAreLogged(t *testing.T) {
+	secret := testkit.Marker("address")
+	for want, err := range map[string]error{
+		"OVERQUOTA":                    &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeOverQuota, Text: secret},
+		"refused without a known code": &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCode(secret), Text: secret},
+		"code 454":                     &smtp.SMTPError{Code: 454, Message: secret},
+	} {
+		if got := logs.KindOf(fmt.Errorf("it failed: %w", err)); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestRetries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var r retries
+		n := 0
+		for start := time.Now(); time.Since(start) < quicklyFor; n++ {
+			time.Sleep(r.next())
+		}
+		if n != 60 {
+			t.Errorf("%d tries in the first 30 seconds", n)
+		}
+		var waits []time.Duration
+		for range 8 {
+			waits = append(waits, r.next())
+		}
+		s := time.Second
+		if want := []time.Duration{s, 2 * s, 4 * s, 8 * s, 16 * s, 32 * s, 60 * s, 60 * s}; !slices.Equal(waits, want) {
+			t.Errorf("waited %v", waits)
+		}
+		if w := (&retries{short: 3}).next(); w != s {
+			t.Errorf("a server that throws pigeon out is tried again after %v", w)
+		}
+	})
 }
 
 func TestCheckAddress(t *testing.T) {

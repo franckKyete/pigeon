@@ -25,6 +25,8 @@ type Service struct {
 	Settings func(user string) provider.Settings
 	Sending  *testkit.SendingServer
 	Dovecot  *testkit.Dovecot
+	// Troubled returns settings that lead through a program that makes trouble.
+	Troubled func(user string) (*testkit.Faults, provider.Settings)
 }
 
 // Run tests a provider against a server.

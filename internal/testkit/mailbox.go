@@ -185,11 +185,11 @@ func (m *Mailbox) Renumber() {
 	for _, pattern := range []string{"dovecot-uidlist", "dovecot-uidvalidity*", "dovecot.index*"} {
 		files, err := filepath.Glob(filepath.Join(m.dir, pattern))
 		m.must(err)
-		if len(files) == 0 {
-			m.t.Fatalf("no %s in %s", pattern, m.dir)
-		}
 		for _, f := range files {
-			m.must(os.Remove(f))
+			// Dovecot replaces them itself while others are signed in.
+			if err := os.Remove(f); !os.IsNotExist(err) {
+				m.must(err)
+			}
 		}
 	}
 	m.signIn()

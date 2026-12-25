@@ -15,6 +15,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/crashstep"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/provider"
+	"github.com/franckKyete/pigeon/internal/weak"
 )
 
 // position is how far an account is synced. The core stores it without looking
@@ -118,6 +119,7 @@ func (y *syncer) drop(kept []provider.FolderID) {
 // also ends the first sync.
 func (y *syncer) store(ctx context.Context, last bool) error {
 	b := y.index.batch()
+	logs.Step(ctx, "storing", logs.Count("new", len(b.Messages)), logs.Count("changed", len(b.Updates)), logs.Count("gone", len(b.Removed)))
 	b.Initial = !y.pos.Synced
 	if !y.told {
 		b.Folders = y.folders
@@ -150,6 +152,7 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 	if err != nil {
 		return nil, now, err
 	}
+	logs.Step(ctx, "looking at a folder", logs.Count("messages", int(data.NumMessages)))
 	now = folderPosition{Validity: data.UIDValidity, Next: uint32(data.UIDNext), Messages: data.NumMessages}
 	if y.session.caps.Has(imap.CapCondStore) {
 		now.ModSeq = data.HighestModSeq
@@ -180,6 +183,9 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 	// The newest first, so that they are there soon.
 	slices.Sort(missing)
 	slices.Reverse(missing)
+	if weak.Without(weak.Together) {
+		y.pos.Folders[f] = now
+	}
 	complete := true
 	for part := range slices.Chunk(missing, chunk) {
 		all, err := y.fetch(ctx, f, now.Validity, part)
@@ -222,12 +228,11 @@ func (y *syncer) fetch(ctx context.Context, f provider.FolderID, validity uint32
 		}
 		for _, m := range all {
 			// A flag that changes at this moment can take the place of the answer.
-			raw := m.FindBodySection(headerPart)
-			if raw == nil {
+			if m.header == nil {
 				continue
 			}
-			y.index.found(spot{f, validity, m.UID}, readHeader(raw, m.InternalDate, m.RFC822Size), isRead(m.Flags))
-			uids = slices.DeleteFunc(slices.Clone(uids), func(uid imap.UID) bool { return uid == m.UID })
+			y.index.found(spot{f, validity, m.uid}, readHeader(m.header, m.arrived, m.size), isRead(m.flags))
+			uids = slices.DeleteFunc(slices.Clone(uids), func(uid imap.UID) bool { return uid == m.uid })
 		}
 		if len(uids) == 0 {
 			break
@@ -243,7 +248,7 @@ func (y *syncer) flags(ctx context.Context, f provider.FolderID, validity uint32
 		return err
 	}
 	for _, m := range all {
-		y.index.flagged(spot{f, validity, m.UID}, isRead(m.Flags))
+		y.index.flagged(spot{f, validity, m.uid}, isRead(m.flags))
 		if y.index.changes() >= 5*chunk { // so that no other account has to wait long
 			if err := y.store(ctx, false); err != nil {
 				return err

@@ -32,16 +32,29 @@ type Engine struct {
 	cache    *cache.Cache
 	maxAge   func() time.Duration
 
+	woken  signal.Signal
 	mu     sync.Mutex
 	states map[accounts.ID]State
 }
+
+// Wake makes every account connect again at once.
+func (e *Engine) Wake() { e.woken.Send() }
+
+// patience is how long an account may be without a connection before anyone is
+// told.
+const patience = time.Minute
 
 // State is how an account is doing.
 type State struct {
 	Status provider.Status
 	Err    error     // why it isn't online
 	Since  time.Time // when Status began
-	Synced bool      // it has been online since pigeon started
+}
+
+// Offline says that the account has been without a connection for so long that
+// the user should know.
+func (s State) Offline() bool {
+	return s.Status == provider.Offline && clock.Now().Sub(s.Since) >= patience
 }
 
 // New returns an engine that hasn't started. maxAge is how long mail outside the
@@ -167,13 +180,27 @@ func (e *Engine) sync(ctx context.Context, a accounts.Account) error {
 	if err != nil {
 		return err
 	}
+	woken, stop := signal.Listen(&e.woken)
+	defer stop()
+	ctx, cancel := context.WithCancel(logs.WithAccount(ctx, int64(a.ID)))
+	defer cancel()
+	logs.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-woken:
+				open.Wake()
+			}
+		}
+	})
 	return open.Sync(ctx, from, &sink{e, a})
 }
 
 func (e *Engine) set(id accounts.ID, status provider.Status, err error) {
 	e.mu.Lock()
 	old, had := e.states[id]
-	now := State{Status: status, Err: err, Since: old.Since, Synced: old.Synced || status == provider.Online}
+	now := State{Status: status, Err: err, Since: old.Since}
 	if !had || old.Status != status {
 		now.Since = clock.Now()
 	}
@@ -187,6 +214,11 @@ func (e *Engine) set(id accounts.ID, status provider.Status, err error) {
 	case provider.Online:
 		logs.Info("an account is connected", logs.Account(int64(id)), logs.Took(now.Since.Sub(old.Since)))
 	case provider.Offline:
+		// Those who watch have to look again once it has lasted.
+		logs.Go(func() {
+			<-clock.After(patience + time.Second)
+			e.Changed.Send()
+		})
 		if had {
 			logs.Info("an account lost its connection", logs.Account(int64(id)), logs.Err(err))
 		}
@@ -204,11 +236,12 @@ type sink struct {
 }
 
 func (s *sink) Apply(ctx context.Context, b provider.Batch) error {
-	if err := s.engine.cache.Apply(ctx, int64(s.account.ID), s.account.Address(), b); err != nil {
+	arrived, err := s.engine.cache.Apply(ctx, int64(s.account.ID), s.account.Address(), b)
+	if err != nil {
 		return err
 	}
-	if n := len(b.Messages); n > 0 {
-		logs.Info("new messages stored", logs.Account(int64(s.account.ID)), logs.Count("messages", n))
+	if len(b.Messages) > 0 {
+		logs.Info("messages stored", logs.Account(int64(s.account.ID)), logs.Count("messages", len(b.Messages)), logs.Count("arrived", arrived))
 	}
 	return nil
 }

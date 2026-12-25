@@ -15,6 +15,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/provider/imap"
 	"github.com/franckKyete/pigeon/internal/server"
 	"github.com/franckKyete/pigeon/internal/version"
+	"github.com/franckKyete/pigeon/internal/wake"
 )
 
 // providers are the services pigeon can talk to. New accounts try the first one,
@@ -81,6 +82,7 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 		return
 	}
 	d.prefs.opened(ctx, o.store)
+	logs.Go(func() { wake.Watch(ctx, o.engine.Wake) })
 	o.engine.Run(ctx)
 }
 
@@ -89,6 +91,7 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 func (d *Daemon) requests() []server.Request {
 	return []server.Request{
 		d.statusRequest(),
+		d.traceRequest(),
 		d.accountFormRequest(),
 		d.accountCheckRequest(),
 		d.accountAddRequest(),

@@ -28,11 +28,15 @@ func (s Service) sync(t *testing.T) {
 		"folder gone":   s.folderGone,
 	} {
 		t.Run(name, func(t *testing.T) {
-			user := strings.ReplaceAll(t.Name(), "/", ".")
-			user = strings.ReplaceAll(user, "_", "")
+			user := testUser(t.Name())
 			test(t, user, s.Dovecot.Mailbox(t, user))
 		})
 	}
+}
+
+// testUser makes a user name out of the name of a test.
+func testUser(name string) string {
+	return strings.NewReplacer("/", ".", "_", "", " ", "").Replace(name)
 }
 
 func (s Service) changes(t *testing.T, user string, box *testkit.Mailbox) {
