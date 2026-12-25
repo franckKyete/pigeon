@@ -112,7 +112,7 @@ It gives the exact number, the tooltip and a class for each state. It never cont
 
 - Keep a *new* mark per message and per returned snooze, stored with the local-only data ([mail](mail.md)). Number, popup and summary are all worked out from these marks.
 - Marks and mail are in two files, which can't be stored together. So the cache numbers its arrivals and notes which are over, and the local-only data remembers up to which number it has made marks. After a crash the rest is made up from there.
-- A mark survives a new download of the cache. If its message was deleted elsewhere meanwhile, the mark goes with the next change after that first sync.
+- A mark survives a new download of the cache. If its message was deleted elsewhere meanwhile, the mark goes once that first sync is complete.
 - Update the popup with the standard `replaces_id`. There is no standard grouping hint. Forget the ID when the popup closes or the notification service restarts.
 - Use the `default` action key, so clicking works where the service supports it. Services may ignore actions or show them in a menu.
 - Use normal urgency and the category `email.arrived`. Critical notifications should never expire.

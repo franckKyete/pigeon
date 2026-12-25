@@ -15,6 +15,7 @@ import (
 
 	"github.com/franckKyete/pigeon/internal/clock"
 	"github.com/franckKyete/pigeon/internal/logs"
+	"github.com/franckKyete/pigeon/internal/sessionbus"
 )
 
 // lookAgain is how often pigeon looks for a desktop's bus while there is none.
@@ -56,7 +57,11 @@ func (t Tray) Run(ctx context.Context) {
 	for {
 		// The library uses this same connection. It would end the program if it
 		// was asked to stop without one, so it never is.
-		bus, err := dbus.SessionBus()
+		var bus *dbus.Conn
+		err := sessionbus.Check()
+		if err == nil {
+			bus, err = dbus.SessionBus()
+		}
 		if err == nil {
 			told = false
 			t.show(ctx, bus)

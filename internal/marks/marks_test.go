@@ -190,9 +190,9 @@ func TestNewCache(t *testing.T) {
 	c.apply(1, first)
 	c.want("half of the first sync", 3)
 	first = arriving("d", "e")
-	first.Initial = true
+	first.Initial, first.Complete = true, true
 	c.apply(1, first)
-	c.want("the first sync", 3)
+	c.want("the first sync", 2)
 	// The new cache counts from the start again, so f has a lower number than the
 	// last one that was marked.
 	c.apply(1, arriving("f"))

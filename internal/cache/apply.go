@@ -39,7 +39,7 @@ func (c *Cache) Apply(ctx context.Context, account int64, own string, b provider
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	if len(b.Messages)+len(b.Updates)+len(b.Removed)+len(b.Folders) > 0 {
+	if len(b.Messages)+len(b.Updates)+len(b.Removed)+len(b.Folders) > 0 || b.Initial && b.Complete {
 		c.Changed.Send()
 	}
 	return w.arrived, nil
@@ -57,7 +57,7 @@ type writer struct {
 }
 
 func (w *writer) write(b provider.Batch) error {
-	result, err := w.tx.ExecContext(w.ctx, `UPDATE accounts SET position = coalesce(?, x''), settled = settled OR ? WHERE id = ?`, []byte(b.Position), !b.Initial, w.account)
+	result, err := w.tx.ExecContext(w.ctx, `UPDATE accounts SET position = coalesce(?, x''), settled = settled OR ? WHERE id = ?`, []byte(b.Position), b.Complete, w.account)
 	if err != nil {
 		return err
 	}

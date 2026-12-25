@@ -104,7 +104,7 @@ var cacheSchema = schema{steps: []string{
 	// over: read, or no longer in the inbox. It stays over if it comes back or is
 	// marked unread. new is also 0 for what arrived read, own messages and drafts.
 	//
-	// An account is settled once something was stored after its first sync. Until
+	// An account is settled once its first sync is complete. Until
 	// then a missing message may just not be downloaded yet.
 	`CREATE TABLE numbered (
 		number  INTEGER PRIMARY KEY AUTOINCREMENT,

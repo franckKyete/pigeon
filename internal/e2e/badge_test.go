@@ -220,12 +220,14 @@ func TestNumberAfterNewCache(t *testing.T) {
 	box.SetRead("INBOX", old, false)
 	box.Put("INBOX", testkit.Mail{Subject: subject("one")})
 	two := box.Put("INBOX", testkit.Mail{Subject: subject("two")})
-	shows(t, bar, 2, false)
+	gone := box.Put("INBOX", testkit.Mail{Subject: subject("gone")})
+	shows(t, bar, 3, false)
 	c.Running().Stop()
 	if err := os.RemoveAll(c.Paths.Cache); err != nil {
 		t.Fatal(err)
 	}
 	box.SetRead("INBOX", two, true)
+	box.Delete("INBOX", gone)
 	c.Start()
 	ready(t, c)
 	testkit.Eventually(t, "the mail is back", func() bool { return len(listInbox(t, c)) == 3 })
@@ -237,7 +239,7 @@ func TestNumberAfterNewCache(t *testing.T) {
 func TestOfflineIcon(t *testing.T) {
 	t.Parallel()
 	c := testkit.NewComputer(t)
-	c.Speed("30", "")
+	c.Speed("10", "")
 	bar := testkit.StartTray(t, c.BusAddr)
 	box, faults := troubled(t, c, "dimmed")
 	firstSync(t, c)
@@ -246,6 +248,12 @@ func TestOfflineIcon(t *testing.T) {
 	faults.Refuse()
 	faults.Cut()
 	testkit.Eventually(t, "it is connecting again", func() bool { return contains(c.Pigeon("status").Out, "Connecting") })
+	// A minute is 6 seconds here. Before that nothing is dimmed.
+	for start := time.Now(); time.Since(start) < 3*time.Second; time.Sleep(100 * time.Millisecond) {
+		if got := bar.Icon(); !slices.Equal(got.Points, picture(1, false).Points) {
+			t.Fatal("the icon is dimmed too early")
+		}
+	}
 	shows(t, bar, 1, true)
 	if tip := bar.Tooltip(); !strings.HasPrefix(tip, "1 new message\nOffline since ") {
 		t.Errorf("the tooltip says %q", tip)
@@ -253,8 +261,15 @@ func TestOfflineIcon(t *testing.T) {
 	if line := readLine(t, c.Pigeon("badge").Out); line.Text != "1" || line.Alt != "offline" || !slices.Equal(line.Class, []string{"new", "offline"}) {
 		t.Errorf("the bar gets %+v", line)
 	}
-	faults.Heal()
-	shows(t, bar, 1, false)
+
+	t.Log("with a second account")
+	want(t, c.PigeonWithInput(testkit.Password, append(servers(t, c).arguments("well"), "--yes")...), 0) // its authority is a new one
+	testkit.Eventually(t, "the tooltip counts accounts", func() bool { return contains(bar.Tooltip(), "\n1 of 2 accounts offline since ") })
+	want(t, c.Pigeon("account", "remove", testkit.Marker("dimmed"), "--yes"), 0)
+	shows(t, bar, 0, false)
+	if tip := bar.Tooltip(); tip != "No new messages" {
+		t.Errorf("after removing it, the tooltip says %q", tip)
+	}
 }
 
 func TestTrayComesAndGoes(t *testing.T) {
