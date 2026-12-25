@@ -115,7 +115,9 @@ func TestOfflineSince(t *testing.T) {
 	faults.Heal()
 	box.Put("INBOX", testkit.Mail{Subject: subject("back")})
 	eventuallyListed(t, c, subject("back"))
-	want(t, c.Pigeon("status"), 0, "Connected")
+	// Mail is stored as it comes, but the account only counts as connected once
+	// the whole check is done.
+	connected(t, c)
 }
 
 func TestNothingArrivesTwice(t *testing.T) {
