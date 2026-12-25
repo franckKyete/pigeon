@@ -131,7 +131,12 @@ func (e *Engine) follow(ctx context.Context, all map[accounts.ID]running) error 
 			delete(all, id)
 			e.mu.Lock()
 			delete(e.states, id)
+			if t := e.late[id]; t != nil {
+				t.Stop()
+				delete(e.late, id)
+			}
 			e.mu.Unlock()
+			e.Changed.Send()
 		}
 	}
 	// An account can be removed while its mail is being stored, so look at what

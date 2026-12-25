@@ -122,7 +122,7 @@ func (y *syncer) drop(kept []provider.FolderID) {
 func (y *syncer) store(ctx context.Context, last bool) error {
 	b := y.index.batch()
 	logs.Step(ctx, "storing", logs.Count("new", len(b.Messages)), logs.Count("changed", len(b.Updates)), logs.Count("gone", len(b.Removed)))
-	b.Initial = !y.pos.Synced
+	b.Initial, b.Complete = !y.pos.Synced, last
 	if !y.told {
 		b.Folders = y.folders
 	}

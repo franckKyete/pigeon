@@ -15,6 +15,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/provider/gmail"
 	"github.com/franckKyete/pigeon/internal/provider/imap"
 	"github.com/franckKyete/pigeon/internal/server"
+	"github.com/franckKyete/pigeon/internal/signal"
 	"github.com/franckKyete/pigeon/internal/version"
 	"github.com/franckKyete/pigeon/internal/wake"
 )
@@ -28,6 +29,8 @@ type Daemon struct {
 	started time.Time
 	data    data
 	prefs   *preferences
+
+	badgeChanged signal.Signal
 }
 
 // Run is the whole life of the daemon. It ends when ctx does.
@@ -59,6 +62,8 @@ func Run(ctx context.Context, p paths.Paths) error {
 		defer close(working)
 		d.work(ctx, p)
 	})
+	// Nothing waits for its end: the icon goes away with the program.
+	logs.Go(func() { d.showTray(ctx, cancel) })
 	err = s.Serve(ctx)
 	cancel()
 	<-working
@@ -84,6 +89,13 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 	}
 	d.prefs.opened(ctx, o.store)
 	logs.Go(func() { wake.Watch(ctx, o.engine.Wake) })
+	logs.Go(func() { d.followBadge(ctx, o) })
+	marking := make(chan struct{})
+	logs.Go(func() {
+		defer close(marking)
+		o.marks.Run(ctx)
+	})
+	defer func() { <-marking }()
 	o.engine.Run(ctx)
 }
 
@@ -107,5 +119,6 @@ func (d *Daemon) watches() []server.Watch {
 	return []server.Watch{
 		d.accountsWatch(),
 		d.listWatch(),
+		d.badgeWatch(),
 	}
 }

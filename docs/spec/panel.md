@@ -153,6 +153,7 @@ A left click on the tray icon opens the panel with the keyboard in it. This was 
 
 - Call `systray.SetOnTapped` **before** `systray.Run`. The library reads it once to decide whether a left click activates the icon or opens the menu.
 - Do not trust QML `activeFocus` alone: it is true before the panel is on screen. Combine it with `Window.active`.
+- `systray.Run` ends the program if it is stopped without a bus, so call only the library's start, again for each new bus. The icon goes away with pigeon.
 - The library drops the click position and always reports the status `Active`, so it can't tell the panel where the icon is or ask for attention. A badge would have to be drawn into the icon.
 - The catcher needs `ExclusionMode.Ignore` so it also covers the bar. A click on the tray icon while the panel is open then closes it instead of reopening it.
 

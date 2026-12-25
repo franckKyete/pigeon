@@ -106,6 +106,7 @@ func TestOtherVersion(t *testing.T) {
 	c.Programs = newer
 	want(t, c.Pigeon("status"), 4, "Restart pigeon to finish the update", "9.9.9")
 	want(t, c.Pigeon("status", "--json"), 4, `"restart_needed": true`)
+	want(t, c.Pigeon("badge", "--follow"), 4, "Restart pigeon to finish the update") // the bar starts the new one
 }
 
 // What a client sends can be mail, so none of it may reach the log.

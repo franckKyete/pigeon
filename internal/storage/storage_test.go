@@ -322,3 +322,26 @@ func TestOldInboxIsNotNew(t *testing.T) {
 		t.Errorf("%d arrivals, %d of them new, %v", all, fresh, err)
 	}
 }
+
+// Before arrivals had numbers, nobody counted them, so they are over.
+func TestOldArrivalsAreOver(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	key := make([]byte, keySize)
+	db, err := openFile(t.Context(), path, key, schema{steps: cacheSchema.steps[:3]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO accounts VALUES (1, x''); INSERT INTO arrivals VALUES (1, 'a', 0), (1, 'b', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, err = openFile(t.Context(), path, key, cacheSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var all, isNew, over int
+	if err := db.QueryRow(`SELECT count(*), sum(new), sum(over) FROM arrivals`).Scan(&all, &isNew, &over); err != nil || all != 2 || isNew != 1 || over != 2 {
+		t.Errorf("%d arrivals, %d new, %d over, %v", all, isNew, over, err)
+	}
+}

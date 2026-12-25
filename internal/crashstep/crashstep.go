@@ -27,6 +27,7 @@ const (
 	BatchFetched Step = "new messages are fetched, not stored"
 	BatchHalf    Step = "new messages are written, their transaction isn't complete"
 	BatchStored  Step = "new messages are stored"
+	MarksHalf    Step = "new messages are stored, their marks aren't"
 
 	AccountNoted    Step = "a new account is noted, its password isn't saved"
 	AccountSecret   Step = "a new account's password is saved, the account isn't ready"
@@ -42,7 +43,7 @@ var FirstStart = []Step{KeyMade, KeySaved, FileMade, SchemaMade, StateOpened, St
 var LostKey = []Step{KeyMade, KeySaved, LogSetAside, FileMade, SchemaMade, StateOpened, StorageReady}
 
 // Sync lists the steps of storing new messages.
-var Sync = []Step{BatchFetched, BatchHalf, BatchStored}
+var Sync = []Step{BatchFetched, BatchHalf, BatchStored, MarksHalf}
 
 // AddAccount and RemoveAccount list the steps of managing accounts.
 var (

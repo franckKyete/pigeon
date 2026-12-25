@@ -6,6 +6,24 @@ Email comes first. Slack and other messaging apps are planned.
 
 **Status: being built.** Nothing here is ready for daily use yet. See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, [docs/spec](docs/spec) for the rules of each area, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
 
+## The number in Waybar
+
+The tray icon shows how many messages arrived since you last clicked it. Waybar can show the same number, without a tray:
+
+```jsonc
+"custom/pigeon": {
+  "exec": "pigeon badge --follow",
+  "return-type": "json",
+  "format": "✉ {}",
+  "hide-empty-text": true,
+  "restart-interval": 5
+}
+```
+
+```css
+#custom-pigeon.offline { opacity: 0.5; }
+```
+
 ## Building and testing
 
 Pigeon needs Go 1.27 and nothing else to build. `make build` puts `pigeond` and `pigeon` in `bin/`.

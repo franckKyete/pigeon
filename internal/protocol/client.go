@@ -120,6 +120,42 @@ func (c *Client) Look(watch string, fields, all any) (more bool, err error) {
 	return r.More, json.Unmarshal(b, all)
 }
 
+// Follow keeps watching something and calls each for every row that is new or has
+// changed. It returns only with an error, which is io.EOF if the daemon stops.
+// Rows that are removed aren't reported.
+func (c *Client) Follow(watch string, fields any, each func(row Raw) error) error {
+	line, err := toMap(fields)
+	if err != nil {
+		return err
+	}
+	line["watch"] = watch
+	type answer struct {
+		Watched
+		Error *Error `json:"error"`
+	}
+	var r answer
+	err = c.request(line, &r)
+	// From now on, silence only means that nothing changes.
+	c.conn.SetDeadline(time.Time{})
+	for err == nil {
+		if r.Error != nil {
+			return r.Error
+		}
+		rows := r.Set
+		if r.All != nil {
+			rows = *r.All
+		}
+		for _, row := range rows {
+			if err := each(row); err != nil {
+				return err
+			}
+		}
+		r = answer{}
+		err = c.receive(&r)
+	}
+	return err
+}
+
 func (c *Client) request(line map[string]any, answer any) error {
 	c.next++
 	line["id"] = c.next
