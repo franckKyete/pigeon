@@ -56,7 +56,7 @@
 ```
 
 - **"ok" means the daemon has stored it,** not that the mail server has done it. Whatever comes later arrives through what you watch.
-- **Errors** have a kind for programs and a text for people: `not_allowed`, `not_found`, `not_supported`, `changed`, `offline`, `locked`, `too_large`, `bad_request`, `unknown_request`, `failed`. The server's own words are in a separate field.
+- **Errors** have a kind for programs and a text for people: `not_allowed`, `not_found`, `not_supported`, `changed`, `offline`, `locked`, `too_large`, `bad_request`, `unknown_request`, `sign_in`, `failed`. The server's own words are in a separate field.
 - **Questions are asked by the daemon,** so neither a panel mistake nor a tool can skip one. They cover suspicious links, a forgotten attachment, a different organizer, unsubscribing, certificates, removing an account and quitting. A key works once, only for exactly that request, and only while nothing about it has changed.
 - **After a lost connection** a client connects and watches again. It gets the whole state, so nothing has to be replayed.
 - **Repeating a request is safe.** A draft can be sent only once: a second `draft.send` returns the outbox entry of the first.
@@ -65,7 +65,7 @@
 
 | Name | Contains |
 |---|---|
-| `badge` | Number, state and tooltip ([new mail](new-mail.md)) |
+| `badge` | One row with number, states and tooltip ([new mail](new-mail.md)). Also available while the stored data isn't open |
 | `state` | Connection and problem of each account, pause, settings errors, keys in use, a failed update, locked keyring, how many wait in the outbox, and what can be undone until when |
 | `folders`, `list` | Folders of each account. Rows of a folder, Snoozed or Drafts, filtered by account if wanted |
 | `conversation` | Its messages with text as blocks, files, pictures, invitation and conflicts. If it is joined with another one, the new ID |
@@ -79,7 +79,8 @@
 | Group | Requests | Access |
 |---|---|---|
 | `status`, `trace` | Versions, connections, problems, what is waiting | Command |
-| `pause`, `resume` | | Command |
+| `pause` | `minutes`, or `until` such as "08:00", or neither | Command |
+| `resume` | | Command |
 | `panel.` | `toggle`, `open` at a conversation, the outbox or settings, `compose` from an email link | Command |
 | `account.` | `form`, `check`, `add`, `set`, `main`, `remove`, `sign_in`, `alias_yes`, `alias_no`, `alias_test` | Command |
 | `calendar.` | `form`, `check`, `add`, `set`, `main`, `remove`, `open_web` | Command |
@@ -143,7 +144,7 @@ They never travel through the socket. The daemon puts them in its private folder
 ## Notes for the build
 
 - **Socket:** `$XDG_RUNTIME_DIR/pigeon/socket`, mode 0600, in a folder with mode 0700. Check the user of every connection as well.
-- **Recognising the panel:** compare the process number from `SO_PEERCRED` with the child that pigeon started. Pigeon learns of the child's end itself, so the number can't be reused meanwhile. The panel must connect from that same process: a starting script has to use `exec`.
+- **Recognising the panel:** compare the process number from `SO_PEERCRED` with the child that pigeon started. Pigeon learns of the child's end itself, so the number can't be reused meanwhile. For that, Quickshell's own crash handling has to be off ([running](running.md)). The panel must connect from that same process: a starting script has to use `exec`.
 - **IDs are text.** JavaScript rounds large numbers, as the test below shows. Times are milliseconds since 1970, which fit. IDs mean nothing to clients and may change after the cache is cleared.
 - **Sorting:** rows carry an `order` text, so the panel sorts Inbox and Snoozed the same way.
 - **Line length:** at most 4 MB towards the daemon. The daemon stays below 1 MB: a message's text comes in parts of 200 kB ([reading](reading.md)).

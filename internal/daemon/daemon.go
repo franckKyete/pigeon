@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Package daemon puts the parts of pigeond together.
+package daemon
+
+import (
+	"context"
+	"time"
+
+	"github.com/franckKyete/pigeon/internal/keyring"
+	"github.com/franckKyete/pigeon/internal/logs"
+	"github.com/franckKyete/pigeon/internal/paths"
+	"github.com/franckKyete/pigeon/internal/popup"
+	"github.com/franckKyete/pigeon/internal/prefs"
+	"github.com/franckKyete/pigeon/internal/provider"
+	"github.com/franckKyete/pigeon/internal/provider/gmail"
+	"github.com/franckKyete/pigeon/internal/provider/imap"
+	"github.com/franckKyete/pigeon/internal/server"
+	"github.com/franckKyete/pigeon/internal/signal"
+	"github.com/franckKyete/pigeon/internal/version"
+	"github.com/franckKyete/pigeon/internal/wake"
+)
+
+// providers are the services pigeon can talk to. New accounts try the first one,
+// which names another if that fits better.
+var providers = []provider.Provider{imap.Provider{}, gmail.Provider{}}
+
+// Daemon is one running pigeond.
+type Daemon struct {
+	started time.Time
+	data    data
+	prefs   *preferences
+
+	desktop popup.Desktop
+
+	badgeChanged signal.Signal
+}
+
+// Run is the whole life of the daemon. It ends when ctx does.
+func Run(ctx context.Context, p paths.Paths) error {
+	if err := paths.Private(p.Runtime); err != nil {
+		return err
+	}
+	lock, err := takeLock(p.Lock())
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
+	d := &Daemon{started: time.Now(), prefs: newPreferences()}
+	d.data.maxAge = func() time.Duration {
+		now, _ := d.prefs.get()
+		return now.MaxAge
+	}
+	d.data.quietHours = func() [7]prefs.Span {
+		now, _ := d.prefs.get()
+		return now.QuietHours
+	}
+	d.prefs.load(ctx, p.Preferences())
+	s, err := server.Listen(p.Socket(), version.String(), d.requests(), d.watches())
+	if err != nil {
+		return err
+	}
+	logs.Info("started", logs.Version(version.String()))
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	working := make(chan struct{})
+	logs.Go(func() {
+		defer close(working)
+		d.work(ctx, p)
+	})
+	// Nothing waits for its end: the icon goes away with the program.
+	logs.Go(func() { d.showTray(ctx, cancel) })
+	err = s.Serve(ctx)
+	cancel()
+	<-working
+	logs.Info("stopped")
+	return err
+}
+
+// work is everything the daemon does by itself, beside answering clients.
+func (d *Daemon) work(ctx context.Context, p paths.Paths) {
+	defer d.data.close()
+
+	watching := make(chan struct{})
+	logs.Go(func() {
+		defer close(watching)
+		file := p.Preferences()
+		prefs.Watch(ctx, file, func() { d.prefs.load(ctx, file) })
+	})
+	defer func() { <-watching }() // it writes to the data
+
+	o := d.data.open(ctx, p, &keyring.Keyring{})
+	if o == nil {
+		return
+	}
+	d.prefs.opened(ctx, o.store)
+	quiet := make(chan struct{})
+	logs.Go(func() {
+		defer close(quiet)
+		o.silence.Run(ctx, d.prefs.follow(ctx))
+	})
+	defer func() { <-quiet }()
+	logs.Go(func() { wake.Watch(ctx, o.engine.Wake) })
+	logs.Go(func() { d.followBadge(ctx, o) })
+	showing := make(chan struct{})
+	logs.Go(func() {
+		defer close(showing)
+		d.desktop.Run(ctx)
+	})
+	defer func() { <-showing }() // it closes the warnings
+	marking := make(chan struct{})
+	logs.Go(func() {
+		defer close(marking)
+		o.marks.Run(ctx)
+	})
+	defer func() { <-marking }()
+	announcing := make(chan struct{})
+	logs.Go(func() {
+		defer close(announcing)
+		d.announce(ctx, o)
+	})
+	logs.Go(func() { d.warn(ctx, o) })
+	defer func() { <-announcing }()
+	o.engine.Run(ctx)
+}
+
+// requests lists everything clients can ask for. Each request has a file of its
+// own.
+func (d *Daemon) requests() []server.Request {
+	return []server.Request{
+		d.statusRequest(),
+		d.traceRequest(),
+		d.pauseRequest(),
+		d.resumeRequest(),
+		d.accountFormRequest(),
+		d.accountCheckRequest(),
+		d.accountAddRequest(),
+		d.accountSetRequest(),
+		d.accountMainRequest(),
+		d.accountRemoveRequest(),
+	}
+}
+
+// watches lists everything clients can keep an eye on.
+func (d *Daemon) watches() []server.Watch {
+	return []server.Watch{
+		d.accountsWatch(),
+		d.listWatch(),
+		d.badgeWatch(),
+	}
+}

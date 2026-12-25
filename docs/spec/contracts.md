@@ -32,7 +32,15 @@ import (
 // Provider is one messaging service: Gmail, IMAP, Slack.
 type Provider interface {
 	Name() string
-	// Check signs in once and names the provider that fits, which may be another one.
+	// Form returns what the user still has to be asked, with suggestions that can
+	// be found out from the settings so far. Once those are known it is called
+	// again, until nothing is left. A setting that is there but empty counts as
+	// answered.
+	Form(ctx context.Context, s Settings) ([]Field, error)
+	// Secrets names the settings that are kept only in the keyring.
+	Secrets() []string
+	// Check signs in once and names the provider that fits, which may be another
+	// one. It returns *NeedsYes if the user has to accept something first.
 	Check(ctx context.Context, s Settings) (providerName string, err error)
 	Open(ctx context.Context, s Settings) (Account, error)
 }
@@ -46,6 +54,9 @@ type Account interface {
 	// Sync runs until ctx ends. The provider owns its connections, reconnects
 	// by itself, and continues from the last position the sink stored.
 	Sync(ctx context.Context, from Position, sink Sink) error
+	// Wake says that connections have probably died, because the computer slept or
+	// changed networks. Sync then connects again at once, without testing them.
+	Wake()
 	OpenFolder(ctx context.Context, f FolderID, page Cursor) (Page, error)
 	Complete(ctx context.Context, c ConversationKey) ([]Message, error)
 	Body(ctx context.Context, m MessageID) (Body, error)
@@ -93,14 +104,44 @@ type Account interface {
 type Sink interface {
 	Apply(ctx context.Context, b Batch) error
 	Status(s Status, err error)
+	// Stored returns every message that Apply has kept for this account, so that
+	// the provider can compare them with the service after a restart.
+	Stored(ctx context.Context) ([]Stored, error)
+	// Since is the age limit: older messages outside the inbox aren't kept. It
+	// moves on with time.
+	Since() time.Time
 }
 
+// Stored is what a provider gets back about a message.
+type Stored struct {
+	ID           MessageID
+	Global       string
+	Conversation ConversationKey
+	Places       []Place
+	References   []string
+}
+
+// Batch is a set of changes. The provider can't tell a new message from one that
+// came back from a folder it doesn't watch, so the core remembers what it has
+// announced.
 type Batch struct {
-	Messages []Message // new or changed; a new Conversation value means "regrouped"
+	Messages []Message // new to the core, or edited: a known ID gets the new content
+	Updates  []Update  // known ones, with what can change
 	Removed  []MessageID
-	Folders  []Folder
+	Folders  []Folder // all of the account's folders, or nil if none changed
 	Position Position
 	Initial  bool // part of the account's first sync: never announce these messages
+	Complete bool // everything that the server had is stored now
+}
+
+// Update is the new state of a message that the core already has. A new
+// Conversation value means "regrouped".
+type Update struct {
+	ID           MessageID
+	Conversation ConversationKey
+	InInbox      bool
+	Places       []Place
+	Read         bool
 }
 
 type Message struct {
@@ -108,7 +149,7 @@ type Message struct {
 	Global       string          // Message-ID for mail; recognises the same message again
 	Conversation ConversationKey // chosen by the provider; the core keeps its own ID
 	InInbox      bool            // the provider decides what "inbox" means
-	Folders      []FolderID
+	Places       []Place         // one on most servers, several on Gmail or for copies
 	From         Person
 	To, Cc, Bcc  []Person // Bcc only on the user's own messages and drafts
 	ReplyTo      []Person // where answers should go; empty means From
@@ -121,6 +162,12 @@ type Message struct {
 	Sent         time.Time
 	Read, Draft  bool
 	Body         *Body // nil when not downloaded
+}
+
+// Place is a folder that holds a message.
+type Place struct {
+	Folder FolderID
+	Ref    string // finds the message in there; opaque to the core
 }
 
 type Query struct {
@@ -166,9 +213,50 @@ var (
 	ErrTooLarge     = errors.New("the message is too large for this account")
 	ErrOffline      = errors.New("offline")
 	ErrSignIn       = errors.New("sign-in refused")
+	ErrSettings     = errors.New("a setting is missing or wrong")
 	ErrUnconfirmed  = errors.New("the server may already have accepted the message")
 	ErrCopyNotSaved = errors.New("sent, but no copy was saved")
 )
+
+// Settings that every account has. The others belong to its provider.
+const (
+	SettingName    = "name"    // what the user calls the account
+	SettingAddress = "address" // the account's own address
+	SettingSender  = "sender"  // the user's name in new messages
+)
+
+// AcceptedPrefix starts the names of settings that say what the user has
+// accepted. They only ever come from NeedsYes, never from a client.
+const AcceptedPrefix = "accepted_"
+
+// Field is one setting to ask the user for.
+type Field struct {
+	Name, Label, Hint string
+	Value             string // a suggestion that the user can take over
+	Optional          bool   // may stay empty
+	Secret            bool   // never shown while typing, and never given out
+}
+
+// Failure adds words for the user to one of the errors above.
+type Failure struct {
+	Err    error
+	Text   string
+	Server string // the service's own words, untrusted
+}
+
+func (e *Failure) Error() string { return e.Text }
+func (e *Failure) Unwrap() error { return e.Err }
+
+// NeedsYes asks the user to accept something that is not safe. After a yes the
+// core adds Accept to the settings and tries again. All names in there start with
+// AcceptedPrefix.
+type NeedsYes struct {
+	Question string
+	Yes      string // the words for the button
+	Accept   Settings
+}
+
+func (e *NeedsYes) Error() string { return e.Question }
 
 // SendError says why the service refused a message. Nobody got it.
 type SendError struct {
@@ -200,6 +288,25 @@ const (
 	Rule // a dividing line
 )
 
+const (
+	Offline Status = iota
+	Online
+	SignInRefused // no more tries until the user signs in again
+	Unsafe        // stopped before signing in, with *NeedsYes as the error
+)
+
+// Role is what a folder is for.
+type Role string
+
+const (
+	Inbox   Role = "inbox"
+	Archive Role = "archive"
+	Trash   Role = "trash"
+	Sent    Role = "sent"
+	Drafts  Role = "drafts"
+	Spam    Role = "spam"
+)
+
 type LeaveWay int
 
 const (
@@ -215,12 +322,13 @@ type (
 	Cursor          string
 	Position        []byte // opaque to the core
 	Feature         string // "archive", "move", "delete", "drafts", "search", "original", "find-sent", "save-sent", "leave"
-	Status          int    // online, offline, sign-in refused
+	Status          int
 	Settings        map[string]string
 	Person          struct{ Name, Address string }
 	Folder          struct {
 		ID   FolderID
 		Name string
+		Role Role // empty for ordinary folders
 	}
 	Body struct {
 		Text        string   // plain text. A service that also wants a formatted copy makes it from this

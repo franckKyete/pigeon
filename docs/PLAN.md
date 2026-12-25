@@ -2,7 +2,7 @@
 
 Pigeon is a small mail daemon for Linux desktops with a quick panel. This is the build-ready spec for its email version, milestones M0 to M5. The rules for each area are in [`spec/`](spec/), hard-to-reverse choices are in [`adr/`](adr/), and the words used are in the [glossary](../GLOSSARY.md).
 
-**Status:** planned in full, not built yet.
+**Status:** planned in full. M1 is done. Its longer trial with real accounts ([#45](https://github.com/franckKyete/pigeon/issues/45)) is postponed until pigeon is usable. [What M1 found](notes/m1-for-m2.md) is written down for planning M2.
 
 ## Why
 
@@ -62,7 +62,7 @@ Each one ends with something usable. It is done when the automatic tests pass, i
 
 A tray click opens a focused panel, mail recovers after sleep, and an email can be handed to aerc. The results are in [#6](https://github.com/franckKyete/pigeon/issues/6), [#7](https://github.com/franckKyete/pigeon/issues/7) and [#9](https://github.com/franckKyete/pigeon/issues/9).
 
-### M1: the daemon, read-only
+### M1: the daemon, read-only. Done
 
 - **First, before anything is built on them:** measure the encrypted database with 500 MB of made-up mail, including text search. Check whether Quickshell stays the same process after its own crash.
 - **Base:** contracts, encrypted storage, keyring, preferences file, logs, socket with format number 0, test servers, GitHub tests
@@ -150,8 +150,7 @@ Nothing here blocks the start. Each point is checked in the milestone named, eit
 | `emersion/go-imap/v2` | IMAP. Beta, so pin it (`v2.0.0-beta.10`) and keep it inside the shared mail library |
 | `emersion/go-smtp`, `go-message`, `go-msgauth` | Sending, building and reading emails, signatures |
 | `ncruces/go-sqlite3` | Encrypted database, no C compiler |
-| `zalando/go-keyring` | Keyring |
-| `fyne.io/systray`, `godbus/dbus` | Tray, notifications, sleep signal, file dialog |
+| `fyne.io/systray`, `godbus/dbus` | Tray, notifications, keyring, sleep signal, file dialog |
 | `golang.org/x/net`, `x/image`, `tdewolff/parse` | HTML, WebP, style rules |
 | `pelletier/go-toml/v2` | Preferences |
 | `emersion/go-webdav`, `kentonium3/rrule-go` | CalDAV, repeating events |

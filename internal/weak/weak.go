@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Package weak switches single protections off, so that a test can see that it
+// fails without them. In a normal build nothing can be switched off.
+package weak
+
+// Protection is something that keeps mail from being lost or repeated.
+type Protection string
+
+const (
+	ReplyLimit  Protection = "a server that stays silent is given up on"
+	FullCheck   Protection = "everything is compared regularly"
+	Again       Protection = "a lost connection is opened again"
+	Live        Protection = "the server reports new mail at once"
+	SecondLook  Protection = "mail that comes just before listening is found soon"
+	StillThere  Protection = "a message that is gone while it is read isn't stored"
+	WakeUp      Protection = "connections are renewed after sleep"
+	CatchUp     Protection = "popups wait until all accounts are back"
+	Together    Protection = "mail and position are stored together"
+	KnownBefore Protection = "an email is recognised when it comes back"
+)

@@ -7,11 +7,12 @@
 ### Decisions
 
 - **On wake or a network change:** drop the connections and reconnect at once, without testing the old one. Retry twice a second for 30 seconds, then wait longer each time, up to 1 minute.
-- **Silent failures:** a full check every 2 minutes. Any reply that takes longer than 15 seconds closes the connection and starts a reconnect.
+- **A server that signs pigeon in and throws it out again** three times in a row gets the longer waits at once, so pigeon doesn't sign in twice a second.
+- **Silent failures:** a full check every 2 minutes. A reply that takes longer than 15 seconds closes the connection and starts a reconnect. A list of many messages may take 5 minutes, as long as the server never falls silent for 15 seconds.
 - **Live mail:** the inbox only, one live connection per account. Other folders update during the regular check and when opened.
-- **No repeats:** an email is announced once, recognised by its `Message-ID`, even if it gets a new number on the server.
-- **While offline:** after 1 minute the panel shows "Offline since …" for that account and the tray icon dims. Being offline sends no notification. A refused sign-in does ([accounts](accounts.md)).
-- **Gmail's second connection** follows the same rules. Mail still arrives when only that one is down.
+- **No repeats:** an email is announced once, even if it gets a new number on the server. It is recognised by its `Message-ID` together with its sender and date, because some programs repeat a `Message-ID`, and a stranger could copy one to hide an email.
+- **While offline:** after 1 minute the panel shows "Offline since …" for that account and the tray icon dims. Being offline sends no notification. A refused sign-in does ([accounts](accounts.md)). After the first sync, an account counts as connected once a check is complete, so catching up for more than a minute also shows as offline.
+- **Gmail's second connection** follows the same rules. Mail still arrives when only that one is down. It opens after the first one, which matters more if Gmail allows only one. A refused sign-in on either of them stops the account, so that it doesn't get locked.
 
 ### Notes for the build
 
@@ -73,6 +74,9 @@
 
 - Dovecot's THREAD command is not used for grouping. Its `REFERENCES` method also joins by subject, which breaks the headers-only rule.
 - Thread IDs and headers can disagree, so pigeon needs its own conversation identity that survives a regroup.
+- Once Gmail has named a thread, headers no longer join it with another.
+- Open the folder again before asking for the thread of a new message. A server may answer nothing about messages that came since.
+- Gmail refuses too many connections (15 per account) with the same kind of answer as a wrong password. Only the words differ, so pigeon looks at them and tries again.
 
 ## Folders
 
@@ -139,14 +143,21 @@ Folders are recognised by the server's marks before their names, because names a
 
 - Everything stored is encrypted. The key is in the system keyring.
 - **Keyring locked or missing:** the panel says "Unlock your keyring", and pigeon waits. It never writes mail unencrypted.
+- **At the start, a locked keyring is asked once to show its own dialog.** After that pigeon only looks every 2 seconds whether it is open.
 - **Key lost:** pigeon says so, and sets the unreadable file aside without deleting it. Accounts must be added again, and then mail is downloaded again. Snoozes and other local-only data are gone.
 - It protects a stolen disk or a copied backup. It does not protect against programs already running as the user.
 
 ### Notes for the build
 
 - Keep the cache and the local-only data in separate files, so the cache can be deleted safely.
+- `state.db` holds the local-only data and `cache.db` the cache. A file that the key doesn't open is renamed to `….unreadable-` with the date and time.
+- A key counts as lost only if every part of the keyring is open and has no such entry.
+- Different keyring programs don't know each other's entries. If another one answers for one login, pigeon starts empty, and what it had is set aside.
+- KeePassXC asks before a program may save or read entries. Pigeon was built for that by reading KeePassXC's source, and not tried with the real one.
+- The keyring is used through its D-Bus interface directly. `zalando/go-keyring` shows the unlock dialog at every try and has no time limits, so pigeon couldn't wait quietly with it.
 - Set `PRAGMA temp_store = memory`, as the library recommends.
-- **To check early:** speed, memory use, and full-text search with encryption on. Nothing was run for this ticket.
+- **Measured** ([#32](https://github.com/franckKyete/pigeon/issues/32)): encryption is fast enough. With 500 MB of text, the inbox list and a word search stay under 100 ms, also with a cold file cache. For that, the list needs its order and state stored with each conversation, and the search needs message numbers that sort by date.
+- Never run `VACUUM` with `temp_store = memory`: the library's memory limit ends the program.
 
 ## Search
 

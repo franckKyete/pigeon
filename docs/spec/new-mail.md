@@ -23,7 +23,7 @@ It counts messages, plus one for each conversation whose snooze time came.
 |---|---|
 | A message arrives in the inbox while the panel is closed | +1 |
 | The same email again, for example moved away and back ([mail](mail.md)) | No change |
-| It arrives already read | No change, and no popup |
+| It arrives already read | No change, and no popup. Marking it unread later changes nothing either |
 | First sync of an account | No change, and no popup |
 | A snooze time comes | +1 for the conversation, even if all of it was read before |
 | A snooze ends because someone replied | +1 for the reply only |
@@ -50,16 +50,16 @@ None of them shows names or subjects. All but the one about another program stay
 
 | Popup | When | During pause or quiet hours |
 |---|---|---|
-| Sign-in refused ([accounts](accounts.md)) | Once per refusal | Waits, and appears only if still refused |
+| Sign-in refused, or a server that is no longer as safe as accepted ([accounts](accounts.md)) | Once per refusal. A start of pigeon tries once more | Waits, and appears only if still refused |
 | "An email was not sent" ([sending](sending.md)) | Something in the outbox needs you while the panel is closed. Answers and unsubscribe requests have their own words | Waits |
 | "Another program is sending an email" ([socket](socket.md)) | One of your own tools sends something while the panel is closed | Waits, then says how many were sent |
 | The panel doesn't start ([socket](socket.md)) | It failed 5 times in a minute | Shown at once |
 
 ## Pause and quiet hours
 
-- **Pause:** for 1 hour, until 08:00 tomorrow, or until resumed. It survives a restart.
-- **Quiet hours:** off until set. Times per weekday, in local time, in the configuration.
-- Silence ends when neither applies. The summary covers what the number still counts, such as "12 new emails since 20:00". Opening the panel during the silence therefore leaves only later mail to report.
+- **Pause:** for 1 hour, until 08:00, or until resumed. It survives a restart. Until 08:00 means the next time that clocks show it, so shortly after midnight it is the same morning.
+- **Quiet hours:** off until set. Times per weekday, in local time, in the configuration. A changed time zone applies after pigeon restarts.
+- Silence ends when neither applies. The summary covers what the number still counts, such as "12 new emails since 20:00". Opening the panel during the silence therefore leaves only later mail to report. Mail that a popup had already shown before the silence isn't reported again. A single email gets its ordinary popup. A popup that is still on screen when a silence begins only loses mail that was handled elsewhere, and the summary takes its place.
 - Returned snoozes wait too, because they follow the same rules as new mail.
 - Refused sign-in also waits, and is announced afterwards only if still refused. The icon and panel show it at once.
 - The desktop's own do-not-disturb mode is left to the desktop.
@@ -74,7 +74,7 @@ None of them shows names or subjects. All but the one about another program stay
 | An account offline for over 1 minute ([mail](mail.md)) | Dimmed, number still shown |
 | Sign-in refused | Warning mark, which replaces the silent mark |
 
-The tooltip gives the exact number and the reason for any mark, but no senders or subjects.
+The tooltip gives the exact number and the reason for any mark, but no senders, subjects or account names. While the stored data can't be opened, it says why.
 
 ## Waybar
 
@@ -92,6 +92,17 @@ A command prints one line of JSON at each change, so nothing is polled:
 
 It gives the exact number, the tooltip and a class for each state. It never contains mail text.
 
+| Field | Value |
+|---|---|
+| `text` | The exact number. Empty for zero, so Waybar hides the item |
+| `class` | A list of all that applies: `new`, `offline`, `silent`, `needs_you` |
+| `alt` | One of them, for `format-icons`: the last in `class`, or `none` |
+
+- While pigeon isn't running, the item is empty, with `stopped` as `alt` and `class`. The command waits and goes on by itself.
+- After an update of pigeon the old command ends, and `restart-interval` starts the new one.
+- `pigeon toggle` comes with M2. Until then, leave `on-click` out.
+- `pigeon badge` without `--follow` prints the line once.
+
 ## Privacy
 
 - Wayland's session-lock protocol tells the desktop to hide normal windows while locked, so popups should not show there. A desktop can make exceptions.
@@ -100,12 +111,22 @@ It gives the exact number, the tooltip and a class for each state. It never cont
 ## Notes for the build
 
 - Keep a *new* mark per message and per returned snooze, stored with the local-only data ([mail](mail.md)). Number, popup and summary are all worked out from these marks.
+- Marks and mail are in two files, which can't be stored together. So the cache numbers its arrivals and notes which are over, and the local-only data remembers up to which number it has made marks. After a crash the rest is made up from there.
+- A mark survives a new download of the cache. If its message was deleted elsewhere meanwhile, the mark goes once that first sync is complete.
+- Quiet hours are worked out as moments, not as times on a clock, so they begin and end once in the night when the clocks change.
 - Update the popup with the standard `replaces_id`. There is no standard grouping hint. Forget the ID when the popup closes or the notification service restarts.
 - Use the `default` action key, so clicking works where the service supports it. Services may ignore actions or show them in a menu.
 - Use normal urgency and the category `email.arrived`. Critical notifications should never expire.
 - **Escape sender and subject** when the service supports markup, and strip control characters. They are written by strangers.
-- `fyne.io/systray` can't set an attention status or overlay ([panel](panel.md)), so draw every state into the icon.
-- After sleep, sync first and then show one popup, so mail handled elsewhere isn't announced.
+- `fyne.io/systray` can't set an attention status or overlay ([panel](panel.md)), so draw every state into the icon. It also gets the colours of half-transparent points wrong, so use none, and dim with darker colours.
+- After sleep, and when pigeon starts, wait up to 20 seconds until every account is connected again, then show one popup, so mail handled elsewhere isn't announced.
+- Note for each mark whether a popup has shown it. Mail that came while no notification service ran is then announced once there is one.
+- Texts longer than 100 characters are cut.
+- A popup's number belongs to the service that gave it. After a restart of the service all popups are forgotten. A warning isn't shown again then, but the icon and `pigeon status` still have it.
+- Close a warning when pigeon stops. The next start shows it again if it is still true.
+- Until the service has said whether it reads HTML, assume that it does.
+- If the service is slow to answer, wait for that answer. Asking again would show the popup twice.
+- After a crash between showing a popup and noting it, the same mail is announced again. That is better than never.
 - Changes made elsewhere may take up to 2 minutes to show, the interval of the full check ([mail](mail.md)).
 
 ## Snooze

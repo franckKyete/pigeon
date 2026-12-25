@@ -19,7 +19,7 @@ The rule: something about one account or calendar is stored with it, and a prefe
 
 | Setting | Default | From |
 |---|---|---|
-| Age limit for stored text | 90 days | [mail](mail.md) |
+| Age limit for stored mail | 90 days. 7 days to 10 years (3650 days) allowed | [mail](mail.md) |
 | Size limit for stored text | 500 MB | [mail](mail.md) |
 | Snooze times | 3 hours, tomorrow 08:00, Monday 08:00 | [new mail](new-mail.md) |
 | Quiet hours | Off | [new mail](new-mail.md) |
@@ -59,6 +59,8 @@ The rule: something about one account or calendar is stored with it, and a prefe
 
 `~/.config/pigeon/config.toml`. It is optional, and pigeon never writes to it. `pigeon config example` prints one with every setting and its default.
 
+**A setting appears with the milestone that uses it.** Until then its name is unknown, and counts as a mistake like any other, so no setting is accepted without having an effect. M1 has `[quiet_hours]` and `max_age`. This is the file with everything that is planned:
+
 ```toml
 [storage]
 max_age = "90d"
@@ -96,10 +98,12 @@ command = []         # for example ["quickshell", "-p", "/path"]
 archive = ["e"]      # replaces the default keys of this action; [] removes them
 ```
 
+- **Quiet hours** have one start and one end for each weekday, both with four digits. `"00:00-24:00"` is the whole day, and `""` means never. The same time twice is a mistake.
 - **Commands are lists**, never one line of text, because they don't run through a shell ([full client](full-client.md)).
 - **Keys** are set separately for the list, an open email and the writing view. Pigeon refuses the same key twice in one view, and a single key that starts a two-key action, such as `r` next to `rr`. `Esc`, `Enter` and the arrows can't be changed. `?` always shows the keys in use.
-- **Reloading:** saving the file is enough.
-- **A mistake never stops pigeon.** The whole file is refused, the last good settings stay in use, also after a restart, and the panel says "Settings not loaded: line 12". Unknown names and values outside the allowed range count as mistakes, so a typo is noticed.
+- **Reloading:** saving the file is enough. Without a file, the defaults apply, also when it was removed while pigeon runs.
+- **A mistake never stops pigeon.** The whole file is refused, the last good settings stay in use, also after a restart, and the panel says "Settings not loaded: line 12". Unknown names and values outside the allowed range count as mistakes, so a typo is noticed. A file that can't be read, or a link that leads nowhere, is treated the same way.
+- **While the keyring is locked** after a restart, the last good settings can't be read yet, because they are stored encrypted. If the file has a mistake, the defaults apply until then.
 - **No secrets and no addresses** belong in the file, so it can be shared. A password setting doesn't exist, and is refused like any unknown name.
 
 ## The `pigeon` command
@@ -114,13 +118,13 @@ archive = ["e"]      # replaces the default keys of this action; [] removes them
 | `account add \| list \| set \| main \| remove` | The same as in the panel | Says so |
 | `calendar add \| list \| on \| off \| main \| remove` | The same as in the panel | Says so |
 | `status` | Versions, connections, problems, and what is waiting to go out: emails, answers to invitations and unsubscribe requests | Says so, and why it stopped if known |
-| `config check \| example` | Tests or prints the file | Works anyway |
+| `config check \| example` | Tests the file and names every mistake, or prints an example | Works anyway |
 | `mail-links on \| off` | Makes pigeon the default for email links, or restores the previous app | Works anyway |
 | `restore` | Goes back to a copy made before an upgrade | Works only then |
 | `uninstall [--everything]` | See below | Works anyway |
 
 - **For scripts:** `--json` on `list`, `status`, `account list` and `calendar list`. Problems go to the error output.
-- **Exit codes:** 0 done, 1 failed, 2 wrong use, 3 not running, 4 needs you, such as a locked keyring or a refused sign-in.
+- **Exit codes:** 0 done, 1 failed, 2 wrong use, 3 not running, 4 needs you, such as a locked keyring or a refused sign-in. A mistake in the settings file is shown by `status` but leaves its code at 0, because pigeon keeps working. `config check` returns 1 for it.
 - **Passwords** are typed without being shown, or read from standard input. Never as an argument, because other programs can see those.
 - **No command sends, archives or deletes mail.**
 
@@ -222,14 +226,15 @@ If the cache is downloaded again, that counts as a first sync. Mail that arrived
 
 ## Notes for the build
 
-- **File:** `pelletier/go-toml` v2 (MIT), with unknown names refused. Watch the folder, not the file, because editors replace files, and follow links. Keep the last accepted settings with the local-only data.
+- **File:** `pelletier/go-toml` v2 (MIT), with unknown names refused. Watch the folder, not the file, because editors replace files, and the folder of every link on the way too. Some changes are never reported, such as on network folders, so also look once a minute. Keep the last accepted settings with the local-only data.
 - **Never edit the user's file from code.** The one Go library found for keeping comments, `creachadair/tomledit`, calls itself unready for production.
 - **Service:** `Type=notify`, `PartOf=`, `After=` and `WantedBy=graphical-session.target`, `Restart=on-failure`, `KillMode=mixed`, so that the panel can save before it is stopped, and `UMask=0077`. The stop time must be longer than the 15 seconds above plus 3 seconds for held changes ([sending](sending.md)), for example 30.
 - **Crash dumps** can contain mail and are saved unencrypted. Set `LimitCORE=0`.
 - **Crash messages:** log the kind of error and the stack, not the error's text, which can quote mail.
 - **Starting other programs:** `systemd-run --user --scope` with a fixed `--description`. Without one, systemd uses the whole command as the description, which would put account names, Message-IDs and links in the journal.
 - **Panel output:** Quickshell keeps its own log in the runtime folder. Don't copy it to the journal, only that the panel stopped and its exit code. The panel must never print mail.
-- **Panel files:** turn off Quickshell's reloading on file changes, which is on by default.
+- **Panel files:** turn off Quickshell's reloading on file changes, which is on by default: start it with `QS_DISABLE_FILE_WATCHER=1`.
+- **Panel crashes:** start Quickshell with `QS_DISABLE_CRASH_HANDLER=1`, so that a crash ends the process and only pigeon restarts it. Otherwise Quickshell restarts itself under the same process number, opens its own crash window and keeps a report in `~/.cache/quickshell/crashes`. Set it in the environment: a `//@ pragma Env` line in the panel's file comes too late ([test](https://github.com/franckKyete/pigeon/issues/33)). It needs Quickshell 0.3.0 or newer.
 - **Keyring entries** are labelled with the account's random number, not its address.
 - **Database copy:** `VACUUM INTO` with the encrypted file system and the same key. The upgrade and its version number go in one transaction.
 - **Starting twice:** hold a lock on a file in the runtime folder. An existing socket proves nothing after a crash.
