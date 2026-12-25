@@ -1,0 +1,3 @@
+Qt 6.12.1
+Quickshell 0.3.2
+Inter 4.001
