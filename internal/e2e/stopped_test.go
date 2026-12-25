@@ -80,6 +80,8 @@ func TestStopsAndAsks(t *testing.T) {
 			c.Running().Stop()
 			c.Start()
 			popup1(t, p, how.title)
+			// The server's log can be a moment late.
+			testkit.Eventually(t, "it tried once more", func() bool { return bad.SignInTries() >= 2*how.tries })
 			if _, fresh := p.Screen(); fresh != 2 || bad.SignInTries() != 2*how.tries {
 				t.Errorf("%d popups, %d tries", fresh, bad.SignInTries())
 			}

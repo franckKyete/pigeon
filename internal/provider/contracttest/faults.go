@@ -23,6 +23,8 @@ func Faults(t *testing.T, s Service) {
 	s.faults(t, []fault{
 		{"mail comes at once", 8, arrivesLive, []weak.Protection{weak.Live}},
 		{"changes elsewhere", 20, changesElsewhere, nil},
+		{"mail without a report", 3, unreported, []weak.Protection{weak.SecondLook}},
+		{"gone while it is read", 20, goneWhileRead, []weak.Protection{weak.StillThere}},
 		{"silent death", 40, silentDeath, []weak.Protection{weak.ReplyLimit, weak.FullCheck}},
 		{"woken after a silent death", 20, wokenAfterSilence, []weak.Protection{weak.WakeUp}},
 		{"cut at each step", 80, cutAtEachStep, []weak.Protection{weak.Again}},
@@ -108,7 +110,8 @@ func (s Service) live(t *testing.T, user string, f func(*testing.T, live) bool) 
 		connections = 2
 	}
 	testkit.Eventually(t, "it waits for mail", func() bool {
-		return faults.Connections() >= connections && faults.Idle(300*time.Millisecond)
+		// Longer than the second look after a check.
+		return faults.Connections() >= connections && faults.Idle(max(clock.Real(6*time.Second), 300*time.Millisecond))
 	})
 	ok := f(t, live{c, account, box, faults})
 	t.Logf("%d connections, caught up: %v", faults.Connections(), ok)
@@ -173,6 +176,56 @@ func wokenAfterSilence(t *testing.T, l live) bool {
 	l.faults.Heal()
 	l.account.Wake()
 	return l.within(t, 40*time.Second)
+}
+
+// unreported is mail that comes between a check and the moment from which the
+// server reports it.
+func unreported(t *testing.T, l live) bool {
+	l.box.Put("INBOX", testkit.Mail{})
+	if !l.within(t, 15*time.Second) {
+		return false
+	}
+	// The answer about its conversation makes pigeon look too. The second look is
+	// still to come.
+	testkit.Eventually(t, "that is over", func() bool { return l.faults.Idle(clock.Real(600 * time.Millisecond)) })
+	l.faults.Lose()
+	l.box.Put("INBOX", testkit.Mail{})
+	return l.within(t, 15*time.Second)
+}
+
+// goneWhileRead deletes and moves mail just before pigeon reads it.
+func goneWhileRead(t *testing.T, l live) bool {
+	l.box.Create("Elsewhere")
+	for _, away := range []func(id string){
+		func(id string) { l.box.Delete("INBOX", id) },
+		func(id string) { l.box.Move("INBOX", id, "Elsewhere") },
+	} {
+		stays, goes := l.box.Put("INBOX", testkit.Mail{}), testkit.Marker("goes")+"@mail.example"
+		if !l.within(t, 40*time.Second) {
+			t.Logf("the first one is missing: %v", l.core.inbox())
+			return false
+		}
+		done := make(chan struct{})
+		l.faults.Before("BODY.PEEK[HEADER.FIELDS", func() { away(goes); close(done) })
+		l.box.Put("INBOX", testkit.Mail{ID: goes})
+		select {
+		case <-done:
+		case <-time.After(clock.Real(40 * time.Second)):
+			t.Error("the mail was never read")
+		}
+		if !l.within(t, 40*time.Second) {
+			t.Logf("want %v, got %v", l.box.State("INBOX"), l.core.inbox())
+			return false
+		}
+		l.core.mu.Lock()
+		phantom := slices.Contains(l.core.arrived, "")
+		l.core.mu.Unlock()
+		if _, ok := l.core.find(stays); !ok || phantom {
+			t.Logf("phantom: %v", phantom)
+			return false
+		}
+	}
+	return true
 }
 
 func cutAtEachStep(t *testing.T, l live) bool {
