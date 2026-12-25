@@ -288,6 +288,17 @@ const (
 	Spam    Role = "spam"
 )
 
+// Suspicion says why a link asks before it is opened.
+type Suspicion int
+
+const (
+	NotSuspicious  Suspicion = iota
+	LooksElsewhere           // its text is the address of another site
+	HasUserName              // the address contains a user name
+	BareNumber               // the site is a number instead of a name
+	MixedAlphabets           // the site's name mixes alphabets
+)
+
 type LeaveWay int
 
 const (
@@ -312,11 +323,21 @@ type (
 		Role Role // empty for ordinary folders
 	}
 	Body struct {
-		Text        string   // plain text. A service that also wants a formatted copy makes it from this
-		Blocks      []Block  // the same text with its formatting; empty when it has none
-		Links       []string // addresses for Span.Link, untrusted: the panel never gets them as markup
+		Text        string  // plain text. A service that also wants a formatted copy makes it from this
+		Blocks      []Block // the same text with its formatting; empty when it has none
+		Links       []Link  // where Span.Link and Picture.Link lead
 		Attachments []Attachment
 		Calendar    []byte // the calendar part of an invitation or answer; empty for other messages
+		Unreadable  bool   // there is a text, but none of it can be shown
+		Converter   int    // version of what made the blocks; 0 if nothing did
+	}
+	// Link is where a link leads. Everything in it is untrusted: the panel never
+	// gets it as markup.
+	Link struct {
+		URL        string // the address as the sender wrote it, only http, https and mailto
+		Site       string // the site it leads to, in its technical form (xn--...)
+		Suspicious Suspicion
+		Named      string // with LooksElsewhere: the site that the link's text names
 	}
 	Outgoing struct {
 		// Global is chosen by the core when the user presses send, and stored before
@@ -363,6 +384,7 @@ type (
 		Spans   []Span
 		Rows    [][]Cell // Table only; the first row may be a header
 		Header  bool     // Table only
+		Folded  bool     // part of the quoted text at the end, which the panel folds
 		Picture *Picture // PictureBlock only
 	}
 	Span struct {
