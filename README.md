@@ -4,11 +4,30 @@ A small message daemon for Linux desktops. It sits in the tray, tells you when n
 
 Email comes first. Slack and other messaging apps are planned.
 
-**Status: being built.** Nothing here is ready for daily use yet. See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, [docs/spec](docs/spec) for the rules of each area, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
+**Status: being built.** The first milestone can be tried: new mail from Gmail and other IMAP servers in a tray icon, in popups and on the command line. It only reads and never changes your mailbox. There is no panel yet, and nothing is ready for daily use. See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, [docs/spec](docs/spec) for the rules of each area, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
+
+## Trying it
+
+You need Go 1.27, a keyring that runs and is unlocked, such as gnome-keyring, KWallet or KeePassXC, and a notification service. There is no installer yet, so pigeon runs from its folder.
+
+1. `make build`
+2. `bin/pigeond` in one terminal. It keeps running and prints its log, which never contains mail or addresses.
+3. `bin/pigeon account add` in another. For Gmail the password is an [app password](https://myaccount.google.com/apppasswords), not that of your Google account.
+4. `bin/pigeon status`, until it says "Connected", and `bin/pigeon list`
+
+| Command | Does |
+|---|---|
+| `pigeon list --unread` | Prints the conversations in the inbox |
+| `pigeon pause 1h`, `pigeon resume` | Keeps popups back. The number goes on counting |
+| `pigeon status --trace 10m` | Logs every step for ten minutes, without mail or addresses |
+| `pigeon config example` | Prints a settings file with quiet hours and how long mail is stored |
+| `pigeon account remove NAME` | Forgets an account and its mail on this computer |
+
+A left click on the tray icon sets the number to zero. Its menu has the pauses and "Quit".
 
 ## The number in Waybar
 
-The tray icon shows how many messages arrived since you last clicked it. Waybar can show the same number, without a tray:
+The tray icon shows how many messages arrived since you last clicked it. Waybar can show the same number, without a tray. Until there is an installer, write the full path to `bin/pigeon`:
 
 ```jsonc
 "custom/pigeon": {
@@ -22,6 +41,8 @@ The tray icon shows how many messages arrived since you last clicked it. Waybar 
 
 ```css
 #custom-pigeon.offline { opacity: 0.5; }
+#custom-pigeon.silent { font-style: italic; }
+#custom-pigeon.needs_you { color: #e9b44c; }
 ```
 
 ## Building and testing
