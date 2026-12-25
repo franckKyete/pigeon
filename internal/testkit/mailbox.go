@@ -3,6 +3,7 @@
 package testkit
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -36,6 +37,7 @@ type Mail struct {
 	Date       time.Time
 	Read       bool
 	Header     string // more header lines, each ending in \r\n
+	Body       string // a line of its text, "Hello" and a marker word without it
 }
 
 // Mailbox signs in to a mailbox, which is created with the first use.
@@ -97,7 +99,7 @@ func (m *Mailbox) Put(folder string, mail Mail) string {
 	if n := len(mail.References); n > 0 {
 		fmt.Fprintf(&b, "References: <%s>\r\nIn-Reply-To: <%s>\r\n", strings.Join(mail.References, "> <"), mail.References[n-1])
 	}
-	b.WriteString(mail.Header + "\r\nHello " + Marker("text") + "\r\n")
+	b.WriteString(mail.Header + "\r\n" + cmp.Or(mail.Body, "Hello "+Marker("text")) + "\r\n")
 	options := &imap.AppendOptions{Time: mail.Date}
 	if mail.Read {
 		options.Flags = []imap.Flag{imap.FlagSeen}

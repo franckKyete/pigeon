@@ -45,6 +45,18 @@ func TestContract(t *testing.T) {
 	contracttest.Run(t, s)
 	t.Run("Threads", func(t *testing.T) { contracttest.Threads(t, s, g) })
 	t.Run("StopsOnEither", func(t *testing.T) { contracttest.StopsOnEither(t, s, g) })
+	t.Run("a refused password is sent once", func(t *testing.T) {
+		defer g.Refuse("")
+		before := g.Refused()
+		contracttest.RefusedOnce(t, s, "once", s.Settings("once"),
+			func() {
+				// Only once both connections that sync are signed in.
+				testkit.Eventually(t, "its thread is asked for", func() bool { open, _ := g.Second(); return open == 1 })
+				g.Refuse("[AUTHENTICATIONFAILED] Invalid credentials (Failure)")
+			},
+			func() int { return g.Refused() - before })
+	})
+	t.Run("too many connections", func(t *testing.T) { contracttest.TooMany(t, s, g) })
 	if faults != nil {
 		t.Run("Faults", func(t *testing.T) { faults(t, cert, g) })
 	}

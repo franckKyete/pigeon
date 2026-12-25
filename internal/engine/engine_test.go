@@ -53,6 +53,7 @@ func (k *memory) Delete(_ context.Context, name string) error {
 type pretend struct {
 	provider.Provider
 	sync func(ctx context.Context, password string, sink provider.Sink) error
+	body func(provider.MessageID) (provider.Body, error)
 
 	mu     sync.Mutex
 	starts []string
@@ -84,6 +85,13 @@ func (a *pretendAccount) Sync(ctx context.Context, _ provider.Position, sink pro
 	return a.p.sync(ctx, a.password, sink)
 }
 
+func (a *pretendAccount) Body(_ context.Context, m provider.MessageID) (provider.Body, error) {
+	if a.p.body == nil {
+		return provider.Body{}, provider.ErrNotSupported
+	}
+	return a.p.body(m)
+}
+
 func start(t *testing.T, p *pretend) (*Engine, accounts.Account) {
 	t.Helper()
 	dir := t.TempDir()
@@ -101,7 +109,7 @@ func start(t *testing.T, p *pretend) (*Engine, accounts.Account) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := New(m, c, func() time.Duration { return time.Hour })
+	e := New(m, c, func() time.Duration { return time.Hour }, func() int64 { return 1 << 30 })
 	ctx, stop := context.WithCancel(context.Background())
 	ended := make(chan struct{})
 	go func() { e.Run(ctx); close(ended) }()
@@ -201,7 +209,7 @@ func TestStorageErrorIsShown(t *testing.T) {
 
 // Between waking up and noticing it, what is known of the mail is already old.
 func TestCatchesUpFromTheFirstMoment(t *testing.T) {
-	e := New(nil, nil, nil)
+	e := New(nil, nil, nil, nil)
 	e.listed = true
 	if e.CatchingUp() {
 		t.Error("it catches up without a reason")

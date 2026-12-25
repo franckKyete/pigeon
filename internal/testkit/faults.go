@@ -271,3 +271,10 @@ func (f *Faults) Connections() int {
 	defer f.mu.Unlock()
 	return f.counter
 }
+
+// Open is how many connections are open now.
+func (f *Faults) Open() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.all)
+}

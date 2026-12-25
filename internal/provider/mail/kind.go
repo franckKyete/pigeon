@@ -66,19 +66,25 @@ type threadSession struct {
 	stop    func() bool
 }
 
-func openThreads(ctx context.Context, a account) (*threadSession, error) {
+func openThreads(ctx context.Context, a account, g *gate) (*threadSession, error) {
 	conn, err := dial(ctx, a)
 	if err != nil {
 		return nil, err
 	}
 	s := &threadSession{conn: conn, stop: context.AfterFunc(ctx, func() { conn.Close() })}
-	err = conn.await(signInTime, func() (err error) {
-		s.threads, err = a.kind.Threads(&guard{Conn: conn}, a.user, a.password)
-		return err
+	err = g.signIn(ctx, func() error {
+		err := conn.await(signInTime, func() (err error) {
+			s.threads, err = a.kind.Threads(&guard{Conn: conn}, a.user, a.password)
+			return err
+		})
+		if err != nil {
+			return imapProblem(a, err)
+		}
+		return nil
 	})
 	if err != nil {
 		s.close()
-		return nil, imapProblem(a, err)
+		return nil, err
 	}
 	return s, nil
 }

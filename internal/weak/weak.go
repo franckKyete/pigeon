@@ -18,4 +18,6 @@ const (
 	CatchUp     Protection = "popups wait until all accounts are back"
 	Together    Protection = "mail and position are stored together"
 	KnownBefore Protection = "an email is recognised when it comes back"
+	OneSignIn   Protection = "a refused password is sent only once"
+	WholeText   Protection = "an empty answer isn't taken for an empty email"
 )

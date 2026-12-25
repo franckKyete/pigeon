@@ -32,14 +32,16 @@ type Engine struct {
 	accounts *accounts.Manager
 	cache    *cache.Cache
 	maxAge   func() time.Duration
+	maxSize  func() int64
 
 	woken  signal.Signal
 	mu     sync.Mutex
 	states map[accounts.ID]State
-	since  time.Time                   // when pigeon started or the computer woke up
-	late   map[accounts.ID]*time.Timer // until an account has been offline for long
-	slept  time.Duration               // how long the computer had slept in all by then
-	listed bool                        // all accounts have been started once
+	open   map[accounts.ID]provider.Account // those that are syncing
+	since  time.Time                        // when pigeon started or the computer woke up
+	late   map[accounts.ID]*time.Timer      // until an account has been offline for long
+	slept  time.Duration                    // how long the computer had slept in all by then
+	listed bool                             // all accounts have been started once
 	// behind are the accounts that haven't caught up since then. While the value
 	// is true, even their old connection hasn't been dropped yet.
 	behind map[accounts.ID]bool
@@ -103,9 +105,9 @@ func (s State) NeedsYou() bool {
 }
 
 // New returns an engine that hasn't started. maxAge is how long mail outside the
-// inbox is kept.
-func New(m *accounts.Manager, c *cache.Cache, maxAge func() time.Duration) *Engine {
-	return &Engine{accounts: m, cache: c, maxAge: maxAge, states: map[accounts.ID]State{}, late: map[accounts.ID]*time.Timer{}, since: clock.Now(), slept: clock.Slept(), behind: map[accounts.ID]bool{}}
+// inbox is kept, and texts in general. maxSize is how many bytes of text are kept.
+func New(m *accounts.Manager, c *cache.Cache, maxAge func() time.Duration, maxSize func() int64) *Engine {
+	return &Engine{accounts: m, cache: c, maxAge: maxAge, maxSize: maxSize, open: map[accounts.ID]provider.Account{}, states: map[accounts.ID]State{}, late: map[accounts.ID]*time.Timer{}, since: clock.Now(), slept: clock.Slept(), behind: map[accounts.ID]bool{}}
 }
 
 // States returns the state of every account that runs.
@@ -132,6 +134,9 @@ func (e *Engine) Run(ctx context.Context) {
 	changed, stop := signal.Listen(&e.accounts.Changed)
 	defer stop()
 	e.lookLater()
+	if err := e.cache.Unask(ctx); err != nil && ctx.Err() == nil {
+		logs.Warn("old texts stay for now", logs.Err(err))
+	}
 	all := map[accounts.ID]running{}
 	defer func() {
 		for _, r := range all {
@@ -249,6 +254,21 @@ func (e *Engine) sync(ctx context.Context, a accounts.Account) error {
 			}
 		}
 	})
+	e.mu.Lock()
+	e.open[a.ID] = open
+	e.mu.Unlock()
+	fetched := make(chan struct{})
+	logs.Go(func() {
+		defer close(fetched)
+		e.fetchTexts(ctx, a.ID, open)
+	})
+	defer func() {
+		e.mu.Lock()
+		delete(e.open, a.ID)
+		e.mu.Unlock()
+		cancel()
+		<-fetched // before the data is closed
+	}()
 	return open.Sync(ctx, from, &sink{e, a})
 }
 

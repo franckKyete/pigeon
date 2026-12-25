@@ -44,6 +44,9 @@ type Account struct {
 	provider.Unsupported
 	settings account
 	woken    signal.Signal
+	gate     *gate
+	extra    *extra
+	places   places
 }
 
 // Open prepares an account. It connects once Sync runs.
@@ -52,22 +55,31 @@ func Open(s provider.Settings, kind Kind) (*Account, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Account{settings: a}, nil
+	return &Account{settings: a, gate: newGate(), extra: newExtra()}, nil
 }
 
 // Wake drops the connections and opens new ones at once.
-func (a *Account) Wake() { a.woken.Send() }
+func (a *Account) Wake() {
+	a.extra.woken()
+	a.woken.Send()
+}
 
 // Sync keeps the core up to date until ctx ends, or until the server refuses the
 // sign-in.
 func (a *Account) Sync(ctx context.Context, from provider.Position, sink provider.Sink) error {
 	pos := readPosition(from)
+	a.gate.reset()
+	// A refusal on any connection ends both.
+	both, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	a.extra.start(both, cancel)
+	defer a.extra.stop()
 	if a.settings.kind.Threads == nil {
-		return a.keep(ctx, sink.Status, func(ctx context.Context, signedIn *time.Time) error {
+		err := a.keep(both, sink.Status, func(ctx context.Context, signedIn *time.Time) error {
 			return a.stay(ctx, &pos, sink, nil, signedIn)
 		})
+		return a.ended(ctx, both, sink, err)
 	}
-	both, cancel := context.WithCancelCause(ctx)
 	var s sorting
 	second := make(chan struct{})
 	logs.Go(func() {
@@ -87,7 +99,11 @@ func (a *Account) Sync(ctx context.Context, from provider.Position, sink provide
 	})
 	cancel(nil)
 	<-second
-	// A refusal on either connection stops the account.
+	return a.ended(ctx, both, sink, err)
+}
+
+// ended is how Sync ends. A refusal on any connection stops the account.
+func (a *Account) ended(ctx, both context.Context, sink provider.Sink, err error) error {
 	if cause := context.Cause(both); ctx.Err() == nil && errors.Is(cause, provider.ErrSignIn) {
 		sink.Status(provider.SignInRefused, cause)
 		return cause
@@ -223,7 +239,7 @@ func (r *retries) next() time.Duration {
 // no conversations of its own.
 func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s *sorting, signedIn *time.Time) error {
 	reported := make(chan struct{}, 1)
-	c, err := openSession(ctx, a.settings, listening(reported))
+	c, err := openSession(ctx, a.settings, a.gate, listening(reported))
 	if err != nil {
 		return err
 	}
@@ -236,8 +252,11 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 	if err != nil {
 		return &storeError{err}
 	}
+	a.places.load(stored)
+	a.extra.up()
+	defer a.extra.down()
 
-	y := &syncer{session: c, sink: sink, index: newIndex(stored), pos: *pos, allIsArchive: a.settings.kind.AllIsArchive, empty: map[spot]bool{}}
+	y := &syncer{places: &a.places, session: c, sink: sink, index: newIndex(stored), pos: *pos, allIsArchive: a.settings.kind.AllIsArchive, empty: map[spot]bool{}}
 	full := clock.After(checkEvery)
 	again := true
 	for all := true; ; {
@@ -375,10 +394,6 @@ func (a *Account) OpenFolder(context.Context, provider.FolderID, provider.Cursor
 
 func (a *Account) Complete(context.Context, provider.ConversationKey) ([]provider.Message, error) {
 	return nil, provider.ErrNotSupported
-}
-
-func (a *Account) Body(context.Context, provider.MessageID) (provider.Body, error) {
-	return provider.Body{}, provider.ErrNotSupported
 }
 
 func (a *Account) Attachment(context.Context, provider.MessageID, string) (io.ReadCloser, error) {

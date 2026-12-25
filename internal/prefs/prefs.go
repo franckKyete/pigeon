@@ -11,6 +11,8 @@ import "time"
 type Prefs struct {
 	// MaxAge is how long stored mail is kept.
 	MaxAge time.Duration
+	// MaxSize is how many bytes of stored text are kept at most.
+	MaxSize int64
 	// QuietHours has one span for each time.Weekday.
 	QuietHours [7]Span
 }

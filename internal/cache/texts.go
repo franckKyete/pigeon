@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package cache
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/franckKyete/pigeon/internal/crashstep"
+	"github.com/franckKyete/pigeon/internal/provider"
+	"github.com/franckKyete/pigeon/internal/text"
+)
+
+// Limits say which texts are kept. The headers aren't affected.
+type Limits struct {
+	Since time.Time // the age limit: older texts are only kept when asked for
+	Size  int64     // of all texts together, in bytes
+}
+
+// PutText stores the text of a message. asked says that someone asked for it, so
+// that it is kept until the next start even if it is old. If the message is gone,
+// nothing happens. full says that texts had to go to make room, so that what
+// Wanted returned before may not be wanted any more.
+func (c *Cache) PutText(ctx context.Context, account int64, id provider.MessageID, body provider.Body, asked bool, l Limits) (full bool, err error) {
+	crashstep.At(crashstep.TextFetched)
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var number int64
+	err = tx.QueryRowContext(ctx, `SELECT number FROM messages WHERE account = ? AND id = ?`, account, id).Scan(&number)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := putText(ctx, tx, number, body, asked); err != nil {
+		return false, err
+	}
+	if full, err = evict(ctx, tx, l.Size); err != nil {
+		return false, err
+	}
+	crashstep.At(crashstep.TextHalf)
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	crashstep.At(crashstep.TextStored)
+	return full, nil
+}
+
+func putText(ctx context.Context, tx *sql.Tx, number int64, body provider.Body, asked bool) error {
+	plain := body.Text
+	body.Text = ""
+	// What a sender calls a file is only ever text.
+	body.Attachments = slices.Clone(body.Attachments)
+	for i := range body.Attachments {
+		body.Attachments[i].Name = text.Line(body.Attachments[i].Name)
+		body.Attachments[i].Type = text.Line(body.Attachments[i].Type)
+	}
+	rest, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO texts VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (message) DO UPDATE SET converter = excluded.converter, size = excluded.size,
+			asked = max(asked, excluded.asked), plain = excluded.plain, body = excluded.body`,
+		number, body.Converter, len(plain)+len(rest), asked, plain, string(rest))
+	return err
+}
+
+// Text returns the stored text of a message, and whether there is one.
+func (c *Cache) Text(ctx context.Context, account int64, id provider.MessageID) (body provider.Body, stored bool, err error) {
+	var plain string
+	var rest []byte
+	err = c.db.QueryRowContext(ctx, `SELECT t.plain, t.body FROM messages m JOIN texts t ON t.message = m.number
+		WHERE m.account = ? AND m.id = ?`, account, id).Scan(&plain, &rest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return body, false, nil
+	}
+	if err != nil {
+		return body, false, err
+	}
+	err = json.Unmarshal(rest, &body)
+	body.Text = plain
+	return body, err == nil, err
+}
+
+// Wanted returns messages of the inbox and of sent mail whose text should be
+// stored and isn't, the newest first. converter is the version that stored texts
+// should have been made with. It leaves out those in skip, and returns at most n.
+func (c *Cache) Wanted(ctx context.Context, account int64, converter int, l Limits, skip map[provider.MessageID]bool, n int) ([]provider.MessageID, error) {
+	full, err := floor(ctx, c.db, l.Size)
+	if err != nil {
+		return nil, err
+	}
+	found, err := collect(ctx, c.db, func(rows *sql.Rows) (id provider.MessageID, err error) {
+		return id, rows.Scan(&id)
+	}, `SELECT m.id FROM messages m LEFT JOIN texts t ON t.message = m.number
+		WHERE m.account = ?1 AND m.number >= ?2 AND (t.message IS NULL OR t.converter NOT IN (0, ?3))
+			AND (m.inbox OR EXISTS (SELECT 1 FROM places p JOIN folders f ON f.account = m.account AND f.id = p.folder
+				WHERE p.message = m.number AND f.role IN (?4, ?5)))
+		ORDER BY m.number DESC LIMIT ?6`,
+		account, max(firstNumber(l.Since), full+1), converter, provider.Inbox, provider.Sent, n+len(skip))
+	if err != nil {
+		return nil, err
+	}
+	var all []provider.MessageID
+	for _, id := range found {
+		if !skip[id] && len(all) < n {
+			all = append(all, id)
+		}
+	}
+	return all, nil
+}
+
+// The facts about the size limit: the number of the newest message whose text had
+// to go for it, so that it isn't fetched again and again, and the limit then.
+const (
+	floorFact = "texts floor"
+	limitFact = "texts limit"
+)
+
+// floor is the number up to which there is no room for texts, or -1, as 0 is the
+// number of a message without a date. A higher limit makes room again.
+func floor(ctx context.Context, q rower, size int64) (floor int64, err error) {
+	var limit int64
+	err = q.QueryRowContext(ctx, `SELECT f.value, l.value FROM facts f, facts l WHERE f.name = ? AND l.name = ?`, floorFact, limitFact).
+		Scan(&floor, &limit)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && size > limit {
+		return -1, nil
+	}
+	return floor, err
+}
+
+type rower interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// evict removes the oldest texts until the rest fits into the limit, and says
+// whether it had to.
+func evict(ctx context.Context, tx *sql.Tx, size int64) (bool, error) {
+	var total int64
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(sum(size), 0) FROM texts`).Scan(&total); err != nil {
+		return false, err
+	}
+	if total <= size {
+		return false, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT message, size FROM texts ORDER BY message`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var last int64
+	for total > size && rows.Next() {
+		var one int64
+		if err := rows.Scan(&last, &one); err != nil {
+			return false, err
+		}
+		total -= one
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM texts WHERE message <= ?`, last); err != nil {
+		return false, err
+	}
+	// It never comes down by itself: an old text that someone asked for doesn't
+	// make room for those between it and the newer ones.
+	before, err := floor(ctx, tx, size)
+	if err != nil {
+		return false, err
+	}
+	for name, value := range map[string]int64{floorFact: max(before, last), limitFact: size} {
+		_, err := tx.ExecContext(ctx, `INSERT INTO facts VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value`,
+			name, strconv.FormatInt(value, 10))
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// Prune removes the texts that are past the limits.
+func (c *Cache) Prune(ctx context.Context, l Limits) error {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM texts WHERE message < ? AND asked = 0`, firstNumber(l.Since)); err != nil {
+		return err
+	}
+	if _, err := evict(ctx, tx, l.Size); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Unask is called when pigeon starts: what was asked for before is as old as it
+// is.
+func (c *Cache) Unask(ctx context.Context) error {
+	_, err := c.db.ExecContext(ctx, `UPDATE texts SET asked = 0 WHERE asked = 1`)
+	return err
+}

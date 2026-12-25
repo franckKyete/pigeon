@@ -21,19 +21,26 @@ type session struct {
 	conn   *patient
 	caps   imap.CapSet
 	stop   func() bool // no longer close the connection when the context ends
+
+	// The folder that the extra connection has open.
+	folder   provider.FolderID
+	validity uint32
 }
 
-// openSession connects and signs in. The connection closes when ctx ends.
-func openSession(ctx context.Context, a account, options *imapclient.Options) (*session, error) {
+// openSession connects and signs in, once the gate lets it. The connection closes
+// when ctx ends.
+func openSession(ctx context.Context, a account, g *gate, options *imapclient.Options) (*session, error) {
 	conn, err := dial(ctx, a)
 	if err != nil {
 		return nil, err
 	}
 	s := &session{conn: conn}
 	s.stop = context.AfterFunc(ctx, func() { conn.Close() })
-	err = s.conn.await(signInTime, func() (err error) {
-		s.client, err = signInReceiving(s.conn, a, options)
-		return err
+	err = g.signIn(ctx, func() error {
+		return s.conn.await(signInTime, func() (err error) {
+			s.client, err = signInReceiving(s.conn, a, options)
+			return err
+		})
 	})
 	if err != nil {
 		s.close()

@@ -22,6 +22,8 @@
 - Go's timers stop during sleep, so they can't be relied on, including the library's 28-minute IDLE timer. Comparing the real clock with them detects a sleep, and works without D-Bus.
 - After a real sleep of 5.5 minutes, a new connection worked 7.7 seconds after waking.
 - The first sync of an account announces nothing.
+- **The extra connection for fetching** is opened only while the one for mail is signed in, is closed after 3 idle minutes and on wake, and takes one request after the other. All connections of an account share one gate for signing in: once a password is refused, none sends it again.
+- **A text is two questions:** the message's structure, then the parts to read. Both also ask for a header line, because a server answers about a message that is just being deleted with empty texts and no error.
 
 ## Gmail's own features
 
@@ -149,6 +151,10 @@ Folders are recognised by the server's marks before their names, because names a
 
 ### Notes for the build
 
+- **Message numbers** are the date in seconds, shifted by 22 bits, plus a counter within the second.
+- **Texts in advance** are fetched by the core, newest first, one at a time. What had to go for the size limit isn't fetched again until the limit is raised.
+- **The size limit** counts the stored text and its blocks, not the headers.
+- **An upgrade that renumbers** downloads the mail again. It keeps what has arrived in the inbox, so nothing old counts as new, and marks stay.
 - Keep the cache and the local-only data in separate files, so the cache can be deleted safely.
 - `state.db` holds the local-only data and `cache.db` the cache. A file that the key doesn't open is renamed to `….unreadable-` with the date and time.
 - A key counts as lost only if every part of the keyring is open and has no such entry.

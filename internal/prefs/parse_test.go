@@ -21,7 +21,7 @@ func TestExampleHasTheDefaults(t *testing.T) {
 	if empty, _ := Parse(nil); !reflect.DeepEqual(empty, Default()) {
 		t.Errorf("an empty file gives %+v", empty)
 	}
-	if want := (Prefs{MaxAge: 90 * 24 * time.Hour}); !reflect.DeepEqual(p, want) {
+	if want := (Prefs{MaxAge: 90 * 24 * time.Hour, MaxSize: 500_000_000}); !reflect.DeepEqual(p, want) {
 		t.Errorf("the defaults are %+v, the spec says %+v", p, want)
 	}
 	for _, s := range settings {
@@ -38,6 +38,8 @@ func TestParse(t *testing.T) {
 		"storage.max_age = '3650d' # a comment\r\n":    func(p *Prefs) { p.MaxAge = 3650 * day },
 		"storage = { max_age = \"30d\" }":              func(p *Prefs) { p.MaxAge = 30 * day },
 		"\ufeffstorage.max_age = \"30d\"":              func(p *Prefs) { p.MaxAge = 30 * day },
+		"[storage]\nmax_size = \"2GB\"":                func(p *Prefs) { p.MaxSize = 2_000_000_000 },
+		"[storage]\nmax_size = \"50MB\"":               func(p *Prefs) { p.MaxSize = 50_000_000 },
 		"[storage]\n[quiet_hours]":                     func(p *Prefs) {},
 		"[quiet_hours]\nmonday = \"22:00-07:00\"":      func(p *Prefs) { p.QuietHours[time.Monday] = Span{22 * 60, 7 * 60} },
 		"[quiet_hours]\nsunday = \"00:00-24:00\"":      func(p *Prefs) { p.QuietHours[time.Sunday] = Span{0, 24 * 60} },

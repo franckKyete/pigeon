@@ -111,7 +111,7 @@ func TestGuardOnARealServer(t *testing.T) {
 		"expunge": func(c *imapclient.Client) error { return c.Expunge().Close() },
 		"create":  func(c *imapclient.Client) error { return c.Create("new", nil).Wait() },
 	} {
-		s, err := openSession(t.Context(), a, nil)
+		s, err := openSession(t.Context(), a, newGate(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

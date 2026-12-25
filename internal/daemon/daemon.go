@@ -52,6 +52,10 @@ func Run(ctx context.Context, p paths.Paths) error {
 		now, _ := d.prefs.get()
 		return now.MaxAge
 	}
+	d.data.maxSize = func() int64 {
+		now, _ := d.prefs.get()
+		return now.MaxSize
+	}
 	d.data.quietHours = func() [7]prefs.Span {
 		now, _ := d.prefs.get()
 		return now.QuietHours
