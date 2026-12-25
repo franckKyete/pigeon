@@ -44,17 +44,33 @@ func (a *Account) Body(ctx context.Context, m provider.MessageID) (body provider
 	err = a.use(ctx, func(s *session) error {
 		for _, at := range a.places.spots(m) {
 			body, err = s.body(at)
+			if err != nil && s.conn.broken() {
+				// A server that hangs or ends the connection at one message, again
+				// and again, must not keep the others from being fetched.
+				if a.extra.lost[m]++; a.extra.lost[m] >= maxLost {
+					return errTooMuchTrouble
+				}
+			}
 			if !errors.Is(err, errNotThere) {
 				return err
 			}
 		}
 		return errNotThere
 	})
+	if errors.Is(err, errTooMuchTrouble) {
+		return provider.Body{}, &provider.Failure{Err: errFailed, Text: "This couldn't be fetched from the server"}
+	}
 	if err != nil {
 		return provider.Body{}, err
 	}
 	return body, nil
 }
+
+// maxLost is how often a connection may be lost over one message before it is
+// left alone for a while.
+const maxLost = 3
+
+var errTooMuchTrouble = logs.Known(errors.New("the connection is lost again and again"))
 
 // reopen opens a folder, unless it is open already. fresh says that it did. A
 // server may not tell about mail that came since a folder was opened, so it is
@@ -145,10 +161,7 @@ func readParts(answer *imapclient.FetchMessageData) (r reply, uid imap.UID, err 
 		case imapclient.FetchItemDataBodySection:
 			text := []byte{}
 			if item.Literal != nil {
-				text, err = io.ReadAll(item.Literal)
-				if err == nil && int64(len(text)) < item.Literal.Size() {
-					err = io.ErrUnexpectedEOF
-				}
+				text, err = readLiteral(item.Literal)
 				if err != nil {
 					return r, uid, err
 				}

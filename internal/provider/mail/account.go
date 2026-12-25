@@ -239,7 +239,7 @@ func (r *retries) next() time.Duration {
 // no conversations of its own.
 func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s *sorting, signedIn *time.Time) error {
 	reported := make(chan struct{}, 1)
-	c, err := openSession(ctx, a.settings, a.gate, listening(reported))
+	c, err := openSession(ctx, a.settings, a.gate, listening(reported), nil)
 	if err != nil {
 		return err
 	}

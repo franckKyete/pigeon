@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/franckKyete/pigeon/internal/testkit"
 	"github.com/franckKyete/pigeon/internal/tray"
@@ -28,6 +29,8 @@ func TestUpgradeFromMilestone1(t *testing.T) {
 	one.Put("INBOX", testkit.Mail{Subject: subject("old"), Body: testkit.Marker("oldtext")})
 	one.Put("Sent", testkit.Mail{Subject: subject("sent"), Read: true})
 	two.Put("INBOX", testkit.Mail{Subject: subject("other")})
+	// Too old for its text under the preference below, not under the default.
+	one.Put("INBOX", testkit.Mail{Subject: subject("aged"), Read: true, Date: time.Now().AddDate(0, 0, -40)})
 	p, bar := testkit.StartPopups(t, c.BusAddr), testkit.StartTray(t, c.BusAddr)
 	if err := os.MkdirAll(c.Paths.Config, 0o700); err != nil {
 		t.Fatal(err)
@@ -65,7 +68,7 @@ func TestUpgradeFromMilestone1(t *testing.T) {
 	c.Programs = current
 	d := c.Start()
 	ready(t, c)
-	testkit.Eventually(t, "the mail is back", func() bool { return len(listInbox(t, c)) == 6 })
+	testkit.Eventually(t, "the mail is back", func() bool { return len(listInbox(t, c)) == 7 })
 	if got := subjects(listInbox(t, c)); !slices.Contains(got, subject("between")) || slices.Contains(got, subject("deleted")) {
 		t.Errorf("the inbox has %v", got)
 	}
@@ -89,6 +92,10 @@ func TestUpgradeFromMilestone1(t *testing.T) {
 	texts := storedTexts(t, c)
 	if !strings.Contains(texts[subject("old")], testkit.Marker("oldtext")) || len(texts) != 7 {
 		t.Errorf("%d texts are stored", len(texts))
+	}
+	// The preferences file is still read.
+	if _, ok := texts[subject("aged")]; ok {
+		t.Error("the text of an email older than max_age is stored")
 	}
 	if n := arrivals(t, c); n != 4 {
 		t.Errorf("%d emails count as arrived", n)

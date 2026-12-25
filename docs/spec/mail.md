@@ -22,7 +22,8 @@
 - Go's timers stop during sleep, so they can't be relied on, including the library's 28-minute IDLE timer. Comparing the real clock with them detects a sleep, and works without D-Bus.
 - After a real sleep of 5.5 minutes, a new connection worked 7.7 seconds after waking.
 - The first sync of an account announces nothing.
-- **The extra connection for fetching** is opened only while the one for mail is signed in, is closed after 3 idle minutes and on wake, and takes one request after the other. All connections of an account share one gate for signing in: once a password is refused, none sends it again.
+- **The extra connection for fetching** is opened only while the one for mail is signed in, is closed after 3 idle minutes and on wake, and takes one request after the other. All connections of an account share one gate for signing in: once a password is refused, none sends it again. The connections that sync go first: they end another one's sign-in, after at most 5 seconds if its password is already out.
+- **A lost connection** while fetching counts as offline, not against the message, until it happens 3 times over the same one. Answers are bounded before the library reads them (500 levels, 32 MB besides literals), because a deeply nested structure would overflow the stack and end the daemon.
 - **A text is two questions:** the message's structure, then the parts to read. Both also ask for a header line, because a server answers about a message that is just being deleted with empty texts and no error.
 
 ## Gmail's own features

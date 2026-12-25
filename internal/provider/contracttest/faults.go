@@ -34,6 +34,8 @@ func Faults(t *testing.T, s Service) {
 		{"refused for a while", 20, refusedForAWhile, []weak.Protection{weak.Again}},
 		{"slow server", 20, slowServer, nil},
 		{"mail while a text loads", 1, mailWhileATextLoads, nil},
+		{"mail while the connection for texts signs in", 1, mailWhileTextsSignIn, nil},
+		{"connection for texts lost", 20, textConnectionLost, nil},
 		{"gone while its text is read", 8, goneWhileItsTextIsRead, []weak.Protection{weak.WholeText}},
 		{"idle connection for texts", 60, idleTextsClose, nil},
 		{"text over a silent connection", 8, textAfterSilence, []weak.Protection{weak.ReplyLimit}},
@@ -346,6 +348,75 @@ func mailWhileATextLoads(t *testing.T, l live) bool {
 		t.Error(err)
 	}
 	return ok
+}
+
+// mailWhileTextsSignIn gets no answer to the sign-in of the connection for
+// texts, and then loses the one that syncs. New mail doesn't wait for the other.
+func mailWhileTextsSignIn(t *testing.T, l live) bool {
+	id := l.box.Put("INBOX", testkit.Mail{})
+	if !l.within(t, 10*time.Second) {
+		return false
+	}
+	m, _ := l.core.find(id)
+	asked, release := make(chan struct{}), make(chan struct{})
+	l.faults.Before("AUTHENTICATE", func() {
+		close(asked)
+		<-release
+	})
+	got := make(chan error, 1)
+	go func() {
+		_, err := l.account.Body(t.Context(), m.ID)
+		got <- err
+	}()
+	<-asked
+	l.faults.CutOldest()
+	l.box.Put("INBOX", testkit.Mail{})
+	ok := l.within(t, 10*time.Second)
+	close(release)
+	if err := <-got; err != nil && !errors.Is(err, provider.ErrOffline) {
+		t.Error(err)
+	}
+	testkit.Eventually(t, "the text comes after all", func() bool {
+		_, err := l.account.Body(t.Context(), m.ID)
+		return err == nil
+	})
+	return ok
+}
+
+// textConnectionLost cuts the connection for texts in the middle of its first
+// question. That is no fault of the message.
+func textConnectionLost(t *testing.T, l live) bool {
+	id := l.box.Put("INBOX", testkit.Mail{})
+	if !l.within(t, 40*time.Second) {
+		return false
+	}
+	m, _ := l.core.find(id)
+	l.faults.CutAt("BODY.PEEK")
+	if _, err := l.account.Body(t.Context(), m.ID); !errors.Is(err, provider.ErrOffline) {
+		t.Errorf("a lost connection gives %v", err)
+	}
+	// But one message that ends the connection every time is left alone, so that
+	// the others aren't kept waiting for it.
+	for range 2 {
+		var err error
+		before := l.faults.Cuts()
+		l.faults.CutAt("BODY.PEEK")
+		testkit.Eventually(t, "it is asked for again", func() bool {
+			_, err = l.account.Body(t.Context(), m.ID)
+			return l.faults.Cuts() > before
+		})
+		if l.faults.Cuts() == 2 && !errors.Is(err, provider.ErrOffline) || l.faults.Cuts() == 3 && errors.Is(err, provider.ErrOffline) {
+			t.Errorf("loss %d gives %v", l.faults.Cuts(), err)
+		}
+	}
+	// Waking up forgets that there was trouble.
+	l.faults.CutAt("BODY.PEEK")
+	l.account.Wake()
+	testkit.Eventually(t, "it is back", func() bool {
+		_, err := l.account.Body(t.Context(), m.ID)
+		return err == nil
+	})
+	return true
 }
 
 // goneWhileItsTextIsRead deletes a message between the two questions about it.

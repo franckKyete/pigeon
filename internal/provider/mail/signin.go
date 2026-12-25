@@ -20,8 +20,9 @@ import (
 
 // signInReceiving signs in over IMAP. The client is ready to use. This is the only
 // place that makes one, so the guard is below all of them.
-func signInReceiving(conn net.Conn, a account, options *imapclient.Options) (*imapclient.Client, error) {
-	c := imapclient.New(&guard{Conn: conn}, options)
+// sending is called just before the password goes out, and can still stop that.
+func signInReceiving(conn net.Conn, a account, options *imapclient.Options, sending func() error) (*imapclient.Client, error) {
+	c := imapclient.New(&guard{Conn: &bounded{Conn: conn}}, options)
 	if err := c.WaitGreeting(); err != nil {
 		return nil, imapProblem(a, err)
 	}
@@ -32,6 +33,11 @@ func signInReceiving(conn net.Conn, a account, options *imapclient.Options) (*im
 	// A server that turns out to be another kind isn't given the password yet.
 	if kind := kindOf(caps); kind != Ordinary && kind != a.kind.Name {
 		return nil, &otherKind{kind}
+	}
+	if sending != nil {
+		if err := sending(); err != nil {
+			return nil, err
+		}
 	}
 	var err error
 	switch {
@@ -175,7 +181,7 @@ func check(ctx context.Context, set provider.Settings, kind Kind, look func(*ima
 	if err := question(kind, inErr, outErr); err != nil {
 		return err
 	}
-	c, err := signInReceiving(in, a, nil)
+	c, err := signInReceiving(in, a, nil, nil)
 	if err != nil {
 		return err
 	}

@@ -125,6 +125,8 @@ func (c *Cache) Wanted(ctx context.Context, account int64, converter int, l Limi
 const (
 	floorFact = "texts floor"
 	limitFact = "texts limit"
+	// highFact is how large all texts were at most since then.
+	highFact = "texts high"
 )
 
 // floor is the number up to which there is no room for texts, or -1, as 0 is the
@@ -178,14 +180,39 @@ func evict(ctx context.Context, tx *sql.Tx, size int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for name, value := range map[string]int64{floorFact: max(before, last), limitFact: size} {
-		_, err := tx.ExecContext(ctx, `INSERT INTO facts VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value`,
-			name, strconv.FormatInt(value, 10))
-		if err != nil {
+	for name, value := range map[string]int64{floorFact: max(before, last), limitFact: size, highFact: total} {
+		if err := setFact(ctx, tx, name, value); err != nil {
 			return false, err
 		}
 	}
 	return true, nil
+}
+
+func setFact(ctx context.Context, tx *sql.Tx, name string, value int64) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO facts VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value`,
+		name, strconv.FormatInt(value, 10))
+	return err
+}
+
+// makeRoom forgets the floor once a tenth of the limit is free again, because an
+// account was removed or mail deleted. Only then, so that the same texts aren't
+// fetched and removed over and over.
+func makeRoom(ctx context.Context, tx *sql.Tx, size int64) error {
+	var high, total int64
+	err := tx.QueryRowContext(ctx, `SELECT value, (SELECT coalesce(sum(size), 0) FROM texts) FROM facts WHERE name = ?`, highFact).
+		Scan(&high, &total)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	case total > high:
+		return setFact(ctx, tx, highFact, total)
+	case total > high-size/10:
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM facts WHERE name IN (?, ?, ?)`, floorFact, limitFact, highFact)
+	return err
 }
 
 // Prune removes the texts that are past the limits.
@@ -199,6 +226,9 @@ func (c *Cache) Prune(ctx context.Context, l Limits) error {
 		return err
 	}
 	if _, err := evict(ctx, tx, l.Size); err != nil {
+		return err
+	}
+	if err := makeRoom(ctx, tx, l.Size); err != nil {
 		return err
 	}
 	return tx.Commit()

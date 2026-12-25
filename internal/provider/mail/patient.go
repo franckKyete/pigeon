@@ -29,6 +29,8 @@ type patient struct {
 	mu      sync.Mutex
 	waiting int
 	until   time.Time // the end of the longest wait
+	failed  bool      // reading or writing did
+	ours    bool      // the end was pigeon's choice, so nothing failed
 }
 
 // await runs f, which waits for the server. If it takes longer than limit in all,
@@ -67,10 +69,36 @@ func (p *patient) Read(b []byte) (int, error) {
 	n, err := p.Conn.Read(b)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.failed = p.failed || err != nil
 	if n > 0 && p.waiting > 0 {
 		p.extend()
 	}
 	return n, err
+}
+
+func (p *patient) Write(b []byte) (int, error) {
+	n, err := p.Conn.Write(b)
+	if err != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.failed = true
+	}
+	return n, err
+}
+
+// broken says whether the connection itself failed, and not only what was said
+// on it.
+func (p *patient) broken() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.failed && !p.ours
+}
+
+// giveUp is called before pigeon ends a connection because of what came on it.
+func (p *patient) giveUp() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ours = true
 }
 
 // SetReadDeadline ignores the library, which would cancel the limit above.

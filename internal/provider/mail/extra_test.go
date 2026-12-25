@@ -6,6 +6,7 @@ package mail
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -53,5 +54,38 @@ func TestGate(t *testing.T) {
 	defer weak.Switch("")
 	if run() == 1 {
 		t.Errorf("the test passes although %q is switched off", weak.OneSignIn)
+	}
+}
+
+// A connection that syncs doesn't wait for another one's sign-in, but a password
+// that is refused soon enough isn't sent again.
+func TestGateLetsSyncFirst(t *testing.T) {
+	for _, sends := range []bool{false, true} {
+		g := newGate()
+		started, stopped, answer := make(chan struct{}), make(chan struct{}), make(chan error)
+		go g.signInBehind(context.Background(), func() { close(stopped) }, func(sending func() error) error {
+			if sends {
+				sending()
+			}
+			close(started)
+			select {
+			case <-stopped:
+				return context.Canceled
+			case err := <-answer:
+				return err
+			}
+		})
+		<-started
+		if sends {
+			time.AfterFunc(100*time.Millisecond, func() { answer <- provider.ErrSignIn })
+		}
+		before, ran := time.Now(), false
+		err := g.signIn(t.Context(), func() error { ran = true; return nil })
+		if sends && (ran || !errors.Is(err, provider.ErrSignIn)) {
+			t.Errorf("the password was sent again: %v", err)
+		}
+		if !sends && (!ran || time.Since(before) > time.Second) {
+			t.Errorf("it waited %v: %v", time.Since(before), err)
+		}
 	}
 }

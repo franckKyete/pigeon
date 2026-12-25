@@ -269,3 +269,44 @@ func TestFirstSyncEndsOldArrivals(t *testing.T) {
 		t.Errorf("after the end: %+v", n)
 	}
 }
+
+// Room that is freed is used again, but not for every little bit.
+func TestRoomForTexts(t *testing.T) {
+	c := open(t)
+	var messages []provider.Message
+	for i := range 30 {
+		id := fmt.Sprintf("%02d", i)
+		messages = append(messages, message(id, id, i+1))
+	}
+	apply(t, c, provider.Batch{Folders: folders(), Messages: messages})
+	one := func() int64 {
+		put(t, c, "29", strings.Repeat("x", 1000), false, all)
+		var n int64
+		if err := c.db.QueryRow(`SELECT size FROM texts`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}()
+	small := Limits{Size: 20 * one}
+	for i := range 30 {
+		put(t, c, fmt.Sprintf("%02d", 29-i), strings.Repeat("x", 1000), false, small)
+	}
+	missing := func() int {
+		t.Helper()
+		if err := c.Prune(t.Context(), small); err != nil {
+			t.Fatal(err)
+		}
+		return len(wanted(t, c, 1, small))
+	}
+	if n := missing(); n != 0 {
+		t.Errorf("full, and %d wanted", n)
+	}
+	apply(t, c, provider.Batch{Removed: []provider.MessageID{"29"}})
+	if n := missing(); n != 0 {
+		t.Errorf("little was freed, and %d wanted", n)
+	}
+	apply(t, c, provider.Batch{Removed: []provider.MessageID{"28", "27", "26"}})
+	if n := missing(); n == 0 {
+		t.Error("room was freed, and nothing is wanted")
+	}
+}

@@ -38,6 +38,7 @@ type extra struct {
 	// there, and nothing is tried while the server can't be reached.
 	online bool
 	drop   context.CancelFunc // closes the open connection
+	woke   bool               // earlier failures are to be forgotten
 
 	// Only for whoever holds turn.
 	session *session
@@ -47,9 +48,12 @@ type extra struct {
 	tries   retries
 	wait    time.Time // no new connection before this
 	failed  error
+	lost    map[provider.MessageID]int // connections lost over a message
 }
 
-func newExtra() *extra { return &extra{turn: make(chan struct{}, 1)} }
+func newExtra() *extra {
+	return &extra{turn: make(chan struct{}, 1), lost: map[provider.MessageID]int{}}
+}
 
 // start is called by Sync, and stop when it ends.
 func (e *extra) start(life context.Context, refused context.CancelCauseFunc) {
@@ -78,7 +82,9 @@ func (e *extra) setOnline(online bool) {
 
 // woken drops the connection, which has probably died.
 func (e *extra) woken() {
-	e.down()
+	e.mu.Lock()
+	e.online, e.woke = false, true
+	e.mu.Unlock()
 	e.cut()
 }
 
@@ -138,6 +144,10 @@ func (e *extra) open(a account, g *gate) (s *session, fresh bool, err error) {
 	e.close()
 	e.mu.Lock()
 	life, refused, online := e.life, e.refused, e.online
+	if e.woke {
+		e.woke, e.tries, e.wait, e.failed = false, retries{}, time.Time{}, nil
+		clear(e.lost)
+	}
 	if life == nil || !online {
 		e.mu.Unlock()
 		return nil, false, provider.ErrOffline
@@ -150,13 +160,13 @@ func (e *extra) open(a account, g *gate) (s *session, fresh bool, err error) {
 		drop()
 		return nil, false, e.failed
 	}
-	s, err = openSession(ctx, a, g, &imapclient.Options{WordDecoder: words})
+	s, err = openSession(ctx, a, g, &imapclient.Options{WordDecoder: words}, drop)
 	if err != nil {
 		ended := ctx.Err() != nil
 		drop()
 		if errors.Is(err, provider.ErrSignIn) {
 			refused(err)
-		} else if !ended {
+		} else if !ended && !errors.Is(err, errYield) {
 			logs.Step(life, "the second connection failed", logs.Err(err))
 			e.failed, e.wait = err, clock.Now().Add(e.tries.next())
 		}
@@ -195,16 +205,26 @@ func (a *Account) use(ctx context.Context, f func(*session) error) error {
 		var answer *imap.Error
 		if err == nil || errors.Is(err, errNotThere) || errors.As(err, &answer) && answer.Type == imap.StatusResponseTypeNo {
 			e.used, e.tries = clock.Now(), retries{}
+			if err == nil {
+				clear(e.lost)
+			}
 			e.idle.Reset(clock.Real(idleFor))
 			return err
 		}
 		logs.Step(ctx, "the second connection ended", logs.Err(err))
+		broken := s.conn.broken()
 		e.close()
 		if fresh {
-			// It failed on a new connection, so maybe because of what was asked for.
-			// That must not keep everything else from being fetched. But a server that
-			// ends every such connection isn't signed in to again and again.
+			// A server that ends every such connection isn't signed in to again and
+			// again.
 			e.failed, e.wait = err, clock.Now().Add(e.tries.next())
+			if errors.Is(err, errTooMuchTrouble) {
+				return err
+			}
+			if broken {
+				return unavailable(err)
+			}
+			// The connection is fine, but what came on it can't be read.
 			return &provider.Failure{Err: errFailed, Text: "This couldn't be fetched from the server"}
 		}
 	}
@@ -223,18 +243,56 @@ func unavailable(err error) error {
 
 // gate lets one connection of an account sign in at a time, and none any more
 // once the password was refused. So a password that stopped working is sent once,
-// not once per connection.
+// not once per connection. The connections that sync go first.
 type gate struct {
 	turn    chan struct{}
 	mu      sync.Mutex
 	refusal error
+	urgent  int       // connections that sync and wait or sign in
+	behind  *yielding // the other sign-in under way
 }
+
+// yielding is a sign-in that others don't have to wait for.
+type yielding struct {
+	stop func()
+	sent bool // the password is out
+	done chan struct{}
+}
+
+// answerTime is how long a connection that syncs waits for the answer to a
+// password that another one has sent. A refusal mostly comes within seconds, and
+// then it isn't sent again. Later, new mail matters more.
+const answerTime = 5 * time.Second
+
+// errYield means that a sign-in made way for a connection that syncs.
+var errYield = logs.Known(errors.New("making way for the connection that syncs"))
 
 func newGate() *gate { return &gate{turn: make(chan struct{}, 1)} }
 
+// signIn is for the connections that sync.
 func (g *gate) signIn(ctx context.Context, f func() error) error {
 	if weak.Without(weak.OneSignIn) {
 		return f()
+	}
+	g.mu.Lock()
+	g.urgent++
+	behind, sent := g.behind, g.behind != nil && g.behind.sent
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.urgent--
+	}()
+	if behind != nil {
+		if sent {
+			select {
+			case <-behind.done:
+			case <-clock.After(answerTime):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		behind.stop()
 	}
 	select {
 	case g.turn <- struct{}{}:
@@ -242,13 +300,62 @@ func (g *gate) signIn(ctx context.Context, f func() error) error {
 		return ctx.Err()
 	}
 	defer func() { <-g.turn }()
-	g.mu.Lock()
-	refusal := g.refusal
-	g.mu.Unlock()
-	if refusal != nil {
-		return refusal
+	if err := g.refused(); err != nil {
+		return err
 	}
-	err := f()
+	return g.note(f())
+}
+
+// signInBehind is for any other connection. stop ends the sign-in, and f calls
+// sending just before the password goes out.
+func (g *gate) signInBehind(ctx context.Context, stop func(), f func(sending func() error) error) error {
+	if weak.Without(weak.OneSignIn) {
+		return f(nil)
+	}
+	select {
+	case g.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-g.turn }()
+	one := &yielding{stop: stop, done: make(chan struct{})}
+	g.mu.Lock()
+	refusal, urgent := g.refusal, g.urgent
+	if refusal == nil && urgent == 0 {
+		g.behind = one
+	}
+	g.mu.Unlock()
+	switch {
+	case refusal != nil:
+		return refusal
+	case urgent > 0:
+		return errYield
+	}
+	defer func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.behind = nil
+		close(one.done)
+	}()
+	return g.note(f(func() error {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.urgent > 0 {
+			return errYield
+		}
+		one.sent = true
+		return nil
+	}))
+}
+
+func (g *gate) refused() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.refusal
+}
+
+// note keeps a refusal.
+func (g *gate) note(err error) error {
 	if errors.Is(err, provider.ErrSignIn) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
