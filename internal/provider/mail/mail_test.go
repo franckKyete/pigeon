@@ -139,6 +139,20 @@ func TestRetries(t *testing.T) {
 		if w := (&retries{short: 3}).next(); w != s {
 			t.Errorf("a server that throws pigeon out is tried again after %v", w)
 		}
+		// After a long outage, one that works for a moment is tried quickly again.
+		r.lost(30 * time.Second)
+		if w := r.next(); w != quickly {
+			t.Errorf("the first loss after an outage is followed by %v", w)
+		}
+		r.lost(0)
+		r.lost(0)
+		if a, b := r.next(), r.next(); a != s || b != 2*s {
+			t.Errorf("a server that throws pigeon out is tried after %v and %v", a, b)
+		}
+		r.lost(0)
+		if w := r.next(); w != 4*s {
+			t.Errorf("and then after %v", w)
+		}
 	})
 }
 

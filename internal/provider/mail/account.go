@@ -76,6 +76,7 @@ func (a *Account) Sync(ctx context.Context, from provider.Position, sink provide
 			return err
 		case errors.Is(err, errWoken):
 			logs.Step(ctx, "connecting again after waking up")
+			sink.Status(provider.Offline, nil)
 			tries = retries{}
 			continue
 		}
@@ -85,15 +86,21 @@ func (a *Account) Sync(ctx context.Context, from provider.Position, sink provide
 			sink.Status(provider.Unsafe, yes)
 			return yes
 		}
-		logs.Step(ctx, "the connection ended", logs.Err(err))
+		if signedIn.IsZero() {
+			logs.Step(ctx, "connecting failed", logs.Err(err))
+		} else {
+			logs.Step(ctx, "the connection ended", logs.Err(err))
+		}
 		sink.Status(provider.Offline, err)
 		if !signedIn.IsZero() {
-			if clock.Now().Sub(signedIn) >= steady {
-				tries = retries{}
-			}
-			tries.short++
+			tries.lost(clock.Now().Sub(signedIn))
 		}
-		wait := clock.After(tries.next())
+		pause := tries.next()
+		if weak.Without(weak.Again) {
+			pause = 24 * time.Hour
+		}
+		logs.Step(ctx, "waiting before the next try", logs.Took(pause))
+		wait := clock.After(pause)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -109,8 +116,9 @@ var errWoken = errors.New("woken")
 // untilWoken runs f, and ends it when the account is woken.
 func (a *Account) untilWoken(ctx context.Context, woken <-chan struct{}, f func(context.Context) error) error {
 	inner, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+	done := make(chan struct{})
 	logs.Go(func() {
+		defer close(done)
 		for {
 			select {
 			case <-inner.Done():
@@ -123,6 +131,8 @@ func (a *Account) untilWoken(ctx context.Context, woken <-chan struct{}, f func(
 		}
 	})
 	err := f(inner)
+	cancel(nil)
+	<-done // so that it can't take a wake-up that comes later
 	if context.Cause(inner) == errWoken {
 		return errWoken
 	}
@@ -134,6 +144,18 @@ type retries struct {
 	since time.Time // of the first failure
 	wait  time.Duration
 	short int // connections that worked, but not for long
+}
+
+// lost is called when a connection ended that had worked for some time.
+func (r *retries) lost(after time.Duration) {
+	if after >= steady {
+		*r = retries{}
+		return
+	}
+	r.since = time.Time{}
+	if r.short++; r.short < 3 {
+		r.wait = 0
+	}
 }
 
 func (r *retries) next() time.Duration {
@@ -161,7 +183,6 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 	if err != nil {
 		return &storeError{err}
 	}
-	sink.Status(provider.Online, nil)
 
 	y := &syncer{session: s, sink: sink, index: newIndex(stored), pos: *pos}
 	full := clock.After(checkEvery)
@@ -184,15 +205,21 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 		if weak.Without(weak.FullCheck) {
 			full = nil
 		}
+		live := reported
+		if weak.Without(weak.Live) {
+			live = nil
+		}
 		err = s.watch(func(lost <-chan struct{}) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-lost:
 				return errLost
-			case <-reported:
+			case <-live:
+				logs.Step(ctx, "the server reports a change")
 			case <-poll:
 			case <-full:
+				logs.Step(ctx, "time for a full check")
 				all, full = true, clock.After(checkEvery)
 			}
 			return nil

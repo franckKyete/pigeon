@@ -10,6 +10,8 @@ type Protection string
 const (
 	ReplyLimit  Protection = "a server that stays silent is given up on"
 	FullCheck   Protection = "everything is compared regularly"
+	Again       Protection = "a lost connection is opened again"
+	Live        Protection = "the server reports new mail at once"
 	WakeUp      Protection = "connections are renewed after sleep"
 	Together    Protection = "mail and position are stored together"
 	KnownBefore Protection = "an email is recognised when it comes back"

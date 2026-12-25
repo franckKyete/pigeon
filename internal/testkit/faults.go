@@ -22,6 +22,7 @@ type Faults struct {
 	silent  bool
 	refuse  bool
 	delay   time.Duration
+	drip    time.Duration
 	cutAt   string
 	cuts    int
 	all     map[*link]bool
@@ -33,6 +34,7 @@ type Faults struct {
 type link struct {
 	client, server net.Conn
 	dead           bool
+	drip           time.Duration
 }
 
 // StartFaults runs it in front of a server's unencrypted port.
@@ -98,6 +100,10 @@ func (f *Faults) pass(k *link, from, to net.Conn) {
 		n, err := from.Read(b)
 		f.mu.Lock()
 		delay, dead := f.delay, k.dead
+		if f.drip != 0 {
+			k.drip = f.drip
+		}
+		drip := k.drip
 		cut := f.cutAt != "" && bytes.Contains(b[:n], []byte(f.cutAt))
 		if cut {
 			f.cutAt = ""
@@ -115,6 +121,16 @@ func (f *Faults) pass(k *link, from, to net.Conn) {
 			to.Write(b[:n/2]) // in the middle of it
 			f.end(k)
 			return
+		}
+		if drip != 0 && from == k.server {
+			for _, one := range b[:n] {
+				time.Sleep(drip)
+				if _, err := to.Write([]byte{one}); err != nil {
+					f.end(k)
+					return
+				}
+			}
+			continue
 		}
 		if n > 0 {
 			to.Write(b[:n])
@@ -147,12 +163,20 @@ func (f *Faults) Silence() {
 	}
 }
 
+// Drip lets the server's answers through one byte at a time, with a pause before
+// each. Connections that have begun to drip go on after Heal.
+func (f *Faults) Drip(pause time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.drip = pause
+}
+
 // Heal ends all troubles for new connections. Silent ones stay dead, like after
 // a change of networks.
 func (f *Faults) Heal() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.silent, f.refuse, f.delay, f.cutAt = false, false, 0, ""
+	f.silent, f.refuse, f.delay, f.drip, f.cutAt = false, false, 0, 0, ""
 }
 
 // Cut closes every connection.

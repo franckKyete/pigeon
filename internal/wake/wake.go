@@ -7,6 +7,7 @@ package wake
 import (
 	"context"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -23,82 +24,146 @@ const (
 	// shortest is a sleep that counts. The two clocks are never read at quite the
 	// same moment.
 	shortest = 2 * time.Second
-	// settle is how long a changing network gets.
-	settle = 500 * time.Millisecond
+	// settle is how long a changing network gets. Several things change at once
+	// then, and they shall cause one new connection.
+	settle = time.Second
+	// again is how long two reports of a sleep belong to the same one.
+	again = 10 * time.Second
+	// busAgain is how long to wait before trying a lost system bus again.
+	busAgain = 30 * time.Second
 )
 
 // Watch calls woke after each sleep and network change, until ctx ends. Every
 // source is only a hint, and none has to exist.
 func Watch(ctx context.Context, woke func()) {
-	hints := make(chan struct{}, 1)
-	hint := func() {
-		select {
-		case hints <- struct{}{}:
-		default:
-		}
-	}
-	logs.Go(func() { followClock(ctx, hint) })
-	logs.Go(func() { followDesktop(ctx, hint) })
-	logs.Go(func() { followNetwork(ctx, hint) })
+	s := &sleeps{mark: clock.Slept(), hints: make(chan struct{}, 1)}
+	network := make(chan struct{}, 1)
+	logs.Go(func() { s.followClock(ctx) })
+	logs.Go(func() { followDesktop(ctx, s, network) })
+	logs.Go(func() { followNetwork(ctx, network) })
+	var settled <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-hints:
+		case <-s.hints:
+			woke()
+		case <-network:
+			settled = clock.After(settle)
+		case <-settled:
+			settled = nil
 			woke()
 		}
 	}
 }
 
-func followClock(ctx context.Context, hint func()) {
-	slept := clock.Slept()
+func hint(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default: // one is waiting already
+	}
+}
+
+// sleeps brings together the two ways to find out about a sleep, so that each
+// counts once.
+type sleeps struct {
+	hints chan struct{}
+
+	mu   sync.Mutex
+	mark time.Duration // how long the computer had slept in all when last told
+	last time.Time     // when that was
+}
+
+func (s *sleeps) followClock(ctx context.Context) {
 	for clock.Sleep(ctx, lookEvery) == nil {
-		if now := clock.Slept(); now-slept >= shortest {
-			logs.Info("the computer slept", logs.Took(now-slept))
-			slept = now
-			hint()
+		s.look(false)
+	}
+}
+
+// look reports a sleep that shows in the clocks. announced is set if logind has
+// said that there was one.
+func (s *sleeps) look(announced bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := clock.Slept()
+	took := now - s.mark
+	if took < shortest && (!announced || clock.Now().Sub(s.last) < again) {
+		return
+	}
+	s.mark, s.last = now, clock.Now()
+	logs.Info("the computer slept", logs.Took(took))
+	hint(s.hints)
+}
+
+// followDesktop listens to logind, which knows about sleep first, and to
+// NetworkManager. The system bus can be missing or restart.
+func followDesktop(ctx context.Context, s *sleeps, network chan struct{}) {
+	for told := false; ; {
+		err := listenToDesktop(ctx, s, network)
+		if ctx.Err() != nil {
+			return
+		}
+		if !told || err == nil {
+			logs.Info("no system bus, so sleep is found by comparing clocks", logs.Err(err))
+			told = true
+		}
+		if clock.Sleep(ctx, busAgain) != nil {
+			return
 		}
 	}
 }
 
-// followDesktop listens to logind, which knows about sleep first, and to
-// NetworkManager.
-func followDesktop(ctx context.Context, hint func()) {
+// listenToDesktop returns an error if there is no bus, and nil once it is gone.
+func listenToDesktop(ctx context.Context, s *sleeps, network chan struct{}) error {
 	bus, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
 	if err != nil {
-		logs.Info("no system bus, so sleep is found by comparing clocks", logs.Err(err))
-		return
+		return err
 	}
 	defer bus.Close()
 	const (
-		sleeping = "org.freedesktop.login1.Manager"
-		network  = "org.freedesktop.NetworkManager"
+		sleeping = "org.freedesktop.login1"
+		networks = "org.freedesktop.NetworkManager"
+		// connectedLocal is NetworkManager's lowest state with a connection. Its
+		// higher ones don't come on every network.
+		connectedLocal = 50
 	)
 	signals := make(chan *dbus.Signal, 16)
 	bus.Signal(signals)
+	// The sender matters, because every program may send signals.
 	for _, match := range [][]dbus.MatchOption{
-		{dbus.WithMatchInterface(sleeping), dbus.WithMatchMember("PrepareForSleep")},
-		{dbus.WithMatchInterface(network), dbus.WithMatchMember("StateChanged")},
+		{dbus.WithMatchSender(sleeping), dbus.WithMatchInterface(sleeping + ".Manager"), dbus.WithMatchMember("PrepareForSleep")},
+		{dbus.WithMatchSender(networks), dbus.WithMatchInterface(networks), dbus.WithMatchMember("StateChanged")},
 	} {
 		if err := bus.AddMatchSignalContext(ctx, match...); err != nil {
-			logs.Warn("can't listen to the desktop", logs.Err(err))
+			return err
 		}
 	}
-	for s := range signals {
-		switch {
-		case s.Name == sleeping+".PrepareForSleep" && len(s.Body) == 1 && s.Body[0] == false:
-			logs.Info("the computer is awake again")
-			hint()
-		case s.Name == network+".StateChanged":
-			logs.Info("the network has changed")
-			hint()
+	connected := true
+	for signal := range signals {
+		if len(signal.Body) != 1 {
+			continue
+		}
+		switch signal.Name {
+		case sleeping + ".Manager.PrepareForSleep":
+			if signal.Body[0] == false {
+				s.look(true)
+			}
+		case networks + ".StateChanged":
+			state, ok := signal.Body[0].(uint32)
+			if now := state >= connectedLocal; ok && now != connected {
+				if connected = now; now {
+					logs.Info("the network is back")
+					hint(network)
+				}
+			}
 		}
 	}
+	return nil
 }
 
 // followNetwork notices that connections would leave this computer from another
 // address than before.
-func followNetwork(ctx context.Context, hint func()) {
+func followNetwork(ctx context.Context, network chan struct{}) {
 	events, err := routeEvents(ctx)
 	if err != nil {
 		logs.Info("network changes can't be followed", logs.Err(err))
@@ -106,17 +171,10 @@ func followNetwork(ctx context.Context, hint func()) {
 	}
 	before := ownAddresses()
 	for range events {
-		if clock.Sleep(ctx, settle) != nil {
-			return
-		}
-		select {
-		case <-events:
-		default:
-		}
 		if now := ownAddresses(); now != before {
 			before = now
 			logs.Info("the computer's address has changed")
-			hint()
+			hint(network)
 		}
 	}
 }
@@ -145,7 +203,10 @@ func routeEvents(ctx context.Context) (<-chan struct{}, error) {
 		return nil, err
 	}
 	// So that reading ends together with ctx.
-	unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 1})
+	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 1}); err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
 	events := make(chan struct{}, 1)
 	logs.Go(func() {
 		defer close(events)

@@ -35,6 +35,7 @@ type Engine struct {
 	woken  signal.Signal
 	mu     sync.Mutex
 	states map[accounts.ID]State
+	late   map[accounts.ID]*time.Timer // until an account has been offline for long
 }
 
 // Wake makes every account connect again at once.
@@ -60,7 +61,7 @@ func (s State) Offline() bool {
 // New returns an engine that hasn't started. maxAge is how long mail outside the
 // inbox is kept.
 func New(m *accounts.Manager, c *cache.Cache, maxAge func() time.Duration) *Engine {
-	return &Engine{accounts: m, cache: c, maxAge: maxAge, states: map[accounts.ID]State{}}
+	return &Engine{accounts: m, cache: c, maxAge: maxAge, states: map[accounts.ID]State{}, late: map[accounts.ID]*time.Timer{}}
 }
 
 // States returns the state of every account that runs.
@@ -205,7 +206,20 @@ func (e *Engine) set(id accounts.ID, status provider.Status, err error) {
 		now.Since = clock.Now()
 	}
 	e.states[id] = now
+	if !had || old.Status != status {
+		if t := e.late[id]; t != nil {
+			t.Stop()
+			delete(e.late, id)
+		}
+		if status == provider.Offline {
+			// Those who watch have to look again once it has lasted.
+			e.late[id] = time.AfterFunc(clock.Real(patience+time.Second), e.Changed.Send)
+		}
+	}
 	e.mu.Unlock()
+	if had && old.Status == status && old.Err == nil && err == nil {
+		return
+	}
 	e.Changed.Send()
 	if had && old.Status == status {
 		return
@@ -214,11 +228,6 @@ func (e *Engine) set(id accounts.ID, status provider.Status, err error) {
 	case provider.Online:
 		logs.Info("an account is connected", logs.Account(int64(id)), logs.Took(now.Since.Sub(old.Since)))
 	case provider.Offline:
-		// Those who watch have to look again once it has lasted.
-		logs.Go(func() {
-			<-clock.After(patience + time.Second)
-			e.Changed.Send()
-		})
 		if had {
 			logs.Info("an account lost its connection", logs.Account(int64(id)), logs.Err(err))
 		}

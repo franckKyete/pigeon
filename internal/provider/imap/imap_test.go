@@ -24,7 +24,7 @@ func settings(receiving, sending string) func(string) provider.Settings {
 
 // faults needs the test build. It runs within TestContract, because Go reads the
 // file with the authority only once.
-var faults func(*testing.T, testkit.Certificate, *testkit.Dovecot)
+var faults, polls func(*testing.T, testkit.Certificate, *testkit.Dovecot)
 
 func TestContract(t *testing.T) {
 	authority := testkit.NewAuthority(t)
@@ -49,6 +49,15 @@ func TestContract(t *testing.T) {
 	if faults != nil {
 		t.Run("Faults", func(t *testing.T) { faults(t, cert, dovecot) })
 	}
+
+	// A server that can't report anything is asked every 30 seconds.
+	t.Run("without IDLE", func(t *testing.T) {
+		mute := testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: cert, Hide: []string{"IDLE"}})
+		contracttest.Run(t, contracttest.Service{Provider: imap.Provider{}, Settings: settings(mute.TLS, smtp.TLS), Sending: smtp, Dovecot: mute})
+		if polls != nil {
+			polls(t, cert, mute)
+		}
+	})
 
 	asks := func(t *testing.T, s provider.Settings, words ...string) provider.Settings {
 		t.Helper()

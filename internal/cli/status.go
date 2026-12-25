@@ -45,6 +45,9 @@ func runStatus(e *env, args []string) error {
 	if len(rest) > 0 {
 		return wrongUse("pigeon status takes no arguments")
 	}
+	if trace != 0 && asJSON {
+		return wrongUse("--trace and --json don't go together")
+	}
 	if trace != 0 {
 		return e.startTrace(trace)
 	}
@@ -76,8 +79,8 @@ func runStatus(e *env, args []string) error {
 }
 
 func (e *env) startTrace(d time.Duration) error {
-	if d < time.Minute {
-		return wrongUse("A trace lasts at least 1m")
+	if d < time.Minute || d%time.Minute != 0 {
+		return wrongUse("A trace lasts whole minutes, such as 10m")
 	}
 	c, err := connect()
 	if err != nil {

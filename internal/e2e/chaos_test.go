@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"testing"
@@ -31,6 +32,14 @@ func TestChaos(t *testing.T) {
 
 	c := testkit.NewComputer(t)
 	c.Speed("30", "1h")
+	logged := 0 // how many emails pigeon said it had taken for new
+	arrived := regexp.MustCompile(` arrived=(\d+)`)
+	note := func(d *testkit.Daemon) {
+		for _, m := range arrived.FindAllStringSubmatch(d.Log(), -1) {
+			n, _ := strconv.Atoi(m[1])
+			logged += n
+		}
+	}
 	box, faults := troubled(t, c, "chaos")
 	box.Create("Other")
 	box.Create("Sent")
@@ -108,14 +117,17 @@ func TestChaos(t *testing.T) {
 		case n < 92:
 			what = "killed"
 			d.Kill()
+			note(d)
 			d = c.Start()
 		case n < 94:
 			what = "crashed"
 			d.Stop()
+			note(d)
 			step := crashstep.Sync[r.IntN(len(crashstep.Sync))]
 			crashing := c.LaunchCrashing(step, strconv.Itoa(r.IntN(3)))
 			time.Sleep(time.Duration(r.IntN(1000)) * time.Millisecond)
 			crashing.Kill()
+			note(crashing)
 			d = c.Start()
 		case n < 95:
 			what = "renumbered"
@@ -129,8 +141,10 @@ func TestChaos(t *testing.T) {
 	faults.Heal()
 	t.Logf("%d emails, %v", delivered, count)
 
+	// Nothing new comes any more that could repair earlier damage. 12 seconds are 6
+	// minutes for pigeon: enough for a lost connection and two full checks.
 	want := map[string]bool{}
-	testkit.EventuallyWithin(t, time.Minute, "the list matches the server", func() bool {
+	testkit.EventuallyWithin(t, 12*time.Second, "the list matches the server", func() bool {
 		clear(want)
 		for id, read := range box.State("INBOX") {
 			want[subject(id)] = !read
@@ -147,6 +161,11 @@ func TestChaos(t *testing.T) {
 		return true
 	})
 	d.Stop()
+	note(d)
+	// A crash after storing can keep some out of the log.
+	if logged > delivered {
+		t.Errorf("%d emails were taken for new, but only %d were delivered", logged, delivered)
+	}
 	if n := arrivals(t, c); n != delivered {
 		t.Errorf("%d emails arrived, but %d were delivered", n, delivered)
 	}

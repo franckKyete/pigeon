@@ -133,12 +133,9 @@ func (s Service) copies(t *testing.T, user string, box *testkit.Mailbox) {
 	id := box.Put("INBOX", testkit.Mail{})
 	box.Copy("INBOX", id, "Sent")
 	box.Copy("INBOX", id, "INBOX")
-	s.catchUp(t, c, box, user)
+	s.run(t, c, user, "all copies are found", func() bool { m, _ := c.find(id); return len(m.Places) == 3 })
 	if n, _ := c.count(); n != 1 {
 		t.Errorf("one email counts as %d", n)
-	}
-	if m, _ := c.find(id); len(m.Places) != 3 {
-		t.Errorf("it is in %v", m.Places)
 	}
 	box.Delete("INBOX", id)
 	s.catchUp(t, c, box, user)
@@ -178,7 +175,7 @@ func (s Service) age(t *testing.T, user string, box *testkit.Mailbox) {
 	inInbox := box.Put("INBOX", testkit.Mail{Date: old})
 	box.Put("Sent", testkit.Mail{Date: old})
 	recent := box.Put("Sent", testkit.Mail{})
-	s.catchUp(t, c, box, user)
+	s.run(t, c, user, "both folders are there", func() bool { _, ok := c.find(recent); return ok })
 	_, a := c.find(inInbox)
 	_, b := c.find(recent)
 	if n, _ := c.count(); n != 2 || !a || !b {

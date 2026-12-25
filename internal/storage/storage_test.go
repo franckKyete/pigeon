@@ -291,3 +291,34 @@ func TestUpgradeIsAllOrNothing(t *testing.T) {
 	}
 	db.Close()
 }
+
+// Mail that was in the inbox before pigeon counted arrivals isn't new.
+func TestOldInboxIsNotNew(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	key := make([]byte, keySize)
+	old := cacheSchema
+	old.steps = slices.Clone(old.steps[:slices.IndexFunc(old.steps, func(s string) bool { return strings.Contains(s, "TABLE arrivals") })])
+	db, err := openFile(t.Context(), path, key, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO accounts (id, position) VALUES (1, x'')`,
+		`INSERT INTO conversations (id, account, key) VALUES (1, 1, 'c')`,
+		`INSERT INTO messages (account, id, global, conversation, inbox, own, read, draft, sent, sender_name, sender_address, subject, details)
+			VALUES (1, 'in', '', 1, 1, 0, 0, 0, 0, '', '', '', ''), (1, 'out', '', 1, 0, 0, 0, 0, 0, '', '', '', '')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	if db, err = openFile(t.Context(), path, key, cacheSchema); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var all, fresh int
+	if err := db.QueryRow(`SELECT count(*), sum(new) FROM arrivals`).Scan(&all, &fresh); err != nil || all != 1 || fresh != 0 {
+		t.Errorf("%d arrivals, %d of them new, %v", all, fresh, err)
+	}
+}

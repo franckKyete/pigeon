@@ -118,7 +118,7 @@ func TestGuardOnARealServer(t *testing.T) {
 		if _, err := s.examine("INBOX"); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.conn.await(func() error { return wrong(s.client) }); err == nil {
+		if err := s.conn.await(replyTime, func() error { return wrong(s.client) }); err == nil {
 			t.Errorf("%s went through", name)
 		}
 		s.close()

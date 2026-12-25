@@ -74,8 +74,9 @@ func TestSleep(t *testing.T) {
 			start := time.Now()
 			wake(c, d)
 			eventuallyListed(t, c, subject("asleep"), subject("before"))
+			time.Sleep(700 * time.Millisecond) // the clocks are compared every half second
 			// The full check would come after 12 real seconds.
-			if took := time.Since(start); took > 5*time.Second {
+			if took := time.Since(start); took > 6*time.Second {
 				t.Errorf("it took %v", took)
 			}
 			if n := faults.Connections() - before; n != 1 {
@@ -87,6 +88,17 @@ func TestSleep(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Until there is a new connection, pigeon doesn't say that there is one.
+func TestWakingUpWithoutNetwork(t *testing.T) {
+	t.Parallel()
+	c := testkit.NewComputer(t)
+	_, faults := troubled(t, c, "waking")
+	connected(t, c)
+	faults.Silence()
+	c.WakeUp()
+	testkit.Eventually(t, "it is connecting", func() bool { return contains(c.Pigeon("status").Out, "Connecting") })
 }
 
 func TestOfflineSince(t *testing.T) {
@@ -145,7 +157,8 @@ func TestTrace(t *testing.T) {
 	if contains(d.Log(), "signed in") {
 		t.Error("steps are logged without a trace")
 	}
-	want(t, c.Pigeon("status", "--trace", "5s"), 2)
+	want(t, c.Pigeon("status", "--trace", "90s"), 2)
+	want(t, c.Pigeon("status", "--trace", "2m", "--json"), 2)
 	want(t, c.Pigeon("status", "--trace", "10m"), 0, "Logging every step until")
 	faults.Cut()
 	box.Put("INBOX", testkit.Mail{Subject: subject("traced")})

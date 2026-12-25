@@ -18,6 +18,9 @@ func (c *Computer) WakeUp() {
 		c.t.Fatal(err)
 	}
 	defer bus.Close()
+	if _, err := bus.RequestName("org.freedesktop.login1", 0); err != nil {
+		c.t.Fatal(err)
+	}
 	if err := bus.Emit("/org/freedesktop/login1", "org.freedesktop.login1.Manager.PrepareForSleep", false); err != nil {
 		c.t.Fatal(err)
 	}

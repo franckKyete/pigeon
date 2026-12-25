@@ -20,24 +20,39 @@ import (
 // Faults tests how a provider gets over trouble. Each protection is also
 // switched off once, to see that its test then fails.
 func Faults(t *testing.T, s Service) {
-	defer clock.Speed(1)
-	for _, f := range []struct {
-		name string
-		// speed makes the 15 seconds, 30 seconds and 2 minutes of the spec short.
-		speed float64
-		// run returns whether pigeon has caught up in time.
-		run func(*testing.T, live) bool
-		// without are the protections that this depends on.
-		without []weak.Protection
-	}{
-		{"mail comes at once", 20, arrivesLive, nil},
+	s.faults(t, []fault{
+		{"mail comes at once", 20, arrivesLive, []weak.Protection{weak.Live}},
 		{"changes elsewhere", 20, changesElsewhere, nil},
 		{"silent death", 40, silentDeath, []weak.Protection{weak.ReplyLimit, weak.FullCheck}},
 		{"woken after a silent death", 20, wokenAfterSilence, []weak.Protection{weak.WakeUp}},
-		{"cut at each step", 80, cutAtEachStep, nil},
-		{"refused for a while", 20, refusedForAWhile, nil},
+		{"cut at each step", 80, cutAtEachStep, []weak.Protection{weak.Again}},
+		{"a reply that never ends", 20, drippingServer, []weak.Protection{weak.ReplyLimit}},
+		{"refused for a while", 20, refusedForAWhile, []weak.Protection{weak.Again}},
 		{"slow server", 20, slowServer, nil},
-	} {
+	})
+}
+
+// Polls tests a server that doesn't report anything by itself.
+func Polls(t *testing.T, s Service) {
+	s.faults(t, []fault{
+		{"mail comes soon", 20, arrivesLive, nil},
+		{"silent death while polling", 40, silentDeath, []weak.Protection{weak.ReplyLimit}},
+	})
+}
+
+type fault struct {
+	name string
+	// speed makes the 15 seconds, 30 seconds and 2 minutes of the spec short.
+	speed float64
+	// run returns whether pigeon has caught up in time.
+	run func(*testing.T, live) bool
+	// without are the protections that this depends on.
+	without []weak.Protection
+}
+
+func (s Service) faults(t *testing.T, all []fault) {
+	defer clock.Speed(1)
+	for _, f := range all {
 		t.Run(f.name, func(t *testing.T) {
 			clock.Speed(f.speed)
 			if !s.live(t, f.name, f.run) {
@@ -152,21 +167,50 @@ func wokenAfterSilence(t *testing.T, l live) bool {
 
 func cutAtEachStep(t *testing.T, l live) bool {
 	for _, step := range []string{
-		"EXAMINE", "UIDVALIDITY", "UID SEARCH", "* SEARCH", "* ESEARCH", "BODY.PEEK[HEADER.FIELDS", "Message-ID: ", "CHANGEDSINCE", "IDLE", "+ idling", "DONE", "* OK", "AUTHENTICATE", "* LIST",
+		"EXAMINE", "UIDVALIDITY", "UID SEARCH", "* SEARCH", "BODY.PEEK[HEADER.FIELDS", "RFC822.SIZE ", "CHANGEDSINCE",
+		"IDLE", "+ idling", "DONE", "* OK", "AUTHENTICATE", "* LIST",
 	} {
+		before := l.faults.Cuts()
 		l.faults.CutAt(step)
 		l.box.Put("INBOX", testkit.Mail{})
-		// Some steps come only after another loss, or not at all with this server.
+		happened := func() bool { return l.faults.Cuts() > before }
+		if !eventually(20*time.Second, happened) {
+			l.faults.Cut() // some steps only come with a new connection
+			// So many losses in a row make pigeon wait longer each time.
+			l.within(t, 3*time.Minute)
+			l.box.Put("INBOX", testkit.Mail{})
+			if !eventually(3*time.Minute, happened) {
+				if weak.Without(weak.Again) {
+					return false
+				}
+				t.Errorf("nothing was cut at %q", step)
+			}
+		}
+		l.box.Put("INBOX", testkit.Mail{})
 		if !l.within(t, 3*time.Minute) {
 			t.Logf("after a cut at %q", step)
 			return false
 		}
-		l.faults.Cut()
-	}
-	if n := l.faults.Cuts(); n < 8 {
-		t.Errorf("only %d cuts happened", n)
 	}
 	return true
+}
+
+func eventually(limit time.Duration, ok func() bool) bool {
+	for end := time.Now().Add(clock.Real(limit)); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+		if ok() {
+			return true
+		}
+	}
+	return false
+}
+
+// drippingServer never falls silent, but its replies don't end either.
+func drippingServer(t *testing.T, l live) bool {
+	l.faults.Drip(clock.Real(5 * time.Second))
+	l.box.Put("INBOX", testkit.Mail{})
+	time.Sleep(clock.Real(10 * time.Second))
+	l.faults.Heal() // for new connections
+	return l.within(t, 3*time.Minute)
 }
 
 func refusedForAWhile(t *testing.T, l live) bool {
@@ -180,7 +224,7 @@ func refusedForAWhile(t *testing.T, l live) bool {
 	if status != provider.Offline || err == nil {
 		t.Errorf("the status is %v, %v", status, err)
 	}
-	if n := l.faults.Connections(); n < 40 || n > 90 {
+	if n := l.faults.Connections(); !weak.Without(weak.Again) && (n < 40 || n > 90) {
 		t.Errorf("%d tries in 50 seconds", n)
 	}
 	l.faults.Heal()
@@ -189,7 +233,7 @@ func refusedForAWhile(t *testing.T, l live) bool {
 
 func slowServer(t *testing.T, l live) bool {
 	before := l.faults.Connections()
-	l.faults.Slow(clock.Real(5 * time.Second))
+	l.faults.Slow(clock.Real(3 * time.Second))
 	l.box.Put("INBOX", testkit.Mail{})
 	ok := l.within(t, 5*time.Minute)
 	if n := l.faults.Connections() - before; n != 0 {

@@ -134,6 +134,7 @@ func (y *syncer) store(ctx context.Context, last bool) error {
 		return &storeError{err}
 	}
 	crashstep.At(crashstep.BatchStored)
+	y.sink.Status(provider.Online, nil) // also during a long first sync
 	y.pos, y.told = next, true
 	y.index.settled()
 	return nil

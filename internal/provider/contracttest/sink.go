@@ -24,7 +24,7 @@ type core struct {
 	messages map[provider.MessageID]provider.Message
 	folders  []provider.Folder
 	position provider.Position
-	rounds   int // how often it was online: after signing in, and after each round
+	rounds   int // how often it was online, at least once after each round
 	arrived  []string
 	status   provider.Status
 	err      error
@@ -148,7 +148,7 @@ func (s Service) run(t *testing.T, c *core, user, what string, done func() bool)
 	go func() { ended <- account.Sync(ctx, from, c) }()
 	testkit.Eventually(t, what, func() bool {
 		_, rounds := c.count()
-		return rounds > 1 && done()
+		return rounds > 0 && done()
 	})
 	stop()
 	<-ended

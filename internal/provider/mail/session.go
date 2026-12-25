@@ -34,7 +34,7 @@ func openSession(ctx context.Context, a account, options *imapclient.Options) (*
 	logs.Step(ctx, "connected")
 	s := &session{conn: &patient{Conn: conn}}
 	s.stop = context.AfterFunc(ctx, func() { conn.Close() })
-	err = s.conn.await(func() (err error) {
+	err = s.conn.await(signInTime, func() (err error) {
 		s.client, err = signInReceiving(s.conn, a.receiving, a.user, a.password, options)
 		return err
 	})
@@ -62,7 +62,7 @@ func (s *session) watch(wait func(lost <-chan struct{}) error) error {
 		return wait(s.client.Closed())
 	}
 	var idling *imapclient.IdleCommand
-	err := s.conn.await(func() (err error) {
+	err := s.conn.await(replyTime, func() (err error) {
 		idling, err = s.client.Idle()
 		return err
 	})
@@ -72,7 +72,7 @@ func (s *session) watch(wait func(lost <-chan struct{}) error) error {
 	if err := wait(s.client.Closed()); err != nil {
 		return err
 	}
-	return s.conn.await(func() error {
+	return s.conn.await(replyTime, func() error {
 		if err := idling.Close(); err != nil {
 			return err
 		}
@@ -86,7 +86,7 @@ func (s *session) folders() (list []*imap.ListData, err error) {
 	if s.caps.Has(imap.CapSpecialUse) && s.caps.Has(imap.CapListExtended) {
 		options = &imap.ListOptions{ReturnSpecialUse: true}
 	}
-	err = s.conn.await(func() (err error) {
+	err = s.conn.await(longTime, func() (err error) {
 		list, err = s.client.List("", "*", options).Collect()
 		return err
 	})
@@ -96,7 +96,7 @@ func (s *session) folders() (list []*imap.ListData, err error) {
 // examine opens a folder for reading only.
 func (s *session) examine(folder provider.FolderID) (data *imap.SelectData, err error) {
 	options := &imap.SelectOptions{ReadOnly: true, CondStore: s.caps.Has(imap.CapCondStore)}
-	err = s.conn.await(func() (err error) {
+	err = s.conn.await(replyTime, func() (err error) {
 		data, err = s.client.Select(string(folder), options).Wait()
 		return err
 	})
@@ -107,7 +107,7 @@ func (s *session) examine(folder provider.FolderID) (data *imap.SelectData, err 
 // about to be expunged, and that arrived on or after the day of since.
 func (s *session) present(since time.Time) (uids []imap.UID, err error) {
 	criteria := &imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagDeleted}, Since: since}
-	err = s.conn.await(func() error {
+	err = s.conn.await(longTime, func() error {
 		data, err := s.client.UIDSearch(criteria, nil).Wait()
 		if err == nil {
 			uids = data.AllUIDs()
@@ -127,7 +127,7 @@ type fetched struct {
 }
 
 func (s *session) fetch(which imap.UIDSet, options *imap.FetchOptions) (all []fetched, err error) {
-	err = s.conn.await(func() error {
+	err = s.conn.await(longTime, func() error {
 		answers := s.client.Fetch(which, options)
 		for answer := answers.Next(); answer != nil; answer = answers.Next() {
 			one, err := readAnswer(answer)

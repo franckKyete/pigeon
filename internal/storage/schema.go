@@ -83,5 +83,6 @@ var cacheSchema = schema{steps: []string{
 		id      TEXT NOT NULL,
 		new     INTEGER NOT NULL,
 		PRIMARY KEY (account, id)
-	) STRICT, WITHOUT ROWID`,
+	) STRICT, WITHOUT ROWID;
+	INSERT INTO arrivals SELECT account, id, 0 FROM messages WHERE inbox`,
 }}
