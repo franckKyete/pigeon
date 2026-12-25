@@ -77,6 +77,9 @@ func (a *announcer) look(ctx context.Context) error {
 	if !a.popup.OnScreen() {
 		a.shown, a.said, a.since = nil, "", time.Time{}
 	}
+	// Asked before the marks are read. If the last account came back in between,
+	// they could still have what was read elsewhere meanwhile.
+	behind := a.engine.CatchingUp()
 	all, err := a.marks.List(ctx)
 	if err != nil {
 		return err
@@ -105,8 +108,8 @@ func (a *announcer) look(ctx context.Context) error {
 		}
 		return a.silence.Over(ctx, quiet.Began)
 	}
-	if a.engine.CatchingUp() {
-		return nil // what was read elsewhere meanwhile shall not be shown
+	if behind {
+		return nil // it looks again once the accounts are back
 	}
 	letters, err := a.cache.Letters(ctx, about)
 	if err != nil || len(letters) == 0 {
