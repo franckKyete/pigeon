@@ -39,8 +39,8 @@ type client struct {
 	writing   sync.Mutex
 }
 
-func newClient(s *Server, conn net.Conn) *client {
-	return &client{server: s, conn: conn, access: Command}
+func newClient(s *Server, conn net.Conn, access Access) *client {
+	return &client{server: s, conn: conn, access: access}
 }
 
 func (c *client) run(ctx context.Context) {
@@ -66,6 +66,8 @@ func (c *client) run(ctx context.Context) {
 	watching, stopWatching := context.WithCancel(ctx)
 	defer stopWatching()
 	var watches atomic.Int32
+	// The running watches by their id, to end one that is replaced.
+	ends := map[int64]func(){}
 	for lines.Scan() {
 		request, err := parse(lines.Bytes())
 		if err != nil {
@@ -73,16 +75,30 @@ func (c *client) run(ctx context.Context) {
 			continue
 		}
 		if request.watch != "" {
+			// A watch with the id of a running one takes its place. The old one
+			// sends nothing after this.
+			if end := ends[request.id]; end != nil {
+				end()
+				delete(ends, request.id)
+			}
 			if watches.Load() >= maxWatches {
 				c.answer(request, nil, &protocol.Error{Kind: protocol.TooLarge, Text: "This program watches too many things at once"})
 				continue
 			}
 			running.Add(1)
 			watches.Add(1)
+			one, stop := context.WithCancel(watching)
+			done := make(chan struct{})
+			ends[request.id] = func() {
+				stop()
+				<-done
+			}
 			logs.Go(func() {
 				defer running.Done()
+				defer close(done)
 				defer watches.Add(-1)
-				c.runWatch(watching, request)
+				defer stop()
+				c.runWatch(one, request)
 			})
 			continue
 		}

@@ -39,6 +39,7 @@
 | **A pretend calendar server** | What a real one won't do on request: report a failed or missing reply, change an event meanwhile |
 | **A pretend web server** | Pictures, unsubscribing and iCal links, with every answer in [reading](reading.md), also slow, redirecting to a private address, or silent |
 
+- **The panel's views** run in `qmltestrunner` against a pretend daemon, and the real window on sway without a screen ([how to add to them](../../internal/panel/test/README.md)).
 - **Installed as ordinary packages** on the desk computer. Each test starts its own servers without administrator rights, in a temporary folder and on random ports, and stops them afterwards.
 - **On GitHub** everything runs in an Arch container with the same packages, because its Ubuntu machines don't package Quickshell.
 - **The pretend Gmail only does what we believe Gmail does.** Its rules are kept in one list, each marked "assumed" until the real check confirms it. If the real Gmail differs, the list is corrected first, and the tests then show what breaks.

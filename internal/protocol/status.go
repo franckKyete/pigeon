@@ -10,6 +10,7 @@ type Status struct {
 	Problems []Problem      `json:"problems"`
 	Accounts []AccountState `json:"accounts"`
 	Silence  Silence        `json:"silence"`
+	Panel    *PanelStatus   `json:"panel,omitempty"`
 }
 
 // AccountState is how one account is doing.

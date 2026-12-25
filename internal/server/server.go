@@ -20,14 +20,16 @@ import (
 // Server answers clients on one socket.
 type Server struct {
 	version  string
+	isPanel  func(pid int) bool
 	requests map[string]Request
 	watches  map[string]Watch
 	listener *net.UnixListener
 }
 
-// Listen opens the socket. Only the holder of pigeon's lock may call it, because
+// Listen opens the socket. isPanel says whether a process is the panel, and may
+// be nil. Only the holder of pigeon's lock may call it, because
 // it replaces a socket that a crash left behind.
-func Listen(socket, version string, requests []Request, watches []Watch) (*Server, error) {
+func Listen(socket, version string, isPanel func(pid int) bool, requests []Request, watches []Watch) (*Server, error) {
 	r, err := table(requests)
 	if err != nil {
 		return nil, err
@@ -48,7 +50,7 @@ func Listen(socket, version string, requests []Request, watches []Watch) (*Serve
 		l.Close()
 		return nil, err
 	}
-	return &Server{version: version, requests: r, watches: w, listener: l}, nil
+	return &Server{version: version, isPanel: isPanel, requests: r, watches: w, listener: l}, nil
 }
 
 // Serve answers clients until ctx ends, then disconnects them and removes the
@@ -82,28 +84,34 @@ func (s *Server) Serve(ctx context.Context) error {
 			cancel()
 			return err
 		}
-		if !sameUser(conn) {
+		cred, err := peer(conn)
+		if err != nil || int(cred.Uid) != os.Getuid() {
 			logs.Warn("refused a connection from another user")
 			conn.Close()
 			continue
 		}
+		access := Command
+		if s.isPanel != nil && s.isPanel(int(cred.Pid)) {
+			access = Panel
+		}
 		clients.Add(1)
 		logs.Go(func() {
 			defer clients.Done()
-			newClient(s, conn).run(ctx)
+			newClient(s, conn, access).run(ctx)
 		})
 	}
 }
 
-func sameUser(conn *net.UnixConn) bool {
+// peer is who is at the other end, as the system knows it.
+func peer(conn *net.UnixConn) (*unix.Ucred, error) {
 	raw, err := conn.SyscallConn()
 	if err != nil {
-		return false
+		return nil, err
 	}
 	var cred *unix.Ucred
 	var credErr error
 	err = raw.Control(func(fd uintptr) {
 		cred, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	})
-	return err == nil && credErr == nil && int(cred.Uid) == os.Getuid()
+	return cred, errors.Join(err, credErr)
 }
