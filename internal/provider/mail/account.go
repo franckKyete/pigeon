@@ -31,6 +31,9 @@ const (
 	quickly     = 500 * time.Millisecond
 	quicklyFor  = 30 * time.Second
 	longestWait = time.Minute
+	// lookAgain is how long after a check there is a second one. Servers don't
+	// always report mail that came in the moment before pigeon began to listen.
+	lookAgain = 5 * time.Second
 	// steady is how long a connection has to last before the next loss counts as
 	// a new one.
 	steady = time.Minute
@@ -226,8 +229,9 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 		return &storeError{err}
 	}
 
-	y := &syncer{session: c, sink: sink, index: newIndex(stored), pos: *pos, allIsArchive: a.settings.kind.AllIsArchive}
+	y := &syncer{session: c, sink: sink, index: newIndex(stored), pos: *pos, allIsArchive: a.settings.kind.AllIsArchive, empty: map[spot]bool{}}
 	full := clock.After(checkEvery)
+	again := true
 	for all := true; ; {
 		first := !y.pos.Synced
 		err := y.check(ctx, all)
@@ -251,6 +255,11 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 		if weak.Without(weak.FullCheck) {
 			full = nil
 		}
+		var look <-chan time.Time
+		if again && poll == nil && !weak.Without(weak.SecondLook) {
+			look = clock.After(lookAgain)
+		}
+		again = true
 		live := reported
 		if weak.Without(weak.Live) {
 			live = nil
@@ -264,6 +273,8 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 			case <-live:
 				logs.Step(ctx, "the server reports a change")
 			case <-poll:
+			case <-look:
+				again = false
 			case <-answers:
 			case <-full:
 				logs.Step(ctx, "time for a full check")

@@ -25,7 +25,7 @@ type State struct {
 	Silent bool
 	Paused bool      // by the user, else it is quiet hours
 	Until  time.Time // zero if nobody knows
-	// Began is when the last silence began, until Over is called. It is zero if
+	// Began is when the last silence began, until Over is called for it. It is zero if
 	// there was none.
 	Began time.Time
 }
@@ -175,9 +175,14 @@ func (s *Silence) Resume(ctx context.Context) error {
 	return err
 }
 
-// Over is called once the user was told about what came during the last silence.
-func (s *Silence) Over(ctx context.Context) error {
-	return s.change(ctx, func(k *kept, _ time.Time) { k.Began = time.Time{} })
+// Over is called once the user was told about what came during a silence, which
+// began at the given time. If another one has begun meanwhile, that one goes on.
+func (s *Silence) Over(ctx context.Context, began time.Time) error {
+	return s.change(ctx, func(k *kept, now time.Time) {
+		if _, quiet := during(s.hours(), now); !k.Paused && !quiet && k.Began.Equal(began) {
+			k.Began = time.Time{}
+		}
+	})
 }
 
 // Now is the current state.

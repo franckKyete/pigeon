@@ -61,6 +61,8 @@ type syncer struct {
 	told    bool // the core knows these folders
 
 	allIsArchive bool
+	// empty are messages that came without a header.
+	empty map[spot]bool
 }
 
 // lookForFolders asks the server which folders there are.
@@ -228,6 +230,7 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 // fetch stores new messages. complete is false if the server didn't send all of
 // them, even when asked again. Some may just have been deleted.
 func (y *syncer) fetch(ctx context.Context, f provider.FolderID, validity uint32, uids []imap.UID) (complete bool, err error) {
+	before := maps.Clone(y.empty)
 	for range 2 {
 		all, err := y.session.headers(uids)
 		if err != nil {
@@ -238,7 +241,15 @@ func (y *syncer) fetch(ctx context.Context, f provider.FolderID, validity uint32
 			if m.header == nil {
 				continue
 			}
-			y.index.found(spot{f, validity, m.uid}, readHeader(m.header, m.arrived, m.size), isRead(m.flags))
+			// Servers answer with an empty message if it was deleted or moved just
+			// now. Storing that would announce an email that nobody sent. If it is
+			// still there in the next check, it really is like that.
+			at := spot{f, validity, m.uid}
+			if len(m.header) == 0 && !before[at] && !weak.Without(weak.StillThere) {
+				y.empty[at] = true
+				continue
+			}
+			y.index.found(at, readHeader(m.header, m.arrived, m.size), isRead(m.flags))
 			uids = slices.DeleteFunc(slices.Clone(uids), func(uid imap.UID) bool { return uid == m.uid })
 		}
 		if len(uids) == 0 {

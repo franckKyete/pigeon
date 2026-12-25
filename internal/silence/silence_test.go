@@ -162,7 +162,7 @@ func TestPause(t *testing.T) {
 			t.Errorf("it ended at %v", at)
 		}
 		check("over, but not told", s, false, false, start, never)
-		if err := s.Over(t.Context()); err != nil {
+		if err := s.Over(t.Context(), s.Now().Began); err != nil {
 			t.Fatal(err)
 		}
 		check("told", s, false, false, never, never)
@@ -181,4 +181,34 @@ func TestUnreadablePause(t *testing.T) {
 	if err != nil || s.Now().Silent {
 		t.Errorf("got %+v, %v", s, err)
 	}
+}
+
+// A popup that is finished just when a pause begins doesn't end that silence.
+func TestOverComesLate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, err := New(t.Context(), &memory{}, func() (h [7]prefs.Span) { return h })
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := s.Now().Began
+		if err := s.Pause(t.Context(), time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		first := s.Now().Began
+		for _, began := range []time.Time{before, first} {
+			if err := s.Over(t.Context(), began); err != nil || !s.Now().Began.Equal(first) {
+				t.Errorf("the pause that began at %v is forgotten: %+v, %v", first, s.Now(), err)
+			}
+		}
+
+		// It ends and another begins before the summary of the first is finished.
+		s.Resume(t.Context())
+		time.Sleep(time.Minute)
+		if err := s.Over(t.Context(), before); err != nil || !s.Now().Began.Equal(first) {
+			t.Errorf("a silence that nobody was told about is over: %+v, %v", s.Now(), err)
+		}
+		if err := s.Over(t.Context(), first); err != nil || !s.Now().Began.IsZero() {
+			t.Errorf("it isn't over: %+v, %v", s.Now(), err)
+		}
+	})
 }

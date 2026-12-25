@@ -136,6 +136,13 @@ func (s *sorting) next(before map[spot]bool) (part []spot, more <-chan struct{})
 // sort signs in on the second connection and answers questions until something
 // goes wrong.
 func (a *Account) sort(ctx context.Context, s *sorting, signedIn *time.Time) error {
+	defer func() {
+		// Waking up ends both connections. This one must not come back before the
+		// other, or a refused password would be sent twice.
+		if context.Cause(ctx) == errWoken {
+			s.offline()
+		}
+	}()
 	if err := s.afterFirst(ctx); err != nil {
 		return err
 	}
