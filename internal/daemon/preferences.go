@@ -47,14 +47,15 @@ func (p *preferences) get() (prefs.Prefs, <-chan struct{}) {
 // until ctx ends.
 func (p *preferences) follow(ctx context.Context) <-chan struct{} {
 	c := make(chan struct{}, 1)
+	_, changed := p.get()
 	logs.Go(func() {
 		for {
-			_, changed := p.get()
 			select {
 			case <-ctx.Done():
 				return
 			case <-changed:
 			}
+			_, changed = p.get() // first, so that no later change is missed
 			select {
 			case c <- struct{}{}:
 			default: // one is waiting already

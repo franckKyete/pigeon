@@ -21,9 +21,6 @@ const (
 	// lookEvery is how often the clocks are compared. That finds a sleep on
 	// desktops that don't announce it.
 	lookEvery = 5 * time.Second
-	// shortest is a sleep that counts. The two clocks are never read at quite the
-	// same moment.
-	shortest = 2 * time.Second
 	// settle is how long a changing network gets. Several things change at once
 	// then, and they shall cause one new connection.
 	settle = time.Second
@@ -87,7 +84,7 @@ func (s *sleeps) look(announced bool) {
 	defer s.mu.Unlock()
 	now := clock.Slept()
 	took := now - s.mark
-	if took < shortest && (!announced || clock.Now().Sub(s.last) < again) {
+	if took < clock.ShortSleep && (!announced || clock.Now().Sub(s.last) < again) {
 		return
 	}
 	s.mark, s.last = now, clock.Now()

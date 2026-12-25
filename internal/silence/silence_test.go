@@ -175,3 +175,10 @@ func TestPause(t *testing.T) {
 		stop()
 	})
 }
+
+func TestUnreadablePause(t *testing.T) {
+	s, err := New(t.Context(), &memory{"from the future"}, func() (h [7]prefs.Span) { return h })
+	if err != nil || s.Now().Silent {
+		t.Errorf("got %+v, %v", s, err)
+	}
+}

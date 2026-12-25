@@ -46,6 +46,7 @@ type Silence struct {
 
 	mu   sync.Mutex
 	kept kept
+	loud time.Time // when it was last seen that nothing is silent
 }
 
 // kept is what is stored.
@@ -65,7 +66,9 @@ func New(ctx context.Context, store Store, hours func() [7]prefs.Span) (*Silence
 	}
 	if text != "" {
 		if err := json.Unmarshal([]byte(text), &s.kept); err != nil {
-			return nil, err
+			// Popups that come too early are better than no mail at all.
+			logs.Warn("the stored pause can't be read", logs.Err(err))
+			s.kept = kept{}
 		}
 	}
 	return s, nil
@@ -115,7 +118,13 @@ func (s *Silence) note(ctx context.Context) error {
 		case k.Paused:
 			k.Began = k.Since
 		case isQuiet:
-			k.Began = quiet.from
+			// Quiet hours that were only just set begin now, not at their start.
+			if k.Began = quiet.from; s.loud.After(quiet.from) {
+				k.Began = s.loud.Round(0)
+			}
+		}
+		if !k.Paused && !isQuiet {
+			s.loud = now
 		}
 	})
 }

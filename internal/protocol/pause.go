@@ -2,6 +2,9 @@
 
 package protocol
 
+// MaxPause is the longest pause in minutes. Without a time, one never ends.
+const MaxPause = 366 * 24 * 60
+
 // PauseFields are the fields of the request "pause". Without either, the pause
 // lasts until it is ended.
 type PauseFields struct {

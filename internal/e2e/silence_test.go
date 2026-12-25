@@ -16,7 +16,8 @@ import (
 func TestSilence(t *testing.T) {
 	t.Parallel()
 	c := testkit.NewComputer(t)
-	c.Setenv("TZ", "Europe/Berlin")
+	// Around noon, so that no pause until 08:00 ends during the test.
+	c.Setenv("TZ", fmt.Sprintf("Etc/GMT%+d", time.Now().UTC().Hour()-12))
 	c.Speed("10", "2h")
 	m := servers(t, c)
 	front := testkit.StartSwitch(t, m.dovecot.TLS)
@@ -29,11 +30,9 @@ func TestSilence(t *testing.T) {
 	silent := func(number int) tray.State { return tray.State{Number: number, Mark: tray.Silent} }
 
 	t.Log("wrong use")
-	for _, wrong := range [][]string{{"pause", "5s"}, {"pause", "until"}, {"pause", "1h", "2h"}, {"resume", "now"}} {
+	for _, wrong := range [][]string{{"pause", "5s"}, {"pause", "until"}, {"pause", "1h", "2h"}, {"pause", "9000h"}, {"pause", "until", "8:00"}, {"pause", "until", "25:00"}, {"resume", "now"}} {
 		want(t, c.Pigeon(wrong...), 2)
 	}
-	want(t, c.Pigeon("pause", "until", "8:00"), 1, "four digits")
-	want(t, c.Pigeon("pause", "until", "25:00"), 1, "four digits")
 
 	t.Log("a pause that survives a restart")
 	want(t, c.Pigeon("pause"), 0, "Paused until resumed")
@@ -111,6 +110,64 @@ func TestSilence(t *testing.T) {
 	noPopup(t, p, 3) // it isn't refused any more
 }
 
+// What popups already showed isn't in the summary of a silence, whether they are
+// still there or not.
+func TestSilenceAndOldPopups(t *testing.T) {
+	t.Parallel()
+	c := testkit.NewComputer(t)
+	c.Speed("10", "")
+	m := servers(t, c)
+	box := m.dovecot.Mailbox(t, "old")
+	p, bar := testkit.StartPopups(t, c.BusAddr), testkit.StartTray(t, c.BusAddr)
+	c.Start()
+	ready(t, c)
+	m.add(t, c, "old")
+	firstSync(t, c)
+	silent := func(number int) tray.State { return tray.State{Number: number, Mark: tray.Silent} }
+
+	box.Put("INBOX", testkit.Mail{Subject: subject("dismissed")})
+	popup(t, p, 1, friend, subject("dismissed"))
+	p.Dismiss()
+	a := box.Put("INBOX", testkit.Mail{Subject: subject("a")})
+	popup(t, p, 2, friend, subject("a"))
+	box.Put("INBOX", testkit.Mail{Subject: subject("b")})
+	popup1(t, p, "2 new emails")
+
+	t.Log("on screen while a silence begins")
+	want(t, c.Pigeon("pause"), 0)
+	box.Put("INBOX", testkit.Mail{Subject: subject("c")})
+	showsState(t, bar, silent(4))
+	box.SetRead("INBOX", a, true)
+	popup(t, p, 2, friend, subject("b"))
+
+	t.Log("a single email")
+	want(t, c.Pigeon("resume"), 0)
+	popup(t, p, 2, friend, subject("c"))
+	shows(t, bar, 3, false)
+
+	t.Log("the time of a pause is over")
+	want(t, c.Pigeon("pause", "1m"), 0) // 6 seconds
+	box.Put("INBOX", testkit.Mail{Subject: subject("d")})
+	box.Put("INBOX", testkit.Mail{Subject: subject("e")})
+	showsState(t, bar, silent(5))
+	popup(t, p, 2, friend, subject("c"))
+	if one := popupLike(t, p, "2 new emails since "); strings.Contains(one.Text, subject("c")) {
+		t.Errorf("the summary is %+v", one)
+	}
+	p.Dismiss()
+
+	t.Log("while pigeon isn't running")
+	want(t, c.Pigeon("pause", "1m"), 0)
+	box.Put("INBOX", testkit.Mail{Subject: subject("f")})
+	box.Put("INBOX", testkit.Mail{Subject: subject("g")})
+	showsState(t, bar, silent(7))
+	c.Running().Stop()
+	noPopup(t, p, 2)
+	time.Sleep(6 * time.Second)
+	c.Start()
+	popupLike(t, p, "2 new emails since ")
+}
+
 func TestQuietHours(t *testing.T) {
 	t.Parallel()
 	c := testkit.NewComputer(t)
@@ -144,7 +201,10 @@ func TestQuietHours(t *testing.T) {
 	showsState(t, bar, tray.State{Number: 2, Mark: tray.Silent})
 	noPopup(t, p, 0)
 	c.Running().Sleep()
-	popup1(t, p, "2 new emails since "+from.Format("15:04"))
+	// They were only just set, so the silence didn't begin two hours ago.
+	if one := popupLike(t, p, "2 new emails since "); strings.HasSuffix(one.Title, from.Format("15:04")) {
+		t.Errorf("the summary is %+v", one)
+	}
 	shows(t, bar, 2, false)
 }
 

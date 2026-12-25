@@ -12,6 +12,7 @@ import (
 
 	"github.com/franckKyete/pigeon/internal/accounts"
 	"github.com/franckKyete/pigeon/internal/cache"
+	"github.com/franckKyete/pigeon/internal/clock"
 	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/provider"
@@ -196,4 +197,21 @@ func TestStorageErrorIsShown(t *testing.T) {
 		s := e.States()[a.ID]
 		return s.Status == provider.Offline && errors.Is(s.Err, broken)
 	})
+}
+
+// Between waking up and noticing it, what is known of the mail is already old.
+func TestCatchesUpFromTheFirstMoment(t *testing.T) {
+	e := New(nil, nil, nil)
+	e.listed = true
+	if e.CatchingUp() {
+		t.Error("it catches up without a reason")
+	}
+	clock.PretendSleep(time.Hour)
+	if !e.CatchingUp() {
+		t.Error("a sleep isn't seen before Wake")
+	}
+	e.Wake()
+	if e.CatchingUp() {
+		t.Error("it still catches up, though no account is behind")
+	}
 }

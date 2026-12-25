@@ -58,8 +58,8 @@ None of them shows names or subjects. All but the one about another program stay
 ## Pause and quiet hours
 
 - **Pause:** for 1 hour, until 08:00, or until resumed. It survives a restart. Until 08:00 means the next time that clocks show it, so shortly after midnight it is the same morning.
-- **Quiet hours:** off until set. Times per weekday, in local time, in the configuration.
-- Silence ends when neither applies. The summary covers what the number still counts, such as "12 new emails since 20:00". Opening the panel during the silence therefore leaves only later mail to report. Mail that a popup had already shown before the silence isn't reported again. A single email gets its ordinary popup.
+- **Quiet hours:** off until set. Times per weekday, in local time, in the configuration. A changed time zone applies after pigeon restarts.
+- Silence ends when neither applies. The summary covers what the number still counts, such as "12 new emails since 20:00". Opening the panel during the silence therefore leaves only later mail to report. Mail that a popup had already shown before the silence isn't reported again. A single email gets its ordinary popup. A popup that is still on screen when a silence begins only loses mail that was handled elsewhere, and the summary takes its place.
 - Returned snoozes wait too, because they follow the same rules as new mail.
 - Refused sign-in also waits, and is announced afterwards only if still refused. The icon and panel show it at once.
 - The desktop's own do-not-disturb mode is left to the desktop.

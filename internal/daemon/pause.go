@@ -13,14 +13,11 @@ import (
 	"github.com/franckKyete/pigeon/internal/silence"
 )
 
-// maxPause is longer than anyone plans. Without a time, a pause never ends.
-const maxPause = 366 * 24 * 60
-
 func (d *Daemon) pauseRequest() server.Request {
 	return server.Define("pause", server.Command, func(ctx context.Context, f protocol.PauseFields) (any, error) {
 		until := time.Time{}
 		switch {
-		case f.Minutes < 0 || f.Minutes > maxPause || f.Minutes > 0 && f.Until != "":
+		case f.Minutes < 0 || f.Minutes > protocol.MaxPause || f.Minutes > 0 && f.Until != "":
 			return nil, &protocol.Error{Kind: protocol.BadRequest, Text: "A pause lasts from 1 minute to a year, or until a time"}
 		case f.Minutes > 0:
 			until = clock.Now().Add(time.Duration(f.Minutes) * time.Minute)
@@ -86,6 +83,7 @@ func describeSilence(s silence.State) protocol.Silence {
 // moment is a time as short as it can be understood: with the day if it isn't
 // within a day from now.
 func moment(t time.Time) string {
+	t = t.Local() // it may have been stored in another time zone
 	if d := t.Sub(clock.Now()); d > 24*time.Hour || d < -24*time.Hour {
 		return t.Format("Mon 2 Jan 15:04")
 	}

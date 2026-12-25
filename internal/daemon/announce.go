@@ -81,42 +81,50 @@ func (a *announcer) look(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var about []cache.Ref
+	var shown, untold []cache.Ref
 	for _, m := range all {
-		if !m.Told && !a.unnoted[m.Ref] || slices.Contains(a.shown, m.Ref) {
-			about = append(about, m.Ref)
+		if slices.Contains(a.shown, m.Ref) {
+			shown = append(shown, m.Ref)
+		} else if !m.Told && !a.unnoted[m.Ref] {
+			untold = append(untold, m.Ref)
 		}
+	}
+	quiet := a.silence.Now()
+	about, since := append(shown, untold...), a.since
+	switch {
+	case quiet.Silent:
+		about = shown // new mail waits, but what was handled elsewhere still goes
+	case !quiet.Began.IsZero() && len(untold) > 0:
+		// The summary of a silence takes the place of what was there before.
+		about, since = untold, quiet.Began
 	}
 	if len(about) == 0 {
 		a.popup.Close(ctx)
-	}
-	quiet := a.silence.Now()
-	if quiet.Silent || a.engine.CatchingUp() {
-		return nil // what was read elsewhere meanwhile shall not be shown
-	}
-	if len(about) == 0 {
+		if quiet.Silent {
+			return nil
+		}
 		return a.silence.Over(ctx)
+	}
+	if a.engine.CatchingUp() {
+		return nil // what was read elsewhere meanwhile shall not be shown
 	}
 	letters, err := a.cache.Letters(ctx, about)
 	if err != nil || len(letters) == 0 {
 		return err
 	}
 	fresh := slices.ContainsFunc(letters, func(l cache.Letter) bool { return !slices.Contains(a.shown, l.Ref) })
-	if fresh && !quiet.Began.IsZero() {
-		a.since = quiet.Began
-	}
 	names, err := a.names(ctx)
 	if err != nil {
 		return err
 	}
-	title, text := emailText(letters, names, a.since)
+	title, text := emailText(letters, names, since)
 	if said := title + "\n" + text; said != a.said || fresh {
 		if err := a.popup.Show(ctx, title, text, "email.arrived"); err != nil {
 			return err
 		}
 		crashstep.At(crashstep.PopupShown)
 		// Only what it names or counts: the rest may not be downloaded again yet.
-		a.shown, a.said = nil, said
+		a.shown, a.said, a.since = nil, said, since
 		for _, l := range letters {
 			a.shown = append(a.shown, l.Ref)
 			a.unnoted[l.Ref] = true
@@ -127,6 +135,9 @@ func (a *announcer) look(ctx context.Context) error {
 			return err
 		}
 		clear(a.unnoted)
+	}
+	if quiet.Silent {
+		return nil
 	}
 	return a.silence.Over(ctx)
 }

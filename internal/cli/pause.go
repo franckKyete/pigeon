@@ -32,11 +32,17 @@ func runPause(e *env, args []string) error {
 	switch {
 	case len(rest) == 0:
 	case len(rest) == 2 && rest[0] == "until":
+		if _, err := time.Parse("15:04", rest[1]); err != nil || len(rest[1]) != len("08:00") {
+			return wrongUse("Write the time with four digits, such as pigeon pause until 08:00")
+		}
 		f.Until = rest[1]
 	case len(rest) == 1:
 		d, err := time.ParseDuration(rest[0])
 		if err != nil || d < time.Minute || d%time.Minute != 0 {
 			return wrongUse("Use whole minutes, such as pigeon pause 1h or pigeon pause 90m")
+		}
+		if d > protocol.MaxPause*time.Minute {
+			return wrongUse("A pause lasts a year at most. Without a time it lasts until you resume")
 		}
 		f.Minutes = int(d / time.Minute)
 	default:

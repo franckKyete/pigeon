@@ -28,8 +28,8 @@ func on(hours [7]prefs.Span, year int, month time.Month, day int, zone *time.Loc
 	return s, true
 }
 
-// during returns the quiet hours around a moment. Those that follow each other
-// without a gap count as one.
+// during returns the quiet hours around a moment. If more follow without a
+// gap, until is the end of the last ones.
 func during(hours [7]prefs.Span, now time.Time) (s span, ok bool) {
 	one := func(t time.Time) (found span, ok bool) {
 		year, month, day := t.Date()
