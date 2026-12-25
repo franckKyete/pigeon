@@ -57,6 +57,7 @@
 
 - **"ok" means the daemon has stored it,** not that the mail server has done it. Whatever comes later arrives through what you watch.
 - **Errors** have a kind for programs and a text for people: `not_allowed`, `not_found`, `not_supported`, `changed`, `offline`, `locked`, `too_large`, `bad_request`, `unknown_request`, `sign_in`, `failed`. The server's own words are in a separate field.
+- **The panel's `opened` and `closed`** carry the number from the watch `panel`, so that a late answer about an earlier opening is ignored.
 - **Questions are asked by the daemon,** so neither a panel mistake nor a tool can skip one. They cover suspicious links, a forgotten attachment, a different organizer, unsubscribing, certificates, removing an account and quitting. A key works once, only for exactly that request, and only while nothing about it has changed.
 - **After a lost connection** a client connects and watches again. It gets the whole state, so nothing has to be replayed.
 - **Repeating a request is safe.** A draft can be sent only once: a second `draft.send` returns the outbox entry of the first.
@@ -73,6 +74,9 @@
 | `draft` | Text, sender, recipients, files with progress, limits, notes such as "Sending from Club" |
 | `outbox` | Entries with state, words and buttons |
 | `accounts`, `calendars` | Settings, without secrets |
+| `panel` | For the panel only: whether it should be open, with a number that grows each time it is asked to open or close |
+
+A watch with the `id` of a running one takes its place, which is how a client asks for more rows. The list takes `new`, which puts conversations with new mail first and marks them.
 
 ## What can be asked
 

@@ -7,6 +7,7 @@ package popup
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -55,7 +56,11 @@ type Desktop struct {
 	open  map[uint32]*Popup
 	// closed remembers when popups were closed, as this can be known before their
 	// own number is.
-	closed  map[uint32]dbus.Sequence
+	closed map[uint32]dbus.Sequence
+	// coming are the popups that stay and that the service hasn't numbered yet.
+	// leaving is set once no new one may be asked for.
+	coming  map[chan struct{}]bool
+	leaving bool
 	started time.Time // when pigeon last asked the desktop to start a service
 }
 
@@ -107,7 +112,7 @@ func (d *Desktop) follow(ctx context.Context) {
 		}
 	}
 	d.mu.Lock()
-	d.bus = bus
+	d.bus, d.leaving = bus, false
 	d.mu.Unlock()
 	defer func() {
 		d.mu.Lock()
@@ -150,6 +155,17 @@ func (d *Desktop) follow(ctx context.Context) {
 func (d *Desktop) leave(ctx context.Context) {
 	limited, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
+	// One that was just asked for can only be closed once its number is here.
+	d.mu.Lock()
+	d.leaving = true
+	coming := slices.Collect(maps.Keys(d.coming))
+	d.mu.Unlock()
+	for _, numbered := range coming {
+		select {
+		case <-numbered:
+		case <-limited.Done():
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for id, p := range d.open {
@@ -239,8 +255,15 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 		text = escape(text)
 	}
 	expires := int32(-1) // as the desktop likes
+	numbered := func() {}
 	if p.stays {
 		expires = 0
+		// The answer is wanted even while pigeon stops, to close the popup.
+		done, ok := d.expect()
+		if !ok {
+			return ErrNoService
+		}
+		numbered, ctx = done, context.WithoutCancel(ctx)
 	}
 	call := bus.Object(owner, object).GoWithContext(ctx, service+".Notify", 0, make(chan *dbus.Call, 1),
 		"Pigeon", id, "mail-unread", title, text, []string{}, map[string]dbus.Variant{
@@ -249,6 +272,7 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 		}, expires)
 	select {
 	case <-call.Done:
+		defer numbered()
 		return p.answered(call, owner)
 	case <-time.After(answerTime):
 	}
@@ -258,6 +282,7 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 	logs.Go(func() {
 		<-call.Done
 		err := p.answered(call, owner)
+		numbered()
 		d.mu.Lock()
 		p.asking = nil
 		if err == nil {
@@ -267,6 +292,27 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 		d.Changed.Send()
 	})
 	return ErrSlow
+}
+
+// expect notes that a popup that stays is being asked for, unless it is too late
+// for that. done is called once its number is known.
+func (d *Desktop) expect() (done func(), ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.leaving {
+		return nil, false
+	}
+	if d.coming == nil {
+		d.coming = map[chan struct{}]bool{}
+	}
+	c := make(chan struct{})
+	d.coming[c] = true
+	return func() {
+		d.mu.Lock()
+		delete(d.coming, c)
+		d.mu.Unlock()
+		close(c)
+	}, true
 }
 
 // answered takes in the number that the service gave the popup.
@@ -312,7 +358,9 @@ func (p *Popup) Close(ctx context.Context) {
 	if p.id == 0 {
 		return
 	}
-	d.bus.Object(d.owner, object).CallWithContext(ctx, service+".CloseNotification", dbus.FlagNoReplyExpected, p.id)
+	// Also while pigeon stops: the popup counts as gone from here on, so nothing
+	// else would close it.
+	d.bus.Object(d.owner, object).CallWithContext(context.WithoutCancel(ctx), service+".CloseNotification", dbus.FlagNoReplyExpected, p.id)
 	delete(d.open, p.id)
 	p.id = 0
 }

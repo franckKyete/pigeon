@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -40,6 +41,8 @@ type computer struct {
 	store *storage.Storage
 	cache *cache.Cache
 	marks *Marks
+
+	panelOpen bool
 }
 
 func start(t *testing.T) *computer {
@@ -65,7 +68,7 @@ func (c *computer) open() {
 		c.t.Fatal(err)
 	}
 	c.store, c.cache = store, cache.New(store.Cache)
-	c.marks = New(store, c.cache)
+	c.marks = New(store, c.cache, func() bool { return c.panelOpen })
 	for id := range 2 {
 		if _, err := c.cache.Begin(c.t.Context(), int64(id+1)); err != nil {
 			c.t.Fatal(err)
@@ -197,4 +200,38 @@ func TestNewCache(t *testing.T) {
 	// last one that was marked.
 	c.apply(1, arriving("f"))
 	c.want("after it", 3)
+}
+
+// While the panel is open nothing is new, but it goes on showing what was.
+func TestPanelOpen(t *testing.T) {
+	c := start(t)
+	fresh := func(what string, want ...string) {
+		t.Helper()
+		refs, err := c.marks.Fresh(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range refs {
+			got = append(got, string(r.Message))
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", what, got, want)
+		}
+	}
+	c.apply(1, arriving("a"))
+	c.want("closed", 1)
+	fresh("closed", "a")
+	c.panelOpen = true
+	c.want("opening", 0)
+	fresh("opening", "a")
+	c.apply(1, arriving("b"))
+	c.want("arriving while open", 0)
+	fresh("arriving while open", "a", "b")
+	c.apply(1, arriving("c"))
+	c.panelOpen = false
+	// It arrived while the panel was open, though nobody had looked yet.
+	c.want("closing", 1)
+	fresh("closing", "c")
 }

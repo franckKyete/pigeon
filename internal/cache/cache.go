@@ -111,6 +111,9 @@ type Filter struct {
 	Account int64 // 0 means all
 	Unread  bool
 	Limit   int
+	// New are messages that haven't been looked at. Their conversations come
+	// first and say so.
+	New []Ref
 }
 
 // Conversation is one line of the inbox list.
@@ -121,6 +124,7 @@ type Conversation struct {
 	Subject string   // of the newest message
 	Newest  int64    // milliseconds since 1970
 	Unread  bool
+	New     bool
 }
 
 // Sender is one person in a conversation.
@@ -144,9 +148,18 @@ func (c *Cache) List(ctx context.Context, f Filter) (list []Conversation, more b
 		return nil, false, err
 	}
 	defer tx.Rollback()
+	fresh := "0"
+	if len(f.New) > 0 {
+		refs, err := refs(f.New)
+		if err != nil {
+			return nil, false, err
+		}
+		fresh = `id IN (SELECT m.conversation FROM json_each(?) j JOIN messages m ON m.account = j.value ->> 0 AND m.id = j.value ->> 1)`
+		args = append([]any{refs}, args...)
+	}
 	list, err = collect(ctx, tx, func(rows *sql.Rows) (v Conversation, err error) {
-		return v, rows.Scan(&v.ID, &v.Account, &v.Newest, &v.Unread)
-	}, `SELECT id, account, newest, unread > 0 FROM conversations WHERE `+where+` ORDER BY newest DESC, id DESC LIMIT ?`, append(args, f.Limit+1)...)
+		return v, rows.Scan(&v.ID, &v.Account, &v.Newest, &v.Unread, &v.New)
+	}, `SELECT id, account, newest, unread > 0, `+fresh+` AS fresh FROM conversations WHERE `+where+` ORDER BY fresh DESC, newest DESC, id DESC LIMIT ?`, append(args, f.Limit+1)...)
 	if err != nil {
 		return nil, false, err
 	}

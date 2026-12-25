@@ -110,7 +110,7 @@ archive = ["e"]      # replaces the default keys of this action; [] removes them
 
 | Command | What it does | If pigeon isn't running |
 |---|---|---|
-| `toggle` | Opens or closes the panel | Starts it, then opens |
+| `toggle` | Opens or closes the panel | Starts it, then opens. Until there is a service (M5), says so |
 | `compose [mailto:…]` | Opens the writing view | The same |
 | `list` | Prints inbox conversations. `--account`, `--unread` | Says so |
 | `badge --follow` | Feeds the bar ([new mail](new-mail.md)) | Shows nothing and waits |
@@ -233,6 +233,8 @@ If the cache is downloaded again, that counts as a first sync. Mail that arrived
 - **Crash messages:** log the kind of error and the stack, not the error's text, which can quote mail.
 - **Starting other programs:** `systemd-run --user --scope` with a fixed `--description`. Without one, systemd uses the whole command as the description, which would put account names, Message-IDs and links in the journal.
 - **Panel output:** Quickshell keeps its own log in the runtime folder. Don't copy it to the journal, only that the panel stopped and its exit code. The panel must never print mail.
+- **Without a Wayland session** pigeon starts no panel. Without any panel, a click on the tray icon still sets the number to zero.
+- **Crash dumps:** pigeond sets the soft limit to 0 for itself, and so for everything it starts. A program that should leave dumps, such as aerc, has to get the limit back.
 - **Panel files:** turn off Quickshell's reloading on file changes, which is on by default: start it with `QS_DISABLE_FILE_WATCHER=1`.
 - **Panel crashes:** start Quickshell with `QS_DISABLE_CRASH_HANDLER=1`, so that a crash ends the process and only pigeon restarts it. Otherwise Quickshell restarts itself under the same process number, opens its own crash window and keeps a report in `~/.cache/quickshell/crashes`. Set it in the environment: a `//@ pragma Env` line in the panel's file comes too late ([test](https://github.com/franckKyete/pigeon/issues/33)). It needs Quickshell 0.3.0 or newer.
 - **Keyring entries** are labelled with the account's random number, not its address.

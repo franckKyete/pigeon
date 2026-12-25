@@ -187,6 +187,9 @@ func (c *Computer) Start() *Daemon {
 	return d
 }
 
+// PID is the process number of pigeond.
+func (d *Daemon) PID() int { return d.cmd.Process.Pid }
+
 // Log is everything pigeond has written so far.
 func (d *Daemon) Log() string { return d.log.String() }
 

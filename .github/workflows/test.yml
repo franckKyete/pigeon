@@ -21,11 +21,37 @@ jobs:
       # The test servers refuse to run as root, so an ordinary user runs the tests.
       - name: Install packages
         run: |
-          pacman -Syu --noconfirm --needed git go dbus dovecot
+          pacman -Syu --noconfirm --needed git go dbus dovecot \
+            quickshell qt6-declarative qt6-wayland inter-font sway wtype grim procps-ng
           useradd --create-home tester
+          # Arch lets sway raise its own priority. A container may not give that, and
+          # then sway doesn't start at all.
+          setcap -r "$(command -v sway)"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # the upgrade test builds the programs of M1
       - run: chown -R tester .
       - run: runuser -u tester -- env HOME=/home/tester make ${{ matrix.target }}
+      # The panel's pictures as this container draws them, and old and difference
+      # where one changed. internal/panel/test/README.md says how to commit them.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shots-${{ matrix.target }}
+          path: shots-out
+          if-no-files-found: ignore
+      # The same as text, for where the artifact's storage can't be reached but
+      # the logs can. Only when they aren't the committed ones.
+      - name: Print pictures that changed
+        if: always() && matrix.target == 'test-all'
+        run: |
+          [ -d shots-out/new ] || exit 0
+          # The test passes then, and "go test" shows nothing of a passing package.
+          if ! cmp -s shots-out/new/versions.txt internal/panel/test/shots/versions.txt; then
+            echo "::warning file=internal/panel/test/shots/versions.txt::The panel's pictures weren't compared, as they were drawn with other versions. New ones are needed, in a commit of their own (internal/panel/test/README.md)."
+          fi
+          if diff -rq shots-out/new internal/panel/test/shots; then exit 0; fi
+          echo "-----BEGIN SHOTS-----"
+          tar -cz -C shots-out . | base64
+          echo "-----END SHOTS-----"
