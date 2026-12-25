@@ -31,7 +31,7 @@ var usual = map[provider.Role][]string{
 }
 
 // readFolders names the folders of an account and finds out what they are for.
-func readFolders(list []*imap.ListData) []provider.Folder {
+func readFolders(list []*imap.ListData, allIsArchive bool) []provider.Folder {
 	var all []provider.Folder
 	taken := map[provider.Role]bool{}
 	for _, l := range list {
@@ -43,7 +43,11 @@ func readFolders(list []*imap.ListData) []provider.Folder {
 			f.ID, f.Name, f.Role = "INBOX", "Inbox", provider.Inbox
 		}
 		for _, attr := range l.Attrs {
-			if role, ok := marks[attr]; ok && f.Role == "" && !taken[role] {
+			role, ok := marks[attr]
+			if attr == imap.MailboxAttrAll && allIsArchive {
+				role, ok = provider.Archive, true
+			}
+			if ok && f.Role == "" && !taken[role] {
 				f.Role = role
 			}
 		}

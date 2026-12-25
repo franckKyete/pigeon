@@ -59,6 +59,8 @@ type syncer struct {
 	pos     position
 	folders []provider.Folder
 	told    bool // the core knows these folders
+
+	allIsArchive bool
 }
 
 // lookForFolders asks the server which folders there are.
@@ -67,7 +69,7 @@ func (y *syncer) lookForFolders() error {
 	if err != nil {
 		return err
 	}
-	if now := readFolders(list); !slices.Equal(now, y.folders) {
+	if now := readFolders(list, y.allIsArchive); !slices.Equal(now, y.folders) {
 		y.folders, y.told = now, false
 	}
 	return nil

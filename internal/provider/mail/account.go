@@ -44,8 +44,8 @@ type Account struct {
 }
 
 // Open prepares an account. It connects once Sync runs.
-func Open(s provider.Settings) (*Account, error) {
-	a, err := readAccount(s)
+func Open(s provider.Settings, kind Kind) (*Account, error) {
+	a, err := readAccount(s, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -58,13 +58,42 @@ func (a *Account) Wake() { a.woken.Send() }
 // Sync keeps the core up to date until ctx ends, or until the server refuses the
 // sign-in.
 func (a *Account) Sync(ctx context.Context, from provider.Position, sink provider.Sink) error {
+	pos := readPosition(from)
+	if a.settings.kind.Threads == nil {
+		return a.keep(ctx, sink.Status, func(ctx context.Context, signedIn *time.Time) error {
+			return a.stay(ctx, &pos, sink, nil, signedIn)
+		})
+	}
+	both, cancel := context.WithCancelCause(ctx)
+	var s sorting
+	second := make(chan struct{})
+	logs.Go(func() {
+		defer close(second)
+		quiet := func(provider.Status, error) {} // mail arrives without this connection
+		cancel(a.keep(both, quiet, func(ctx context.Context, signedIn *time.Time) error { return a.sort(ctx, &s, signedIn) }))
+	})
+	err := a.keep(both, sink.Status, func(ctx context.Context, signedIn *time.Time) error {
+		return a.stay(ctx, &pos, sink, &s, signedIn)
+	})
+	cancel(nil)
+	<-second
+	// A refusal on either connection stops the account.
+	if cause := context.Cause(both); ctx.Err() == nil && errors.Is(cause, provider.ErrSignIn) {
+		sink.Status(provider.SignInRefused, cause)
+		return cause
+	}
+	return err
+}
+
+// keep opens a connection again whenever stay loses it. It returns when ctx ends,
+// or when trying again makes no sense until the user has done something.
+func (a *Account) keep(ctx context.Context, status func(provider.Status, error), stay func(ctx context.Context, signedIn *time.Time) error) error {
 	woken, stop := signal.Listen(&a.woken)
 	defer stop()
-	pos := readPosition(from)
 	var tries retries
 	for {
 		signedIn := time.Time{}
-		err := a.untilWoken(ctx, woken, func(ctx context.Context) error { return a.stay(ctx, &pos, sink, &signedIn) })
+		err := a.untilWoken(ctx, woken, func(ctx context.Context) error { return stay(ctx, &signedIn) })
 		var store *storeError
 		switch {
 		case ctx.Err() != nil:
@@ -72,18 +101,22 @@ func (a *Account) Sync(ctx context.Context, from provider.Position, sink provide
 		case errors.As(err, &store):
 			return err
 		case errors.Is(err, provider.ErrSignIn):
-			sink.Status(provider.SignInRefused, err)
+			status(provider.SignInRefused, err)
 			return err
 		case errors.Is(err, errWoken):
 			logs.Step(ctx, "connecting again after waking up")
-			sink.Status(provider.Offline, nil)
+			status(provider.Offline, nil)
 			tries = retries{}
 			continue
 		}
+		var u *unsafe
+		if errors.As(err, &u) {
+			err = question(a.settings.kind, err, nil)
+		}
 		// Nothing secret was sent yet, and nothing is until the user says yes.
 		var yes *provider.NeedsYes
-		if errors.As(question(err, nil), &yes) {
-			sink.Status(provider.Unsafe, yes)
+		if errors.As(err, &yes) {
+			status(provider.Unsafe, yes)
 			return yes
 		}
 		if signedIn.IsZero() {
@@ -91,7 +124,7 @@ func (a *Account) Sync(ctx context.Context, from provider.Position, sink provide
 		} else {
 			logs.Step(ctx, "the connection ended", logs.Err(err))
 		}
-		sink.Status(provider.Offline, err)
+		status(provider.Offline, err)
 		if !signedIn.IsZero() {
 			tries.lost(clock.Now().Sub(signedIn))
 		}
@@ -170,21 +203,22 @@ func (r *retries) next() time.Duration {
 	return r.wait
 }
 
-// stay signs in and syncs until something goes wrong.
-func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, signedIn *time.Time) error {
+// stay signs in and syncs until something goes wrong. s is nil if the server has
+// no conversations of its own.
+func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s *sorting, signedIn *time.Time) error {
 	reported := make(chan struct{}, 1)
-	s, err := openSession(ctx, a.settings, listening(reported))
+	c, err := openSession(ctx, a.settings, listening(reported))
 	if err != nil {
 		return err
 	}
-	defer s.close()
+	defer c.close()
 	*signedIn = clock.Now()
 	stored, err := sink.Stored(ctx)
 	if err != nil {
 		return &storeError{err}
 	}
 
-	y := &syncer{session: s, sink: sink, index: newIndex(stored), pos: *pos}
+	y := &syncer{session: c, sink: sink, index: newIndex(stored), pos: *pos, allIsArchive: a.settings.kind.AllIsArchive}
 	full := clock.After(checkEvery)
 	for all := true; ; {
 		first := !y.pos.Synced
@@ -194,12 +228,16 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 			return err
 		}
 		sink.Status(provider.Online, nil)
+		var answers <-chan struct{}
+		if s != nil {
+			answers = s.ask(y.index.unsorted())
+		}
 		if all = false; first {
 			continue // so that the inbox is open for the next step
 		}
 
 		var poll <-chan time.Time
-		if !s.caps.Has(imap.CapIdle) {
+		if !c.caps.Has(imap.CapIdle) {
 			poll = clock.After(pollEvery)
 		}
 		if weak.Without(weak.FullCheck) {
@@ -209,7 +247,7 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 		if weak.Without(weak.Live) {
 			live = nil
 		}
-		err = s.watch(func(lost <-chan struct{}) error {
+		err = c.watch(func(lost <-chan struct{}) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -218,6 +256,7 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 			case <-live:
 				logs.Step(ctx, "the server reports a change")
 			case <-poll:
+			case <-answers:
 			case <-full:
 				logs.Step(ctx, "time for a full check")
 				all, full = true, clock.After(checkEvery)
@@ -226,6 +265,16 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 		})
 		if err != nil {
 			return err
+		}
+		if s != nil {
+			for at, thread := range s.answers() {
+				y.index.sorted(at, thread)
+			}
+			if y.index.changes() > 0 {
+				if err := y.store(ctx, false); err != nil {
+					return err
+				}
+			}
 		}
 	}
 }

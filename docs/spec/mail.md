@@ -74,6 +74,9 @@
 
 - Dovecot's THREAD command is not used for grouping. Its `REFERENCES` method also joins by subject, which breaks the headers-only rule.
 - Thread IDs and headers can disagree, so pigeon needs its own conversation identity that survives a regroup.
+- Once Gmail has named a thread, headers no longer join it with another.
+- Open the folder again before asking for the thread of a new message. A server may answer nothing about messages that came since.
+- Gmail refuses too many connections (15 per account) with the same kind of answer as a wrong password. Only the words differ, so pigeon looks at them and tries again.
 
 ## Folders
 

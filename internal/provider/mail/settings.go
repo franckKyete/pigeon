@@ -28,6 +28,7 @@ func Secrets() []string { return []string{settingPassword} }
 
 // account is the settings, read and checked.
 type account struct {
+	kind                               Kind
 	receiving, sending                 Server
 	receivingAccepted, sendingAccepted string
 	user, password                     string
@@ -39,15 +40,15 @@ var knownSettings = []string{
 	settingReceiving, settingReceivingAccepted, settingSending, settingSendingAccepted, settingUser, settingPassword,
 }
 
-func readAccount(s provider.Settings) (account, error) {
+func readAccount(s provider.Settings, kind Kind) (account, error) {
 	for name := range s {
 		if !slices.Contains(knownSettings, name) {
 			return account{}, &provider.Failure{Err: provider.ErrSettings, Text: fmt.Sprintf("There is no setting called %q", name)}
 		}
 	}
-	a := account{
-		receivingAccepted: s[settingReceivingAccepted], sendingAccepted: s[settingSendingAccepted],
-		user: s[settingUser], password: s[settingPassword],
+	a := account{kind: kind, user: s[settingUser], password: s[settingPassword]}
+	if !kind.AlwaysEncrypted {
+		a.receivingAccepted, a.sendingAccepted = s[settingReceivingAccepted], s[settingSendingAccepted]
 	}
 	if err := checkAddress(s[provider.SettingAddress]); err != nil {
 		return a, err

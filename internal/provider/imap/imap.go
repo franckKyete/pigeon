@@ -6,8 +6,6 @@ package imap
 import (
 	"context"
 
-	"github.com/emersion/go-imap/v2/imapclient"
-
 	"github.com/franckKyete/pigeon/internal/provider"
 	"github.com/franckKyete/pigeon/internal/provider/mail"
 )
@@ -16,7 +14,9 @@ import (
 type Provider struct{}
 
 // Name is stored with each account.
-func (Provider) Name() string { return "imap" }
+func (Provider) Name() string { return mail.Ordinary }
+
+func (Provider) kind() mail.Kind { return mail.Kind{Name: mail.Ordinary} }
 
 func (Provider) Form(ctx context.Context, s provider.Settings) ([]provider.Field, error) {
 	return mail.Form(ctx, s)
@@ -25,11 +25,11 @@ func (Provider) Form(ctx context.Context, s provider.Settings) ([]provider.Field
 func (Provider) Secrets() []string { return mail.Secrets() }
 
 func (p Provider) Check(ctx context.Context, s provider.Settings) (string, error) {
-	return p.Name(), mail.Check(ctx, s, func(*imapclient.Client) error { return nil })
+	return mail.Check(ctx, s, p.kind())
 }
 
-func (Provider) Open(_ context.Context, s provider.Settings) (provider.Account, error) {
-	a, err := mail.Open(s)
+func (p Provider) Open(_ context.Context, s provider.Settings) (provider.Account, error) {
+	a, err := mail.Open(s, p.kind())
 	if err != nil {
 		return nil, err
 	}

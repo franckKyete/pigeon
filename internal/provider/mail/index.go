@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/emersion/go-imap/v2"
@@ -24,6 +25,10 @@ type index struct {
 	// conversation that each Message-ID belongs to, seen or only mentioned.
 	groups      map[provider.ConversationKey]map[*known]bool
 	byReference map[string]provider.ConversationKey
+	// byThread is the conversation for each of the server's own, and claimed the
+	// other way round. Only some servers have them.
+	byThread map[uint64]provider.ConversationKey
+	claimed  map[provider.ConversationKey]uint64
 
 	// What has changed since the last batch.
 	fresh   map[provider.MessageID]provider.Message
@@ -36,6 +41,7 @@ type known struct {
 	id           provider.MessageID
 	conversation provider.ConversationKey
 	references   []string // its own Message-ID included
+	thread       uint64   // the server's own conversation, or 0
 	spots        map[spot]bool
 }
 
@@ -48,19 +54,24 @@ type spot struct {
 }
 
 // ref is how the core stores a spot.
-func (s spot) ref(read bool) string {
+func (s spot) ref(read bool, thread uint64) string {
 	text := fmt.Sprintf("%d/%d", s.validity, s.uid)
 	if read {
 		text += " read"
 	}
+	if thread != 0 {
+		text += fmt.Sprintf(" thread %x", thread)
+	}
 	return text
 }
 
-func readRef(p provider.Place) (s spot, read, ok bool) {
+func readRef(p provider.Place) (s spot, read bool, thread uint64, ok bool) {
 	s.folder = p.Folder
-	text, read := strings.CutSuffix(p.Ref, " read")
+	text, name, _ := strings.Cut(p.Ref, " thread ")
+	thread, _ = strconv.ParseUint(name, 16, 64)
+	text, read = strings.CutSuffix(text, " read")
 	_, err := fmt.Sscanf(text, "%d/%d", &s.validity, &s.uid)
-	return s, read, err == nil
+	return s, read, thread, err == nil
 }
 
 func newIndex(stored []provider.Stored) *index {
@@ -69,17 +80,22 @@ func newIndex(stored []provider.Stored) *index {
 		at:          make(map[spot]*known, len(stored)),
 		groups:      map[provider.ConversationKey]map[*known]bool{},
 		byReference: map[string]provider.ConversationKey{},
+		byThread:    map[uint64]provider.ConversationKey{},
+		claimed:     map[provider.ConversationKey]uint64{},
 	}
 	for _, s := range stored {
 		k := &known{id: s.ID, references: ownFirst(s.Global, s.References), spots: map[spot]bool{}}
 		for _, p := range s.Places {
-			if at, read, ok := readRef(p); ok {
-				k.spots[at] = read
+			if at, read, thread, ok := readRef(p); ok {
+				k.spots[at], k.thread = read, thread
 				x.at[at] = k
 			}
 		}
 		x.messages[k.id] = k
 		x.join(k, s.Conversation)
+		if k.thread != 0 {
+			x.claim(s.Conversation, k.thread)
+		}
 	}
 	x.settled()
 	return x
@@ -128,7 +144,7 @@ func (k *known) state(inbox provider.FolderID) (inInbox, read bool, places []pro
 	for at, isRead := range k.spots {
 		inInbox = inInbox || at.folder == inbox
 		read = read && isRead
-		places = append(places, provider.Place{Folder: at.folder, Ref: at.ref(isRead)})
+		places = append(places, provider.Place{Folder: at.folder, Ref: at.ref(isRead, k.thread)})
 	}
 	slices.SortFunc(places, func(a, b provider.Place) int { return strings.Compare(string(a.Folder)+a.Ref, string(b.Folder)+b.Ref) })
 	return inInbox, read, places
@@ -225,7 +241,10 @@ func (x *index) conversationOf(k *known) provider.ConversationKey {
 		return strings.Compare(string(a), string(b))
 	})
 	for _, other := range keys[1:] {
-		x.merge(other, keys[0])
+		// The server knows better, once it has said anything about them.
+		if x.claimed[other] == 0 && x.claimed[keys[0]] == 0 {
+			x.merge(other, keys[0])
+		}
 	}
 	return keys[0]
 }
@@ -248,4 +267,42 @@ func (x *index) join(k *known, key provider.ConversationKey) {
 	for _, id := range k.references {
 		x.byReference[id] = key
 	}
+}
+
+// unsorted returns the places of all messages whose thread isn't known.
+func (x *index) unsorted() map[spot]bool {
+	all := map[spot]bool{}
+	for at, k := range x.at {
+		if k.thread == 0 {
+			all[at] = true
+		}
+	}
+	return all
+}
+
+// sorted takes in what the server says about the thread of a message. A
+// conversation keeps its key as long as it can.
+func (x *index) sorted(at spot, thread uint64) {
+	k := x.at[at]
+	if k == nil || thread == 0 || k.thread == thread {
+		return
+	}
+	k.thread = thread
+	x.touched[k] = true
+	key, known := x.byThread[thread]
+	if !known {
+		key = k.conversation
+		if x.claimed[key] != 0 { // by another thread
+			key = provider.ConversationKey(fmt.Sprintf("thread %x", thread))
+		}
+		x.claim(key, thread)
+	}
+	if key != k.conversation {
+		delete(x.groups[k.conversation], k)
+		x.join(k, key)
+	}
+}
+
+func (x *index) claim(key provider.ConversationKey, thread uint64) {
+	x.byThread[thread], x.claimed[key] = key, thread
 }

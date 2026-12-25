@@ -60,7 +60,7 @@ func TestRefusedOrNot(t *testing.T) {
 		imap.ResponseCodeUnavailable: provider.ErrOffline, imap.ResponseCodeInUse: provider.ErrOffline, imap.ResponseCodeContactAdmin: provider.ErrOffline,
 	} {
 		answer := &imap.Error{Type: imap.StatusResponseTypeNo, Code: code}
-		if err := imapProblem(s, answer); !errors.Is(err, want) {
+		if err := imapProblem(account{receiving: s}, answer); !errors.Is(err, want) {
 			t.Errorf("%q: got %v", code, err)
 		}
 	}
@@ -98,7 +98,7 @@ func TestRefusedOrNot(t *testing.T) {
 				}
 			}
 		}()
-		if err := signInSending(ours, s, "user", "password"); !errors.Is(err, c.want) {
+		if err := signInSending(ours, account{sending: s, user: "user", password: "password"}); !errors.Is(err, c.want) {
 			t.Errorf("%+v: got %v", c, err)
 		}
 		theirs.Close()

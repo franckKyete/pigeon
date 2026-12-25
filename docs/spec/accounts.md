@@ -33,7 +33,7 @@ One notification, and the panel shows "Sign in again". Pigeon stops trying, so t
 
 - Servers without encryption, or with a certificate that can't be verified, are allowed after a warning, accepted once per account.
 - **Never a silent downgrade:** if a server that was encrypted no longer is, or an accepted certificate changes, pigeon stops and asks.
-- Never allowed for Gmail.
+- Never allowed for Gmail. There pigeon doesn't ask, but says why it can't connect and keeps trying, for example until you leave a hotel network that shows its own certificate.
 
 ## Not included
 

@@ -37,6 +37,8 @@ type DovecotOptions struct {
 	// Hide keeps the server from announcing features, like one that doesn't have
 	// them.
 	Hide []string
+	// Gmail gives the folders Gmail's names and marks.
+	Gmail bool
 }
 
 var dovecotConfig = template.Must(template.New("").Parse(`
@@ -62,12 +64,31 @@ mail_driver = maildir
 mail_path = {{.Dir}}/mail/%{user}
 namespace inbox {
   inbox = yes
+{{if .Gmail}}
+  separator = /
+  mailbox "[Gmail]/All Mail" {
+    special_use = \All
+  }
+  mailbox "[Gmail]/Drafts" {
+    special_use = \Drafts
+  }
+  mailbox "[Gmail]/Sent Mail" {
+    special_use = \Sent
+  }
+  mailbox "[Gmail]/Spam" {
+    special_use = \Junk
+  }
+  mailbox "[Gmail]/Trash" {
+    special_use = \Trash
+  }
+{{else}}
   mailbox Ablage {
     special_use = \Archive
   }
   mailbox Sent {
     special_use = \Sent
   }
+{{end}}
 }
 mail_max_userip_connections = 100
 {{if .Hide}}
@@ -131,7 +152,7 @@ func StartDovecot(t testing.TB, o DovecotOptions) *Dovecot {
 	var config bytes.Buffer
 	err = dovecotConfig.Execute(&config, map[string]any{
 		"Dir": dir, "User": me.Username, "Group": group.Name, "Password": Password,
-		"NoTLS": o.NoTLS, "Hide": o.Hide, "Certificate": o.Certificate, "PlainPort": plain, "TLSPort": encrypted,
+		"NoTLS": o.NoTLS, "Gmail": o.Gmail, "Hide": o.Hide, "Certificate": o.Certificate, "PlainPort": plain, "TLSPort": encrypted,
 	})
 	if err != nil {
 		t.Fatal(err)

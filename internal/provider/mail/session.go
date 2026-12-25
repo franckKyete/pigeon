@@ -25,17 +25,14 @@ type session struct {
 
 // openSession connects and signs in. The connection closes when ctx ends.
 func openSession(ctx context.Context, a account, options *imapclient.Options) (*session, error) {
-	limited, cancel := context.WithTimeout(ctx, clock.Real(connectTime))
-	defer cancel()
-	conn, err := receiving.connect(limited, a.receiving, a.receivingAccepted)
+	conn, err := dial(ctx, a)
 	if err != nil {
 		return nil, err
 	}
-	logs.Step(ctx, "connected")
-	s := &session{conn: &patient{Conn: conn}}
+	s := &session{conn: conn}
 	s.stop = context.AfterFunc(ctx, func() { conn.Close() })
 	err = s.conn.await(signInTime, func() (err error) {
-		s.client, err = signInReceiving(s.conn, a.receiving, a.user, a.password, options)
+		s.client, err = signInReceiving(s.conn, a, options)
 		return err
 	})
 	if err != nil {
@@ -45,6 +42,18 @@ func openSession(ctx context.Context, a account, options *imapclient.Options) (*
 	s.caps = s.client.Caps()
 	logs.Step(ctx, "signed in", logs.Count("features", len(s.caps)))
 	return s, nil
+}
+
+// dial connects to the receiving server.
+func dial(ctx context.Context, a account) (*patient, error) {
+	limited, cancel := context.WithTimeout(ctx, clock.Real(connectTime))
+	defer cancel()
+	conn, err := receiving.connect(limited, a.receiving, a.receivingAccepted)
+	if err != nil {
+		return nil, err
+	}
+	logs.Step(ctx, "connected")
+	return &patient{Conn: conn}, nil
 }
 
 // connectTime is how long connecting may take, including the encryption.
