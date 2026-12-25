@@ -3,6 +3,7 @@
 package mail
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -22,6 +23,7 @@ type sorting struct {
 	mu       sync.Mutex
 	wanted   map[spot]bool
 	found    map[spot]uint64
+	first    bool // the connection that syncs is there
 	asked    chan struct{}
 	answered chan struct{}
 }
@@ -45,18 +47,61 @@ func (s *sorting) ask(wanted map[spot]bool) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.channels()
-	if s.wanted = wanted; len(wanted) > 0 {
+	if !s.first || len(wanted) > 0 {
 		note(s.asked)
 	}
+	s.wanted, s.first = wanted, true
 	return s.answered
 }
 
-// answers takes all answers out.
-func (s *sorting) answers() map[spot]uint64 {
+// offline is called when the connection that syncs is gone.
+func (s *sorting) offline() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	all := s.found
+	s.first = false
+}
+
+// afterFirst waits until the connection that syncs is there. Servers limit how
+// many there may be, and that one matters more.
+func (s *sorting) afterFirst(ctx context.Context) error {
+	for {
+		s.mu.Lock()
+		s.channels()
+		first, asked := s.first, s.asked
+		s.mu.Unlock()
+		if first {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-asked:
+		}
+	}
+}
+
+// answer is the thread of one message.
+type answer struct {
+	at     spot
+	thread uint64
+}
+
+// answers takes all answers out. Those of the largest thread come first, so that
+// it keeps the conversation if several were taken for one.
+func (s *sorting) answers() []answer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	size := map[uint64]int{}
+	var all []answer
+	for at, thread := range s.found {
+		size[thread]++
+		all = append(all, answer{at, thread})
+	}
 	s.found = nil
+	slices.SortFunc(all, func(a, b answer) int {
+		return cmp.Or(size[b.thread]-size[a.thread], cmp.Compare(a.thread, b.thread),
+			cmp.Compare(a.at.folder, b.at.folder), cmp.Compare(a.at.uid, b.at.uid))
+	})
 	return all
 }
 
@@ -91,6 +136,9 @@ func (s *sorting) next(before map[spot]bool) (part []spot, more <-chan struct{})
 // sort signs in on the second connection and answers questions until something
 // goes wrong.
 func (a *Account) sort(ctx context.Context, s *sorting, signedIn *time.Time) error {
+	if err := s.afterFirst(ctx); err != nil {
+		return err
+	}
 	c, err := openThreads(ctx, a.settings)
 	if err != nil {
 		return err

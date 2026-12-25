@@ -14,6 +14,7 @@ import (
 	"github.com/emersion/go-sasl"
 	"github.com/emersion/go-smtp"
 
+	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/provider"
 )
 
@@ -25,6 +26,9 @@ func signInReceiving(conn net.Conn, a account, options *imapclient.Options) (*im
 		return nil, imapProblem(a, err)
 	}
 	caps := c.Caps()
+	if caps == nil {
+		return nil, unreachable(a.receiving, errNoCaps)
+	}
 	// A server that turns out to be another kind isn't given the password yet.
 	if kind := kindOf(caps); kind != Ordinary && kind != a.kind.Name {
 		return nil, &otherKind{kind}
@@ -43,6 +47,10 @@ func signInReceiving(conn net.Conn, a account, options *imapclient.Options) (*im
 	}
 	return c, nil
 }
+
+// errNoCaps means that a server doesn't say what it can do, so nobody knows
+// whether it may get the password.
+var errNoCaps = logs.Known(errors.New("the server didn't say what it can do"))
 
 // passing lists the answers that say nothing about the password.
 var passing = map[imap.ResponseCode]bool{

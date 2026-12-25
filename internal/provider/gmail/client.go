@@ -103,6 +103,9 @@ func (c *client) Of(folder string, numbering uint32, uids []imap.UID) (map[imap.
 		}
 		return nil
 	})
+	if errors.As(err, &refusal) && refusal.Type == imap.StatusResponseTypeNo {
+		err = nil // Gmail couldn't read some of them, but the others came
+	}
 	return threads, err
 }
 

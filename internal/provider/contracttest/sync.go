@@ -115,7 +115,11 @@ func (s Service) conversations(t *testing.T, user string, box *testkit.Mailbox) 
 	gap := box.Put("INBOX", testkit.Mail{References: []string{renamed, "missing@else.example"}})
 	s.run(t, c, user, "all are there", func() bool { n, _ := c.count(); return n == 5 })
 	key := c.conversation(first)
-	for _, id := range []string{reply, renamed, gap} {
+	together := []string{reply, renamed, gap}
+	if s.OwnThreads {
+		together = together[:1] // about another subject, the server may think differently
+	}
+	for _, id := range together {
 		if c.conversation(id) != key {
 			t.Errorf("%s isn't in the conversation it belongs to", id)
 		}

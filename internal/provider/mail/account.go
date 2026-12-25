@@ -109,6 +109,10 @@ func (a *Account) keep(ctx context.Context, status func(provider.Status, error),
 			tries = retries{}
 			continue
 		}
+		var other *otherKind
+		if errors.As(err, &other) {
+			err = &provider.Failure{Err: provider.ErrOffline, Text: "This server belongs to another service now. Enter the password again with pigeon account set"}
+		}
 		var u *unsafe
 		if errors.As(err, &u) {
 			err = question(a.settings.kind, err, nil)
@@ -212,6 +216,9 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 		return err
 	}
 	defer c.close()
+	if s != nil {
+		defer s.offline()
+	}
 	*signedIn = clock.Now()
 	stored, err := sink.Stored(ctx)
 	if err != nil {
@@ -267,8 +274,13 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 			return err
 		}
 		if s != nil {
-			for at, thread := range s.answers() {
-				y.index.sorted(at, thread)
+			for _, a := range s.answers() {
+				y.index.sorted(a.at, a.thread)
+				if y.index.changes() >= 5*chunk { // so that no other account has to wait long
+					if err := y.store(ctx, false); err != nil {
+						return err
+					}
+				}
 			}
 			if y.index.changes() > 0 {
 				if err := y.store(ctx, false); err != nil {

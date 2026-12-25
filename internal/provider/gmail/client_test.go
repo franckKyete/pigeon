@@ -42,6 +42,7 @@ func TestStrangeAnswers(t *testing.T) {
 		"in any order":       {examine + "* 1 FETCH (X-GM-THRID 12 UID 1)\r\n* 2 FETCH (UID 2 FLAGS (\\Seen) X-GM-THRID 18446744073709551615)\r\n" + fetch, map[imap.UID]uint64{1: 12, 2: 1<<64 - 1}, nil},
 		"not asked for":      {examine + "* 9 EXISTS\r\n* 1 FETCH (FLAGS (\\Seen))\r\n* 3 FETCH (X-GM-THRID 12 UID 3)\r\n" + fetch, map[imap.UID]uint64{}, nil},
 		"in a literal":       {examine + "* 1 FETCH (X {31}\r\n X-GM-THRID 5 UID 1)\r\ng2 OK no \r\n)\r\n" + fetch, map[imap.UID]uint64{}, nil},
+		"some unreadable":    {examine + "* 1 FETCH (X-GM-THRID 12 UID 1)\r\ng2 NO Some messages could not be FETCHed (Failure)\r\n", map[imap.UID]uint64{1: 12}, nil},
 		"numbered anew":      {"* OK [UIDVALIDITY 8] fine\r\ng1 OK done\r\n", nil, nil},
 		"the folder is gone": {"g1 NO [NONEXISTENT] " + testkit.Marker("folder") + "\r\n", nil, nil},
 		"too large":          {examine + "* 1 FETCH (X-GM-THRID 99999999999999999999 UID 1)\r\n", nil, errStrange},

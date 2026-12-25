@@ -36,9 +36,16 @@ import (
 //  5. Assumed: every label is a folder. All Mail is marked \All, and no folder is
 //     marked \Archive.
 //  6. Assumed: a message has one thread ID in all folders, and it never changes.
-//  7. Assumed: a reply gets the thread of the first message it refers to that
-//     Gmail has. Threads are never joined.
+//     Threads are never joined (a Google engineer said so on the imapext list in
+//     2013).
+//  7. Assumed: a reply gets the thread of a message it refers to, but a changed
+//     subject or a thread of 100 messages starts a new one
+//     (https://support.google.com/mail/answer/5900).
 //  8. Assumed: UID FETCH (X-GM-THRID) answers with a decimal number and the UID.
+//  9. Assumed: the greeting doesn't say what the server can do.
+//
+// Known to be different, because nothing needs it yet: All Mail doesn't contain
+// what is in the other folders.
 type Gmail struct {
 	// Dovecot holds the mail. Its mailboxes are the other devices.
 	Dovecot *Dovecot
@@ -49,6 +56,8 @@ type Gmail struct {
 
 	mu       sync.Mutex
 	threads  map[string]uint64 // by Message-ID
+	subjects map[uint64]string // of each thread
+	sizes    map[uint64]int
 	last     uint64
 	refusal  string
 	noSecond bool
@@ -79,7 +88,7 @@ func StartGmail(t testing.TB, c Certificate) *Gmail {
 	t.Helper()
 	g := &Gmail{
 		Dovecot: StartDovecot(t, DovecotOptions{Certificate: c, Gmail: true, Hide: []string{"QRESYNC"}}),
-		t:       t, threads: map[string]uint64{}, last: 1_700_000_000_000_000_000, second: map[net.Conn]bool{},
+		t:       t, threads: map[string]uint64{}, subjects: map[uint64]string{}, sizes: map[uint64]int{}, last: 1_700_000_000_000_000_000, second: map[net.Conn]bool{},
 	}
 	g.TLS = g.listen(&tls.Config{Certificates: []tls.Certificate{c.Load(t)}})
 	g.Plain = g.listen(nil)
@@ -155,6 +164,7 @@ func (g *Gmail) SameThread(id, other string) {
 var (
 	askThreads   = regexp.MustCompile(`^(\S+) UID FETCH (\S+) \(X-GM-THRID\)\r\n$`)
 	threadAnswer = regexp.MustCompile(`(?s)^\* (\d+) FETCH \(UID (\d+) BODY\[HEADER\.FIELDS \(MESSAGE-ID\)\] \{\d+\}\r\n(.*)\)\r\n$`)
+	answerPrefix = regexp.MustCompile(`(?i)^((re|fwd?): *)*`)
 	capabilities = regexp.MustCompile(`CAPABILITY [^\]\r]*`)
 )
 
@@ -230,7 +240,10 @@ func (g *Gmail) serve(client net.Conn) {
 // answers passes on what Dovecot says, in Gmail's words.
 func (g *Gmail) answers(server, client net.Conn) {
 	r := bufio.NewReader(server)
-	announced := gmailBefore
+	if _, err := r.ReadString('\n'); err != nil {
+		return
+	}
+	io.WriteString(client, "* OK Gimap ready for requests from 127.0.0.1\r\n")
 	for {
 		answer, err := readWithLiterals(r)
 		if err != nil {
@@ -246,8 +259,9 @@ func (g *Gmail) answers(server, client net.Conn) {
 			g.mu.Unlock()
 			answer = fmt.Appendf(nil, "* %s FETCH (X-GM-THRID %d UID %s)\r\n", m[1], thread, m[2])
 		} else if line := string(answer); strings.Contains(line, "CAPABILITY ") && !strings.Contains(line, " FETCH ") {
-			if words := strings.Fields(line); len(words) > 1 && words[0] != "*" && words[1] == "OK" {
-				announced = gmailAfter // signed in
+			announced := gmailBefore
+			if !strings.Contains(line, "AUTH=") { // signed in
+				announced = gmailAfter
 			}
 			answer = capabilities.ReplaceAllLiteral(answer, []byte("CAPABILITY "+announced))
 		} else if strings.Contains(line, " NO [AUTHENTICATIONFAILED]") {
@@ -307,14 +321,17 @@ func (g *Gmail) sort(user string) {
 		if g.threads[id] != 0 {
 			continue
 		}
+		subject := answerPrefix.ReplaceAllString(m.Header.Get("Subject"), "")
 		for _, other := range strings.Fields(m.Header.Get("References")) {
-			if thread := g.threads[strings.Trim(other, "<>")]; thread != 0 && g.threads[id] == 0 {
+			thread := g.threads[strings.Trim(other, "<>")]
+			if thread != 0 && g.threads[id] == 0 && g.subjects[thread] == subject && g.sizes[thread] < 100 {
 				g.threads[id] = thread
 			}
 		}
 		if g.threads[id] == 0 {
 			g.last++
-			g.threads[id] = g.last
+			g.threads[id], g.subjects[g.last] = g.last, subject
 		}
+		g.sizes[g.threads[id]]++
 	}
 }
