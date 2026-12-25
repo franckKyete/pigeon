@@ -47,6 +47,8 @@ The rules run in this order:
 
 Colours on links are ignored. The panel receives a colour only as a checked number.
 
+Hue, lightness and "grey" (chroma below 0.04) are measured in [Oklab](https://bottosson.github.io/posts/oklab/). The older HSL measure would not fit rule 3: in it, `#ff6600` is only 16 degrees from `#e9b44c`, in Oklab it is 37.
+
 **Pigeon's own signs never depend on colour alone:**
 
 - A warning is a separate row with a filled background, a drawn icon and pigeon's own words. Link text is the only underlined text.
@@ -135,8 +137,10 @@ The button appears if the email offers a way to unsubscribe, and never in Spam, 
 - **The panel sends back a link's number,** never an address.
 - **Plain-text emails** become blocks in the core, so the panel knows only one form.
 - **One function writes text from blocks:** without addresses for previews, search and quoting, and with them for forwarding ([writing](writing.md)), as in "See them all <https://…>".
-- **Converter:** our own, on `golang.org/x/net/html` (BSD-3). Keep it up to date: a denial-of-service problem in it was fixed in 0.55.0. It gives an error above 512 nested elements.
-- **Style rules:** read simple `<style>` rules as well, for example with `tdewolff/parse` (MIT). Many emails hide text that way.
+- **Converter:** our own, on `golang.org/x/net/html` (BSD-3), in `internal/provider/mail/convert`. Keep the library up to date: a denial-of-service problem in it was fixed in 0.55.0. It gives an error above 512 nested elements.
+- **The parser never sees what was written.** The HTML is first written again, token by token, with only the attributes pigeon reads and with the formatting elements (`b`, `font`, `a` …), `svg`, `math`, `select` and `template` renamed. The parser opens unclosed formatting elements again in every paragraph that follows, so 300 kB of HTML made it use 4.6 GB (sandbox). Renamed, a misnested end tag no longer moves formatting around; only where a link ends is kept.
+- **Limits**, above which the HTML counts as unreadable: 5 MB, 100,000 elements, 400,000 tags and texts, 512 kB of style sheets, 5,000 selectors and 5 million tries to match them. Plain text is cut off at 5 MB, and says so.
+- **Style rules:** simple `<style>` rules are read by pigeon's own few lines: tags, classes, IDs, descendants and children. Rules inside `@media` and other at-rules are skipped, and so is a selector with anything else in it, such as `:hover`. Many emails hide text that way.
 - **Other libraries:** `emersion/go-msgauth` (MIT) for signatures, `golang.org/x/image` (BSD-3) for WebP. Site names are compared with `x/net/publicsuffix`.
 - **Go adds a `Referer` on redirects by itself.** Remove it in `CheckRedirect`.
 - **Check the address in the dialer,** after the name is resolved. Read a picture's size before decoding it: a 34 kB test file claimed 144 million pixels.
