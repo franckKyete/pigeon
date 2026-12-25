@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [test, test-all]
+        target: [a, b, c]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: archlinux:base-devel
@@ -27,4 +27,4 @@ jobs:
         with:
           persist-credentials: false
       - run: chown -R tester .
-      - run: runuser -u tester -- env HOME=/home/tester make ${{ matrix.target }}
+      - run: runuser -u tester -- env HOME=/home/tester make probe

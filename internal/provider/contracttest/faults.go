@@ -6,8 +6,12 @@ package contracttest
 
 import (
 	"context"
+	"fmt"
 	"maps"
+	"math/rand/v2"
+	"os"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -138,7 +142,13 @@ func (l live) within(t *testing.T, d time.Duration) bool {
 }
 
 func arrivesLive(t *testing.T, l live) bool {
-	for range 3 {
+	n := 3
+	if v, err := strconv.Atoi(os.Getenv("MANY")); err == nil {
+		n = v
+	}
+	for i := range n {
+		time.Sleep(time.Duration(rand.IntN(30)) * time.Millisecond)
+		fmt.Fprintf(os.Stderr, "PUT %d %s\n", i, time.Now().Format("05.000"))
 		l.box.Put("INBOX", testkit.Mail{})
 		if !l.within(t, 40*time.Second) { // 5 real seconds at the lowest speed, as test servers can be slow. Long before the full check
 			return false

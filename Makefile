@@ -28,3 +28,7 @@ test-all: check
 # A long random run with faults and crashes: make chaos TIME=1h
 chaos:
 	PIGEON_CHAOS=$(TIME) go test -tags pigeontest -race -count=1 -timeout 0 -v -run TestChaos ./internal/e2e
+
+probe:
+	go test -c -race -tags pigeontest -o /tmp/g.test ./internal/provider/gmail
+	cd internal/provider/gmail && for i in 1 2 3 4 5 6; do MANY=60 /tmp/g.test -test.run 'Contract/Faults/mail_comes' -test.v >/tmp/out 2>&1; grep 'caught up' /tmp/out; if grep -A1 'caught up' /tmp/out | head -1 | grep -q false; then awk '/^PUT 0/{n++} n<2' /tmp/out | tail -60; fi; done

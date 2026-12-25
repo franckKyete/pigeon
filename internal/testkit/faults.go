@@ -5,7 +5,9 @@ package testkit
 import (
 	"bytes"
 	"crypto/tls"
+	"fmt"
 	"net"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -123,6 +125,13 @@ func (f *Faults) pass(k *link, from, to net.Conn) {
 			to.Write(b[:n/2]) // in the middle of it
 			f.end(k)
 			return
+		}
+		if os.Getenv("MANY") != "" {
+			w := "S"
+			if from != k.server {
+				w = "C"
+			}
+			fmt.Fprintf(os.Stderr, "%s %s %p %q\n", time.Now().Format("05.000"), w, k, b[:min(n, 230)])
 		}
 		if drip != 0 && from == k.server {
 			for _, one := range b[:n] {
