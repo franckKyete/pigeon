@@ -101,8 +101,18 @@ func (s Service) live(t *testing.T, user string, f func(*testing.T, live) bool) 
 		faults.Cut()
 	}()
 	testkit.Eventually(t, "the first sync is done", func() bool { _, rounds := c.count(); return rounds > 2 })
-	testkit.Eventually(t, "it waits for mail", func() bool { return faults.Idle(100 * time.Millisecond) })
-	return f(t, live{c, account, box, faults}) && noneTwice(t, c)
+	// With conversations of the server's own, a second connection comes later, and
+	// its answers make the first one look for mail once more.
+	connections := 1
+	if s.OwnThreads {
+		connections = 2
+	}
+	testkit.Eventually(t, "it waits for mail", func() bool {
+		return faults.Connections() >= connections && faults.Idle(300*time.Millisecond)
+	})
+	ok := f(t, live{c, account, box, faults})
+	t.Logf("%d connections, caught up: %v", faults.Connections(), ok)
+	return ok && noneTwice(t, c)
 }
 
 func noneTwice(t *testing.T, c *core) bool {
