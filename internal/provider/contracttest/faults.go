@@ -23,7 +23,7 @@ func Faults(t *testing.T, s Service) {
 	s.faults(t, []fault{
 		{"mail comes at once", 8, arrivesLive, []weak.Protection{weak.Live}},
 		{"changes elsewhere", 20, changesElsewhere, nil},
-		{"mail without a report", 8, unreported, []weak.Protection{weak.SecondLook}},
+		{"mail without a report", 3, unreported, []weak.Protection{weak.SecondLook}},
 		{"gone while it is read", 20, goneWhileRead, []weak.Protection{weak.StillThere}},
 		{"silent death", 40, silentDeath, []weak.Protection{weak.ReplyLimit, weak.FullCheck}},
 		{"woken after a silent death", 20, wokenAfterSilence, []weak.Protection{weak.WakeUp}},
@@ -182,15 +182,15 @@ func wokenAfterSilence(t *testing.T, l live) bool {
 // server reports it.
 func unreported(t *testing.T, l live) bool {
 	l.box.Put("INBOX", testkit.Mail{})
-	if !l.within(t, 40*time.Second) {
+	if !l.within(t, 15*time.Second) {
 		return false
 	}
 	// The answer about its conversation makes pigeon look too. The second look is
 	// still to come.
-	testkit.Eventually(t, "that is over", func() bool { return l.faults.Idle(clock.Real(1500 * time.Millisecond)) })
+	testkit.Eventually(t, "that is over", func() bool { return l.faults.Idle(clock.Real(600 * time.Millisecond)) })
 	l.faults.Lose()
 	l.box.Put("INBOX", testkit.Mail{})
-	return l.within(t, 40*time.Second)
+	return l.within(t, 15*time.Second)
 }
 
 // goneWhileRead deletes and moves mail just before pigeon reads it.

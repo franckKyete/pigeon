@@ -63,6 +63,11 @@ type syncer struct {
 	allIsArchive bool
 	// empty are messages that came without a header.
 	empty map[spot]bool
+	// quick skips a folder whose numbers are the same, also if the server can't
+	// say whether something else has changed.
+	quick bool
+	// more is set if a check found something, so that more may be on its way.
+	more bool
 }
 
 // lookForFolders asks the server which folders there are.
@@ -107,6 +112,7 @@ func (y *syncer) round(ctx context.Context, folders []provider.FolderID) error {
 	if !changed && y.index.changes() == 0 {
 		return nil
 	}
+	y.more = true
 	return y.store(ctx, true)
 }
 
@@ -172,7 +178,7 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 		now.Since = since.Format(time.DateOnly)
 	}
 	before := y.pos.Folders[f]
-	if now == before && now.ModSeq != 0 {
+	if now == before && (now.ModSeq != 0 || y.quick) {
 		return nil, now, nil
 	}
 
@@ -222,6 +228,7 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 	}
 	gone = append(gone, y.index.outdated(f, now.Validity)...)
 	if !complete {
+		y.more = true
 		return gone, before, nil // look again next time
 	}
 	return gone, now, nil
@@ -243,12 +250,14 @@ func (y *syncer) fetch(ctx context.Context, f provider.FolderID, validity uint32
 			}
 			// Servers answer with an empty message if it was deleted or moved just
 			// now. Storing that would announce an email that nobody sent. If it is
-			// still there in the next check, it really is like that.
+			// still there in the next check, it really is like that. The first sync
+			// announces nothing, so there it can be stored at once.
 			at := spot{f, validity, m.uid}
-			if len(m.header) == 0 && !before[at] && !weak.Without(weak.StillThere) {
+			if y.pos.Synced && len(m.header) == 0 && !before[at] && !weak.Without(weak.StillThere) {
 				y.empty[at] = true
 				continue
 			}
+			delete(y.empty, at)
 			y.index.found(at, readHeader(m.header, m.arrived, m.size), isRead(m.flags))
 			uids = slices.DeleteFunc(slices.Clone(uids), func(uid imap.UID) bool { return uid == m.uid })
 		}

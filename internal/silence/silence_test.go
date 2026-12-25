@@ -183,32 +183,42 @@ func TestUnreadablePause(t *testing.T) {
 	}
 }
 
-// A popup that is finished just when a pause begins doesn't end that silence.
+// A summary that is finished only after the next silence has begun ends the old
+// one, not the new one.
 func TestOverComesLate(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s, err := New(t.Context(), &memory{}, func() (h [7]prefs.Span) { return h })
-		if err != nil {
-			t.Fatal(err)
-		}
-		before := s.Now().Began
-		if err := s.Pause(t.Context(), time.Time{}); err != nil {
-			t.Fatal(err)
-		}
-		first := s.Now().Began
-		for _, began := range []time.Time{before, first} {
-			if err := s.Over(t.Context(), began); err != nil || !s.Now().Began.Equal(first) {
-				t.Errorf("the pause that began at %v is forgotten: %+v, %v", first, s.Now(), err)
+	for _, byPause := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			var hours [7]prefs.Span
+			s, err := New(t.Context(), &memory{}, func() [7]prefs.Span { return hours })
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
+			over := func(began, want time.Time) {
+				t.Helper()
+				if err := s.Over(t.Context(), began); err != nil || !s.Now().Began.Equal(want) {
+					t.Errorf("over %v: %+v, %v, want %v", began, s.Now(), err, want)
+				}
+			}
+			s.note(t.Context())
+			s.Pause(t.Context(), time.Time{})
+			first := s.Now().Began
+			over(time.Time{}, first) // an ordinary popup from before
+			s.Resume(t.Context())
+			time.Sleep(time.Hour)
+			s.note(t.Context())
 
-		// It ends and another begins before the summary of the first is finished.
-		s.Resume(t.Context())
-		time.Sleep(time.Minute)
-		if err := s.Over(t.Context(), before); err != nil || !s.Now().Began.Equal(first) {
-			t.Errorf("a silence that nobody was told about is over: %+v, %v", s.Now(), err)
-		}
-		if err := s.Over(t.Context(), first); err != nil || !s.Now().Began.IsZero() {
-			t.Errorf("it isn't over: %+v, %v", s.Now(), err)
-		}
-	})
+			second := time.Now()
+			if byPause {
+				s.Pause(t.Context(), time.Time{})
+			} else {
+				hours[second.Weekday()] = prefs.Span{From: second.Hour() * 60, To: second.Hour()*60 + 60}
+			}
+			over(time.Time{}, first)
+			over(first, second)
+			s.Resume(t.Context())
+			hours = [7]prefs.Span{}
+			over(first, second) // told twice, which changes nothing
+			over(second, time.Time{})
+		})
+	}
 }

@@ -72,7 +72,14 @@ func (a *Account) Sync(ctx context.Context, from provider.Position, sink provide
 	second := make(chan struct{})
 	logs.Go(func() {
 		defer close(second)
-		quiet := func(provider.Status, error) {} // mail arrives without this connection
+		// Mail arrives without this connection, so its status isn't shown.
+		quiet := func(status provider.Status, err error) {
+			if status == provider.Offline && err == nil {
+				// After waking up it must not come back before the other one, or a
+				// refused password would be sent twice.
+				s.offline()
+			}
+		}
 		cancel(a.keep(both, quiet, func(ctx context.Context, signedIn *time.Time) error { return a.sort(ctx, &s, signedIn) }))
 	})
 	err := a.keep(both, sink.Status, func(ctx context.Context, signedIn *time.Time) error {
@@ -145,6 +152,7 @@ func (a *Account) keep(ctx context.Context, status func(provider.Status, error),
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-woken:
+			status(provider.Offline, nil)
 			tries = retries{}
 		case <-wait:
 		}
@@ -234,6 +242,7 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 	again := true
 	for all := true; ; {
 		first := !y.pos.Synced
+		y.more = false
 		err := y.check(ctx, all)
 		*pos = y.pos
 		if err != nil {
@@ -255,11 +264,12 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 		if weak.Without(weak.FullCheck) {
 			full = nil
 		}
+		// Another one follows until a look finds nothing.
 		var look <-chan time.Time
-		if again && poll == nil && !weak.Without(weak.SecondLook) {
+		if (again || y.more) && poll == nil && !weak.Without(weak.SecondLook) {
 			look = clock.After(lookAgain)
 		}
-		again = true
+		again, y.quick = true, false
 		live := reported
 		if weak.Without(weak.Live) {
 			live = nil
@@ -274,7 +284,7 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 				logs.Step(ctx, "the server reports a change")
 			case <-poll:
 			case <-look:
-				again = false
+				again, y.quick = false, true
 			case <-answers:
 			case <-full:
 				logs.Step(ctx, "time for a full check")

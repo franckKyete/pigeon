@@ -111,22 +111,25 @@ func (s *Silence) Run(ctx context.Context, changed <-chan struct{}) {
 
 // note stores when a silence began.
 func (s *Silence) note(ctx context.Context) error {
-	return s.change(ctx, func(k *kept, now time.Time) {
-		quiet, isQuiet := during(s.hours(), now)
-		switch {
-		case !k.Began.IsZero():
-		case k.Paused:
-			k.Began = k.Since
-		case isQuiet:
-			// Quiet hours that were only just set begin now, not at their start.
-			if k.Began = quiet.from; s.loud.After(quiet.from) {
-				k.Began = s.loud.Round(0)
-			}
+	return s.change(ctx, s.begin)
+}
+
+// begin sets when the current silence began, unless that is known.
+func (s *Silence) begin(k *kept, now time.Time) {
+	quiet, isQuiet := during(s.hours(), now)
+	switch {
+	case !k.Began.IsZero():
+	case k.Paused:
+		k.Began = k.Since
+	case isQuiet:
+		// Quiet hours that were only just set begin now, not at their start.
+		if k.Began = quiet.from; s.loud.After(quiet.from) {
+			k.Began = s.loud.Round(0)
 		}
-		if !k.Paused && !isQuiet {
-			s.loud = now
-		}
-	})
+	}
+	if !k.Paused && !isQuiet {
+		s.loud = now
+	}
 }
 
 // change stores a change, and first ends a pause whose time is over.
@@ -176,11 +179,12 @@ func (s *Silence) Resume(ctx context.Context) error {
 }
 
 // Over is called once the user was told about what came during a silence, which
-// began at the given time. If another one has begun meanwhile, that one goes on.
+// began at the given time. If another one has begun meanwhile, its own start is kept.
 func (s *Silence) Over(ctx context.Context, began time.Time) error {
 	return s.change(ctx, func(k *kept, now time.Time) {
-		if _, quiet := during(s.hours(), now); !k.Paused && !quiet && k.Began.Equal(began) {
+		if k.Began.Equal(began) {
 			k.Began = time.Time{}
+			s.begin(k, now)
 		}
 	})
 }
