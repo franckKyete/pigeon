@@ -37,20 +37,20 @@ type finder struct {
 func (f finder) find(ctx context.Context, domain, address string) published {
 	ctx, cancel := context.WithTimeout(ctx, lookUpTime)
 	defer cancel()
-	// At the same time, because either can take all of it.
+	// Everything at the same time, because one lost question to DNS already
+	// takes most of it.
+	file := make(chan published, 1)
+	go func() { file <- f.fromFile(ctx, domain, address) }()
 	var in, out string
-	var file published
 	var both sync.WaitGroup
-	both.Go(func() {
-		in = f.fromDNS(ctx, receiving, domain, "imaps", "imap")
-		out = f.fromDNS(ctx, sending, domain, "submissions", "submission")
-	})
-	both.Go(func() { file = f.fromFile(ctx, domain, address) })
+	both.Go(func() { in = f.fromDNS(ctx, receiving, domain, "imaps", "imap") })
+	both.Go(func() { out = f.fromDNS(ctx, sending, domain, "submissions", "submission") })
 	both.Wait()
 	if in != "" && out != "" {
 		return published{receiving: in, sending: out}
 	}
-	return published{cmp.Or(in, file.receiving), cmp.Or(out, file.sending), file.user}
+	rest := <-file
+	return published{cmp.Or(in, rest.receiving), cmp.Or(out, rest.sending), rest.user}
 }
 
 func (f finder) fromFile(ctx context.Context, domain, address string) published {
@@ -74,18 +74,27 @@ func (f finder) fromFile(ctx context.Context, domain, address string) published 
 // fromDNS returns the first server of the encrypted service, or else of the one
 // that starts encryption later.
 func (f finder) fromDNS(ctx context.Context, p protocol, domain, encrypted, upgrading string) string {
-	for _, service := range []string{encrypted, upgrading} {
-		// The final dot keeps the search domains of the local network out.
-		_, list, err := f.srv(ctx, service, "tcp", domain+".")
-		if err != nil || len(list) == 0 || list[0].Target == "." {
-			continue // "." says that the domain doesn't offer this service
-		}
-		s := Server{Host: strings.TrimSuffix(list[0].Target, "."), Port: int(list[0].Port), StartTLS: service == upgrading}
-		if _, err := p.parse(p.format(s)); err == nil {
-			return p.format(s)
-		}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	second := make(chan string, 1)
+	go func() { second <- f.entry(ctx, p, domain, upgrading, true) }()
+	if first := f.entry(ctx, p, domain, encrypted, false); first != "" {
+		return first
 	}
-	return ""
+	return <-second
+}
+
+func (f finder) entry(ctx context.Context, p protocol, domain, service string, startTLS bool) string {
+	// The final dot keeps the search domains of the local network out.
+	_, list, err := f.srv(ctx, service, "tcp", domain+".")
+	if err != nil || len(list) == 0 || list[0].Target == "." {
+		return "" // "." says that the domain doesn't offer this service
+	}
+	text := p.format(Server{Host: strings.TrimSuffix(list[0].Target, "."), Port: int(list[0].Port), StartTLS: startTLS})
+	if _, err := p.parse(text); err != nil {
+		return ""
+	}
+	return text
 }
 
 // autoconfig is the part of the file that matters here.

@@ -234,6 +234,48 @@ func TestLookUpGivesUp(t *testing.T) {
 	})
 }
 
+// One lost question takes Go's resolver five seconds, and the rest of the time
+// has to be enough for the others.
+func TestLookUpAsksAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		f := finder{web: silentWeb{}, srv: func(ctx context.Context, service, _, _ string) (string, []*net.SRV, error) {
+			select {
+			case <-time.After(5 * time.Second):
+			case <-ctx.Done():
+				return "", nil, ctx.Err()
+			}
+			if service == "imaps" || service == "submissions" {
+				return "", nil, errors.New("no such entry")
+			}
+			return "", []*net.SRV{{Target: service + ".a.example.", Port: 2000}}, nil
+		}}
+		want := published{"starttls://imap.a.example:2000", "starttls://submission.a.example:2000", ""}
+		if got := f.find(t.Context(), "a.example", "me@a.example"); got != want {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+		if took := time.Since(start); took != 5*time.Second {
+			t.Errorf("took %v: it waited for a file that nobody needs", took)
+		}
+	})
+}
+
+type silentWeb struct{}
+
+func (silentWeb) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+func TestServerHint(t *testing.T) {
+	if got := serverHint("", "IMAP"); got != "not found automatically; IMAP" {
+		t.Errorf("nothing found: %q", got)
+	}
+	if got := serverHint("imap.a.example:993", "IMAP"); got != "IMAP" {
+		t.Errorf("found: %q", got)
+	}
+}
+
 func TestFormSuggests(t *testing.T) {
 	// Servers are given, so nothing is looked up.
 	ask, err := Form(t.Context(), provider.Settings{"address": "me@a.example", "receiving": "i.a.example", "sending": "s.a.example"})
