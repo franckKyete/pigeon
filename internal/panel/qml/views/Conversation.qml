@@ -28,6 +28,11 @@ Item {
     property alias flick: flick
     property alias messages: repeater
     readonly property int step: 60
+    // How many messages unfold by themselves at most. Thousands of unread ones,
+    // each asking for its text, would keep the panel busy for seconds.
+    readonly property int most: 20
+    // Where each row is, by its ID.
+    property var positions: new Map()
     // Unread messages further down than what is being read.
     readonly property var ahead: {
         const after = Math.max(position(anchor), position(passed));
@@ -45,11 +50,7 @@ Item {
     }
 
     function position(key) {
-        for (let i = 0; i < rows.length; i++) {
-            if (rows[i].id === key)
-                return i;
-        }
-        return -1;
+        return positions.get(key) ?? -1;
     }
 
     function item(key) {
@@ -147,8 +148,26 @@ Item {
         };
     }
 
+    // The message to stay at when the one at the top is gone: the next one that
+    // is left, or else the one before.
+    function neighbour(keep) {
+        let at = 0;
+        while (at < entries.count && entries.get(at).key !== anchor)
+            at++;
+        for (let i = at + 1; i < entries.count; i++) {
+            if (keep.has(entries.get(i).key))
+                return entries.get(i).key;
+        }
+        for (let i = Math.min(at, entries.count) - 1; i >= 0; i--) {
+            if (keep.has(entries.get(i).key))
+                return entries.get(i).key;
+        }
+        return "";
+    }
+
     // Changes the model row by row, so that what is drawn stays.
     function sync() {
+        positions = new Map(rows.map((row, i) => [row.id, i]));
         const first = entries.count === 0;
         // Once all is loaded, what is on screen is what has to stay, also where
         // the end of the conversation kept the view from going further down.
@@ -156,12 +175,28 @@ Item {
             capture();
         const wanted = rows.map(entry);
         const keep = new Set(wanted.map(w => w.key));
+        // Found before the gone one is removed, and kept where it is on screen.
+        if (!first && !keep.has(anchor)) {
+            const key = neighbour(keep);
+            const one = item(key);
+            if (one) {
+                anchor = key;
+                offset = flick.contentY - one.y;
+            }
+        }
         for (let i = entries.count - 1; i >= 0; i--) {
             if (!keep.has(entries.get(i).key))
                 entries.remove(i);
         }
         const unread = rows.filter(row => row.unread);
         const added = [];
+        // At first those from the first unread on are unfolded.
+        const from = first && unread.length ? rows.indexOf(unread[0]) : 0;
+        let room = most;
+        for (let i = 0; i < entries.count; i++) {
+            if (texts.of(entries.get(i).key).open)
+                room--;
+        }
         for (let i = 0; i < wanted.length; i++) {
             let j = i;
             while (j < entries.count && entries.get(j).key !== wanted[i].key)
@@ -170,8 +205,11 @@ Item {
                 // Unread messages are unfolded, and at first the newest if all
                 // are read.
                 const state = texts.of(wanted[i].key);
-                if (!state.status)
-                    state.open = wanted[i].unread || first && !unread.length && i === wanted.length - 1;
+                if (!state.status) {
+                    state.open = wanted[i].unread && i >= from && room > 0 || first && !unread.length && i === wanted.length - 1;
+                    if (state.open)
+                        room--;
+                }
                 entries.insert(i, wanted[i]);
                 added.push(wanted[i].key);
             } else {

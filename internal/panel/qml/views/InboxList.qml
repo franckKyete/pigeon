@@ -50,6 +50,17 @@ Rectangle {
         opened(selected);
     }
 
+    // The selected conversation is this one now. Its row may arrive later.
+    function follow(key) {
+        selected = key;
+        for (let i = 0; i < entries.count; i++) {
+            if (entries.get(i).key === key) {
+                current = i;
+                return;
+            }
+        }
+    }
+
     function act(action) {
         if (action === "open")
             return open(current);

@@ -112,7 +112,7 @@ FocusScope {
         session: session
         // Joined with another one: the list's row is that one now.
         onLastChanged: if (last && last !== wanted)
-            card.inbox.selected = last
+            card.inbox.follow(last)
     }
 
     Texts {

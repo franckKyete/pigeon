@@ -148,6 +148,11 @@ The button appears if the email offers a way to unsubscribe, and never in Spam, 
 - **Stored text** carries the converter's version. After a change, a text is fetched again when it is opened ([running](running.md)).
 - **Opening the browser** goes through the one way of starting programs ([running](running.md)), with a fixed description such as "pigeon: open link", so the address stays out of the system log. Pass it as one argument, never through a shell.
 
+## Long conversations
+
+- **At most 20 messages unfold by themselves,** from the first unread one on. `n` or a click opens the others. A thread of thousands of unread messages would otherwise keep the panel busy for seconds.
+- **The panel gets one line of under 1 MB** for a conversation ([socket](socket.md)). If its messages don't all fit, the oldest are left out, and the panel says "Older messages aren't shown".
+
 ## Read state
 
 Marking starts at M3. Before that pigeon only shows what the server says.

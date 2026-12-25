@@ -352,6 +352,86 @@ Item {
             compare(conversation.messages.itemAt(2).unread, true);
         }
 
+        // Deleted elsewhere, or dropped from a conversation too long for a line:
+        // the next one stays where it is on screen, or else the one before.
+        function test_the_message_at_the_top_goes() {
+            unreadOnes(12);
+            keyClick(Qt.Key_N);
+            keyClick(Qt.Key_J);
+            compare(conversation.anchor, "m4");
+            const next = at("m5");
+            const messages = daemon.conversations.c1.messages;
+            daemon.setConversation("c1", {
+                "messages": messages.filter(m => m.id !== "m4")
+            });
+            compare(at("m5"), next);
+            // The last one goes, with nothing after it.
+            conversation.jump("m12");
+            conversation.flick.contentY = conversation.item("m12").y + 10;
+            conversation.capture();
+            const before = at("m11");
+            daemon.setConversation("c1", {
+                "messages": messages.filter(m => m.id !== "m4" && m.id !== "m12")
+            });
+            compare(at("m11"), Math.max(before, conversation.item("m11").y - conversation.furthest()));
+        }
+
+        // A thread of very many unread messages asks for few texts.
+        function test_only_some_unfold_by_themselves() {
+            unreadOnes(40);
+            compare(unfolded().length, 20);
+            compare(unfolded()[0], "m3");
+            compare(asked("message.text").length, 20);
+            daemon.setConversation("c1", {
+                "messages": daemon.conversations.c1.messages.concat([MadeUp.message(50, "Late", 1, {
+                            "unread": true
+                        })])
+            });
+            compare(unfolded().length, 20);
+            // Going on unfolds the next.
+            for (let i = 0; i < 40; i++)
+                keyClick(Qt.Key_N);
+            compare(unfolded().length, 39);
+        }
+
+        // The list may hear of a regrouping before the conversation does, or
+        // after it.
+        function test_the_row_of_a_joined_conversation_data() {
+            return [{
+                    "tag": "list first",
+                    "listFirst": true
+                }, {
+                    "tag": "conversation first",
+                    "listFirst": false
+                }];
+        }
+
+        function test_the_row_of_a_joined_conversation(data) {
+            openWithMail();
+            daemon.conversations.c2 = {
+                "messages": [MadeUp.message(1, "Ada", 1)]
+            };
+            keyClick(Qt.Key_J);
+            keyClick(Qt.Key_Return);
+            // c2 is joined with c6, further down.
+            const regroup = () => daemon.change("list", [], ["c2"]);
+            const follow = () => daemon.setConversation("c2", {
+                    "head": {
+                        "conversation": "c6"
+                    },
+                    "messages": [MadeUp.message(1, "Ada", 1)]
+                });
+            (data.listFirst ? regroup : follow)();
+            (data.listFirst ? follow : regroup)();
+            compare(inbox.selected, "c6");
+            compare(drawn()[inbox.current], "c6");
+            daemon.conversations.c7 = {
+                "messages": [MadeUp.message(2, "Ada", 1)]
+            };
+            keyClick(Qt.Key_J, Qt.ShiftModifier);
+            compare(daemon.watching.conversation.conversation, "c7");
+        }
+
         function test_says_when_older_messages_are_left_out() {
             read("c1", MadeUp.talk(), MadeUp.talkTexts());
             verify(!texts().includes("Older messages aren't shown"));
