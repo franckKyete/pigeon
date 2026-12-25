@@ -52,7 +52,7 @@ These shape several tickets, so they are cheaper to settle before splitting the 
 | Risk | Why | Cheap check |
 |---|---|---|
 | **Quickshell and Qt don't match** | On the maintainer's laptop, Quickshell 0.3.1 was built for Qt 6.11.2 and runs with 6.12.1. It warns that crashes are likely. On Arch this can return with each Qt update, also in the container on GitHub | Print both versions in the tests and in `pigeon status`. Say it clearly when the panel keeps crashing |
-| **Mail text in a crash dump** | On that laptop the shell said "core dumped" although the limit was 0. Whether systemd stored anything is still open ([#33](https://github.com/franckKyete/pigeon/issues/33)). The service's `LimitCORE=0` comes only with M5, but the panel holds mail from M2 on | Let `pigeond` set the limit itself for the panel it starts, and test what is stored |
+| **Mail text in a crash dump** | A limit of 0 is enough: on that laptop systemd was told about the crash and stored nothing ([#33](https://github.com/franckKyete/pigeon/issues/33)). But the service's `LimitCORE=0` comes only with M5, and the panel holds mail from M2 on | Let `pigeond` set the limit itself for the panel it starts, and test that it is set |
 | **Memory and speed of a panel that is always loaded** | The laptop has a slow processor and 8 GB. Nothing was measured there | Measure the empty hidden panel in the first ticket |
 | **The pretend Gmail is too simple** | It doesn't know `X-GM-RAW`, and its All Mail lacks what is in the other folders. Both matter for search and older messages | Extend it in the ticket that needs it, and add each new rule to its list as "assumed" |
 
