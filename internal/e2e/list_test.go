@@ -85,7 +85,7 @@ func TestList(t *testing.T) {
 	d.Stop()
 	c.Setenv("SSL_CERT_FILE", "/nowhere") // so that no server is trusted
 	c.Start()
-	ready(t, c)
+	testkit.Eventually(t, "the data is open", func() bool { return c.Pigeon("list").Code == 0 })
 	eventuallyListed(t, c, subject("second"), "Re: "+subject("first"))
 
 	want(t, c.Pigeon("account", "remove", testkit.Marker("one"), "--yes"), 0)

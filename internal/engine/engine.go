@@ -35,11 +35,43 @@ type Engine struct {
 	woken  signal.Signal
 	mu     sync.Mutex
 	states map[accounts.ID]State
+	since  time.Time                   // when pigeon started or the computer woke up
 	late   map[accounts.ID]*time.Timer // until an account has been offline for long
 }
 
 // Wake makes every account connect again at once.
-func (e *Engine) Wake() { e.woken.Send() }
+func (e *Engine) Wake() {
+	e.startCatchingUp()
+	e.woken.Send()
+}
+
+func (e *Engine) startCatchingUp() {
+	e.mu.Lock()
+	e.since = clock.Now()
+	e.mu.Unlock()
+	// Those who watch look again once the time for it is over.
+	time.AfterFunc(clock.Real(catchUp+time.Second), e.Changed.Send)
+}
+
+// catchUp is how long popups wait for all accounts after pigeon started or the
+// computer slept.
+const catchUp = 20 * time.Second
+
+// CatchingUp says that some account isn't back yet after pigeon started or the
+// computer slept, so what is known of its mail may be old.
+func (e *Engine) CatchingUp() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if clock.Now().Sub(e.since) >= catchUp {
+		return false
+	}
+	for _, s := range e.states {
+		if s.Status == provider.Offline {
+			return true
+		}
+	}
+	return false
+}
 
 // patience is how long an account may be without a connection before anyone is
 // told.
@@ -87,6 +119,7 @@ func (r running) stop() {
 func (e *Engine) Run(ctx context.Context) {
 	changed, stop := signal.Listen(&e.accounts.Changed)
 	defer stop()
+	e.startCatchingUp()
 	all := map[accounts.ID]running{}
 	defer func() {
 		for _, r := range all {

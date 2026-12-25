@@ -164,11 +164,14 @@ func (f *Faults) Silence() {
 }
 
 // Drip lets the server's answers through one byte at a time, with a pause before
-// each. Connections that have begun to drip go on after Heal.
+// each. Connections that are open now go on like this after Heal.
 func (f *Faults) Drip(pause time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.drip = pause
+	for k := range f.all {
+		k.drip = pause
+	}
 }
 
 // Heal ends all troubles for new connections. Silent ones stay dead, like after

@@ -5,7 +5,6 @@ package cache
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 
 	"github.com/franckKyete/pigeon/internal/provider"
 )
@@ -51,17 +50,13 @@ func (c *Cache) News(ctx context.Context, since Point, marked []Ref) (n News, er
 	if err != nil || len(marked) == 0 {
 		return n, err
 	}
-	asked := make([][2]any, len(marked))
-	for i, r := range marked {
-		asked[i] = [2]any{r.Account, r.Message}
-	}
-	list, err := json.Marshal(asked)
+	list, err := refs(marked)
 	if err != nil {
 		return n, err
 	}
 	n.Over, err = collect(ctx, tx, read, `SELECT m.account, m.id
 		FROM (SELECT value ->> 0 AS account, value ->> 1 AS id FROM json_each(?)) m
 		LEFT JOIN arrivals a ON a.account = m.account AND a.id = m.id
-		WHERE coalesce(a.over, (SELECT settled FROM accounts WHERE id = m.account), 0)`, string(list))
+		WHERE coalesce(a.over, (SELECT settled FROM accounts WHERE id = m.account), 0)`, list)
 	return n, err
 }

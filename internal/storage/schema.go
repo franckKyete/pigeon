@@ -33,6 +33,10 @@ var stateSchema = schema{steps: []string{
 		cache  TEXT NOT NULL,
 		number INTEGER NOT NULL
 	) STRICT`,
+
+	// told says that a popup has shown the message.
+	`ALTER TABLE marks ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
+	UPDATE marks SET told = 1`,
 }}
 
 // cacheSchema is what can be downloaded again.

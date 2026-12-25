@@ -64,6 +64,37 @@ func (m *Marks) Count(ctx context.Context) (n int, err error) {
 	return n, err
 }
 
+// Mark is one new message.
+type Mark struct {
+	cache.Ref
+	Told bool // a popup has shown it
+}
+
+// List returns all marks.
+func (m *Marks) List(ctx context.Context) ([]Mark, error) {
+	return list(ctx, m.state, `SELECT account, message, told FROM marks JOIN accounts a ON a.id = account WHERE a.ready = 1`)
+}
+
+// Tell notes that a popup has shown some of them.
+func (m *Marks) Tell(ctx context.Context, some []cache.Ref) error {
+	if len(some) == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tx, err := m.state.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, r := range some {
+		if _, err := tx.ExecContext(ctx, `UPDATE marks SET told = 1 WHERE account = ? AND message = ?`, r.Account, r.Message); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // Clear removes all marks, because the user has looked.
 func (m *Marks) Clear(ctx context.Context) error { return m.change(ctx, true) }
 
@@ -82,9 +113,13 @@ func (m *Marks) change(ctx context.Context, clear bool) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	marked, err := list(ctx, tx)
+	all, err := list(ctx, tx, `SELECT account, message, told FROM marks`)
 	if err != nil {
 		return err
+	}
+	marked := make([]cache.Ref, len(all))
+	for i, one := range all {
+		marked[i] = one.Ref
 	}
 	news, err := m.cache.News(ctx, since, marked)
 	if err != nil {
@@ -95,7 +130,7 @@ func (m *Marks) change(ctx context.Context, clear bool) error {
 	}
 	for _, r := range news.Fresh {
 		// The account may just have been removed.
-		if _, err := tx.ExecContext(ctx, `INSERT INTO marks SELECT id, ? FROM accounts WHERE id = ? ON CONFLICT DO NOTHING`, r.Message, r.Account); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO marks (account, message) SELECT id, ? FROM accounts WHERE id = ? ON CONFLICT DO NOTHING`, r.Message, r.Account); err != nil {
 			return err
 		}
 	}
@@ -121,19 +156,23 @@ func (m *Marks) change(ctx context.Context, clear bool) error {
 	return nil
 }
 
-func list(ctx context.Context, tx *sql.Tx) ([]cache.Ref, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT account, message FROM marks`)
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func list(ctx context.Context, q querier, query string) ([]Mark, error) {
+	rows, err := q.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var all []cache.Ref
+	var all []Mark
 	for rows.Next() {
-		var r cache.Ref
-		if err := rows.Scan(&r.Account, &r.Message); err != nil {
+		var one Mark
+		if err := rows.Scan(&one.Account, &one.Message, &one.Told); err != nil {
 			return nil, err
 		}
-		all = append(all, r)
+		all = append(all, one)
 	}
 	return all, rows.Err()
 }
