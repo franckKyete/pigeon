@@ -23,15 +23,20 @@ import (
 // shows waits until the tray has the icon with a number.
 func shows(t *testing.T, bar *testkit.Tray, number int, dim bool) {
 	t.Helper()
-	want := picture(number, dim)
-	testkit.Eventually(t, fmt.Sprintf("the icon shows %d, dimmed: %v", number, dim), func() bool {
+	showsState(t, bar, tray.State{Number: number, Dimmed: dim})
+}
+
+func showsState(t *testing.T, bar *testkit.Tray, s tray.State) {
+	t.Helper()
+	want := picture(s)
+	testkit.Eventually(t, fmt.Sprintf("the icon shows %+v", s), func() bool {
 		got := bar.Icon()
 		return got.Width == want.Width && got.Height == want.Height && slices.Equal(got.Points, want.Points)
 	})
 }
 
-func picture(number int, dim bool) testkit.Picture {
-	img := tray.Icon(number, dim)
+func picture(s tray.State) testkit.Picture {
+	img := tray.Icon(s)
 	p := testkit.Picture{Width: int32(img.Rect.Dx()), Height: int32(img.Rect.Dy())}
 	for y := range img.Rect.Dy() {
 		for x := range img.Rect.Dx() {
@@ -249,7 +254,7 @@ func TestOfflineIcon(t *testing.T) {
 	testkit.Eventually(t, "it is connecting again", func() bool { return contains(c.Pigeon("status").Out, "Connecting") })
 	// A minute is 6 seconds here. Before that nothing is dimmed.
 	for start := time.Now(); time.Since(start) < 3*time.Second; time.Sleep(100 * time.Millisecond) {
-		if got := bar.Icon(); !slices.Equal(got.Points, picture(1, false).Points) {
+		if got := bar.Icon(); !slices.Equal(got.Points, picture(tray.State{Number: 1}).Points) {
 			t.Fatal("the icon is dimmed too early")
 		}
 	}

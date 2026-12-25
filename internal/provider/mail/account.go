@@ -170,7 +170,8 @@ func (a *Account) untilWoken(ctx context.Context, woken <-chan struct{}, f func(
 	err := f(inner)
 	cancel(nil)
 	<-done // so that it can't take a wake-up that comes later
-	if context.Cause(inner) == errWoken {
+	// After a refusal the password must not be sent again, woken or not.
+	if context.Cause(inner) == errWoken && !errors.Is(err, provider.ErrSignIn) {
 		return errWoken
 	}
 	return err

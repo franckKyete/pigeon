@@ -99,8 +99,13 @@ func TestSlowService(t *testing.T) {
 	}
 	testkit.Eventually(t, "the late answer is there", one.OnScreen)
 	p.Slow(0)
+	// The user dismisses it before pigeon looks again. It doesn't come back.
+	p.Dismiss()
+	testkit.Eventually(t, "it is gone", func() bool { return !one.OnScreen() })
+	shown(t, one, "b")
+	screen(t, p, 2)
 	shown(t, one, "c")
-	screen(t, p, 2, "c")
+	screen(t, p, 3, "c")
 }
 
 // Until the service has said that it doesn't read HTML, it may.

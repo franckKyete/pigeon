@@ -26,7 +26,7 @@ func troubled(t *testing.T, c *testkit.Computer, user string) (*testkit.Mailbox,
 	f := testkit.StartFaults(t, cert, dovecot.Plain)
 	c.Start()
 	ready(t, c)
-	m := mailServers{&testkit.Dovecot{TLS: f.Address}, testkit.StartSendingServer(t, &cert)}
+	m := mailServers{&testkit.Dovecot{TLS: f.Address}, testkit.StartSendingServer(t, &cert), cert}
 	m.add(t, c, user)
 	return dovecot.Mailbox(t, user), f
 }

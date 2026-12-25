@@ -4,6 +4,7 @@ package testkit
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"net"
 	"os"
@@ -39,6 +40,8 @@ type DovecotOptions struct {
 	Hide []string
 	// Gmail gives the folders Gmail's names and marks.
 	Gmail bool
+	// Password opens the mailboxes instead of the usual one.
+	Password string
 }
 
 var dovecotConfig = template.Must(template.New("").Parse(`
@@ -151,7 +154,7 @@ func StartDovecot(t testing.TB, o DovecotOptions) *Dovecot {
 	d := &Dovecot{TLS: local(encrypted), Plain: local(plain), dir: dir}
 	var config bytes.Buffer
 	err = dovecotConfig.Execute(&config, map[string]any{
-		"Dir": dir, "User": me.Username, "Group": group.Name, "Password": Password,
+		"Dir": dir, "User": me.Username, "Group": group.Name, "Password": cmp.Or(o.Password, Password),
 		"NoTLS": o.NoTLS, "Gmail": o.Gmail, "Hide": o.Hide, "Certificate": o.Certificate, "PlainPort": plain, "TLSPort": encrypted,
 	})
 	if err != nil {

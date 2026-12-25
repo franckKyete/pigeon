@@ -4,6 +4,7 @@ package contracttest
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"testing"
 	"time"
@@ -126,6 +127,46 @@ func Threads(t *testing.T, s Service, g *testkit.Gmail) {
 		stop()
 		g.Refuse("")
 	})
+}
+
+// StopsOnEither tests that a refusal on either of two connections stops the
+// account.
+func StopsOnEither(t *testing.T, s Service, g *testkit.Gmail) {
+	for name, lose := range map[string]func(provider.Account, *testkit.Mailbox){
+		// It is noticed when the connection is needed.
+		"the second one": func(_ provider.Account, box *testkit.Mailbox) { g.NoSecond(true); box.Put("INBOX", testkit.Mail{}) },
+		"both":           func(a provider.Account, _ *testkit.Mailbox) { a.Wake() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			user := testUser(t.Name())
+			box := s.Dovecot.Mailbox(t, user)
+			box.Put("INBOX", testkit.Mail{})
+			account, err := s.Provider.Open(t.Context(), s.Settings(user))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := newCore(t)
+			ended := make(chan error, 1)
+			go func() { ended <- account.Sync(t.Context(), nil, c) }()
+			testkit.Eventually(t, "both connections are there", func() bool { open, _ := g.Second(); return open == 1 })
+			before := g.Refused()
+			g.Refuse(testkit.GmailNoAppPassword)
+			defer g.Refuse("")
+			lose(account, box)
+			defer g.NoSecond(false)
+			select {
+			case err = <-ended:
+			case <-time.After(20 * time.Second):
+				t.Fatal("it goes on")
+			}
+			if !errors.Is(err, provider.ErrSignIn) || c.status != provider.SignInRefused {
+				t.Errorf("ended with %v, status %v", err, c.status)
+			}
+			if n := g.Refused() - before; n != 1 {
+				t.Errorf("the password was sent %d times", n)
+			}
+		})
+	}
 }
 
 func (c *core) keys() map[string]provider.ConversationKey {

@@ -15,6 +15,7 @@ import (
 type mailServers struct {
 	dovecot *testkit.Dovecot
 	smtp    *testkit.SendingServer
+	cert    testkit.Certificate
 }
 
 func servers(t *testing.T, c *testkit.Computer) mailServers {
@@ -22,7 +23,7 @@ func servers(t *testing.T, c *testkit.Computer) mailServers {
 	authority := testkit.NewAuthority(t)
 	c.Setenv("SSL_CERT_FILE", authority.File)
 	cert := authority.Issue()
-	return mailServers{testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: cert}), testkit.StartSendingServer(t, &cert)}
+	return mailServers{testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: cert}), testkit.StartSendingServer(t, &cert), cert}
 }
 
 func address(user string) string { return testkit.Marker(user) + "@mail.example" }
@@ -162,7 +163,7 @@ func TestUnsafeServer(t *testing.T) {
 	t.Parallel()
 	c := testkit.NewComputer(t)
 	self := testkit.SelfSigned(t)
-	m := mailServers{testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: self}), testkit.StartSendingServer(t, &self)}
+	m := mailServers{testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: self}), testkit.StartSendingServer(t, &self), self}
 	c.Start()
 	ready(t, c)
 	want(t, c.PigeonWithInput(testkit.Password, m.arguments("unsafe")...), 4, "can't be verified", "fingerprint", "--yes")

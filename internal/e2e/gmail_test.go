@@ -20,7 +20,7 @@ func TestGmail(t *testing.T) {
 	d := c.Start()
 	ready(t, c)
 	// The user never says that this is Gmail.
-	mailServers{&testkit.Dovecot{TLS: g.TLS}, testkit.StartSendingServer(t, &cert)}.add(t, c, "gmail")
+	mailServers{&testkit.Dovecot{TLS: g.TLS}, testkit.StartSendingServer(t, &cert), cert}.add(t, c, "gmail")
 	want(t, c.Pigeon("account", "list", "--json"), 0, `"provider": "gmail"`)
 	eventuallyListed(t, c, subject("first"))
 

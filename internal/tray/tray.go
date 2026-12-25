@@ -25,6 +25,7 @@ const lookAgain = 10 * time.Second
 type State struct {
 	Number  int
 	Dimmed  bool
+	Mark    Mark
 	Tooltip string
 }
 
@@ -98,7 +99,7 @@ func (t Tray) show(ctx context.Context, bus *dbus.Conn) {
 
 func put(s State) {
 	var b bytes.Buffer
-	if err := png.Encode(&b, Icon(s.Number, s.Dimmed)); err != nil {
+	if err := png.Encode(&b, Icon(s)); err != nil {
 		logs.Warn("the tray icon couldn't be drawn", logs.Err(err))
 		return
 	}

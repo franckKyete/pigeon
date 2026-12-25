@@ -60,6 +60,7 @@ type Gmail struct {
 	sizes    map[uint64]int
 	last     uint64
 	refusal  string
+	refused  int
 	noSecond bool
 	second   map[net.Conn]bool
 	asked    int
@@ -122,6 +123,13 @@ func (g *Gmail) Refuse(words string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.refusal = words
+}
+
+// Refused is how many sign-ins Refuse has answered.
+func (g *Gmail) Refused() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.refused
 }
 
 // NoSecond ends every connection that asks for thread IDs, while it is on.
@@ -206,6 +214,9 @@ func (g *Gmail) serve(client net.Conn) {
 		if secret != "" {
 			g.mu.Lock()
 			refusal := g.refusal
+			if refusal != "" {
+				g.refused++
+			}
 			g.mu.Unlock()
 			if refusal != "" {
 				fmt.Fprintf(client, "%s NO %s\r\n", signingIn, refusal)

@@ -50,7 +50,7 @@ None of them shows names or subjects. All but the one about another program stay
 
 | Popup | When | During pause or quiet hours |
 |---|---|---|
-| Sign-in refused ([accounts](accounts.md)) | Once per refusal | Waits, and appears only if still refused |
+| Sign-in refused, or a server that is no longer as safe as accepted ([accounts](accounts.md)) | Once per refusal. A start of pigeon tries once more | Waits, and appears only if still refused |
 | "An email was not sent" ([sending](sending.md)) | Something in the outbox needs you while the panel is closed. Answers and unsubscribe requests have their own words | Waits |
 | "Another program is sending an email" ([socket](socket.md)) | One of your own tools sends something while the panel is closed | Waits, then says how many were sent |
 | The panel doesn't start ([socket](socket.md)) | It failed 5 times in a minute | Shown at once |
@@ -95,7 +95,7 @@ It gives the exact number, the tooltip and a class for each state. It never cont
 | Field | Value |
 |---|---|
 | `text` | The exact number. Empty for zero, so Waybar hides the item |
-| `class` | A list of all that applies: `new`, `offline` |
+| `class` | A list of all that applies: `new`, `offline`, `needs_you` |
 | `alt` | One of them, for `format-icons`: the last in `class`, or `none` |
 
 - While pigeon isn't running, the item is empty, with `stopped` as `alt` and `class`. The command waits and goes on by itself.
@@ -121,7 +121,8 @@ It gives the exact number, the tooltip and a class for each state. It never cont
 - After sleep, and when pigeon starts, wait up to 20 seconds until every account is connected again, then show one popup, so mail handled elsewhere isn't announced.
 - Note for each mark whether a popup has shown it. Mail that came while no notification service ran is then announced once there is one.
 - Texts longer than 100 characters are cut.
-- A popup's number belongs to the service that gave it. After a restart of the service all popups are forgotten.
+- A popup's number belongs to the service that gave it. After a restart of the service all popups are forgotten. A warning isn't shown again then, but the icon and `pigeon status` still have it.
+- Close a warning when pigeon stops. The next start shows it again if it is still true.
 - Until the service has said whether it reads HTML, assume that it does.
 - If the service is slow to answer, wait for that answer. Asking again would show the popup twice.
 - After a crash between showing a popup and noting it, the same mail is announced again. That is better than never.

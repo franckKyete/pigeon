@@ -93,7 +93,12 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 	d.prefs.opened(ctx, o.store)
 	logs.Go(func() { wake.Watch(ctx, o.engine.Wake) })
 	logs.Go(func() { d.followBadge(ctx, o) })
-	logs.Go(func() { d.desktop.Run(ctx) })
+	showing := make(chan struct{})
+	logs.Go(func() {
+		defer close(showing)
+		d.desktop.Run(ctx)
+	})
+	defer func() { <-showing }() // it closes the warnings
 	marking := make(chan struct{})
 	logs.Go(func() {
 		defer close(marking)
@@ -105,6 +110,7 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 		defer close(announcing)
 		d.announce(ctx, o)
 	})
+	logs.Go(func() { d.warn(ctx, o) })
 	defer func() { <-announcing }()
 	o.engine.Run(ctx)
 }
