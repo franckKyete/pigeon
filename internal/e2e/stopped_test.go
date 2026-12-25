@@ -3,6 +3,8 @@
 package e2e
 
 import (
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,6 +99,72 @@ func TestStopsAndAsks(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A warning never outlives the pigeon that can update it.
+func TestWarningAndRestart(t *testing.T) {
+	t.Parallel()
+	c := testkit.NewComputer(t)
+	m := servers(t, c)
+	front := testkit.StartSwitch(t, m.dovecot.TLS)
+	p := testkit.StartPopups(t, c.BusAddr)
+	c.Start()
+	ready(t, c)
+	mailServers{&testkit.Dovecot{TLS: front.Address}, m.smtp, m.cert}.add(t, c, "restart")
+	connected(t, c)
+	front.To(testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: m.cert, Password: testkit.Marker("changed")}).TLS)
+	c.WakeUp()
+	popup1(t, p, "Sign-in refused")
+	c.Running().Stop()
+	noPopup(t, p, 1)
+	c.Start()
+	popup1(t, p, "Sign-in refused")
+	front.To(m.dovecot.TLS)
+	want(t, c.PigeonWithInput(testkit.Password+"\n", "account", "set", testkit.Marker("restart"), "password"), 0)
+	noPopup(t, p, 2)
+}
+
+// The command that status names also accepts changed encryption, and works for
+// every account name.
+func TestAcceptsChangedEncryption(t *testing.T) {
+	t.Parallel()
+	c := testkit.NewComputer(t)
+	c.Speed("10", "")
+	m := servers(t, c)
+	first, second := testkit.StartSwitch(t, m.dovecot.TLS), testkit.StartSwitch(t, m.dovecot.TLS)
+	p := testkit.StartPopups(t, c.BusAddr)
+	c.Start()
+	ready(t, c)
+	mailServers{&testkit.Dovecot{TLS: first.Address}, m.smtp, m.cert}.add(t, c, "one")
+	mailServers{&testkit.Dovecot{TLS: second.Address}, m.smtp, m.cert}.add(t, c, "two")
+	odd := "-odd " + testkit.Marker("name")
+	want(t, c.Pigeon("account", "set", testkit.Marker("two"), "name="+odd), 0)
+	both := func() bool { return strings.Count(c.Pigeon("status").Out, "Connected") == 2 }
+	testkit.Eventually(t, "both are connected", both)
+
+	changed := testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: testkit.SelfSigned(t)})
+	first.To(changed.TLS)
+	second.To(changed.TLS)
+	c.WakeUp()
+	if one := popup1(t, p, "2 email accounts have stopped"); testkit.HasMarker([]byte(one.Title + one.Text)) {
+		t.Errorf("the popup is %+v", one)
+	}
+	command := regexp.MustCompile(`To go on: pigeon (account set \S+ password)`)
+	commands := command.FindAllStringSubmatch(c.Pigeon("status").Out, -1)
+	if len(commands) != 2 {
+		t.Fatalf("status names %d commands", len(commands))
+	}
+	set := strings.Fields(commands[0][1])
+	want(t, c.PigeonWithInput(testkit.Password+"\n", set...), 4, "can't be verified")
+	if n := changed.SignInTries(); n != 0 {
+		t.Errorf("the password was sent %d times before the user agreed", n)
+	}
+	want(t, c.PigeonWithInput(testkit.Password+"\n", append(set, "--yes")...), 0)
+	popup1(t, p, "An email account has stopped")
+	set = append(strings.Fields(commands[1][1]), "--yes")
+	want(t, c.PigeonWithInput(testkit.Password+"\n", set...), 0)
+	testkit.Eventually(t, "both are connected", both)
+	noPopup(t, p, 1)
 }
 
 // popup1 waits for one popup with a title.

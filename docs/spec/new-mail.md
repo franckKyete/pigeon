@@ -121,7 +121,8 @@ It gives the exact number, the tooltip and a class for each state. It never cont
 - After sleep, and when pigeon starts, wait up to 20 seconds until every account is connected again, then show one popup, so mail handled elsewhere isn't announced.
 - Note for each mark whether a popup has shown it. Mail that came while no notification service ran is then announced once there is one.
 - Texts longer than 100 characters are cut.
-- A popup's number belongs to the service that gave it. After a restart of the service all popups are forgotten.
+- A popup's number belongs to the service that gave it. After a restart of the service all popups are forgotten. A warning isn't shown again then, but the icon and `pigeon status` still have it.
+- Close a warning when pigeon stops. The next start shows it again if it is still true.
 - Until the service has said whether it reads HTML, assume that it does.
 - If the service is slow to answer, wait for that answer. Asking again would show the popup twice.
 - After a crash between showing a popup and noting it, the same mail is announced again. That is better than never.

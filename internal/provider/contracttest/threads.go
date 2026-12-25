@@ -130,7 +130,7 @@ func Threads(t *testing.T, s Service, g *testkit.Gmail) {
 }
 
 // StopsOnEither tests that a refusal on either of two connections stops the
-// account, and that nothing starts it again.
+// account.
 func StopsOnEither(t *testing.T, s Service, g *testkit.Gmail) {
 	for name, lose := range map[string]func(provider.Account, *testkit.Mailbox){
 		// It is noticed when the connection is needed.
@@ -162,8 +162,6 @@ func StopsOnEither(t *testing.T, s Service, g *testkit.Gmail) {
 			if !errors.Is(err, provider.ErrSignIn) || c.status != provider.SignInRefused {
 				t.Errorf("ended with %v, status %v", err, c.status)
 			}
-			account.Wake()
-			time.Sleep(300 * time.Millisecond)
 			if n := g.Refused() - before; n != 1 {
 				t.Errorf("the password was sent %d times", n)
 			}

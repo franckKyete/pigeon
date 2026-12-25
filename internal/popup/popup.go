@@ -68,6 +68,7 @@ type Popup struct {
 	id     uint32        // 0 while it isn't on screen
 	shown  dbus.Sequence // when the service said so
 	asking *dbus.Call    // a call that wasn't answered in time
+	late   string        // what a call was about that was answered late
 }
 
 // New prepares a popup. One that stays is there until the user dismisses it.
@@ -88,7 +89,8 @@ func (d *Desktop) follow(ctx context.Context) {
 	if sessionbus.Check() != nil {
 		return // the tray icon says so in the log
 	}
-	bus, err := dbus.ConnectSessionBus(dbus.WithContext(ctx))
+	// It stays open a moment longer than ctx, to close what would stay on screen.
+	bus, err := dbus.ConnectSessionBus()
 	if err != nil {
 		return
 	}
@@ -116,7 +118,18 @@ func (d *Desktop) follow(ctx context.Context) {
 	var owner string
 	bus.BusObject().CallWithContext(ctx, busName+".GetNameOwner", 0, service).Store(&owner)
 	d.use(ctx, bus, owner)
-	for s := range signals {
+	for {
+		var s *dbus.Signal
+		select {
+		case <-ctx.Done():
+			d.leave(context.WithoutCancel(ctx))
+			return
+		case one, ok := <-signals:
+			if !ok {
+				return
+			}
+			s = one
+		}
 		switch s.Name {
 		case service + ".NotificationClosed":
 			if len(s.Body) > 0 {
@@ -129,6 +142,19 @@ func (d *Desktop) follow(ctx context.Context) {
 				owner, _ := s.Body[2].(string)
 				d.use(ctx, bus, owner)
 			}
+		}
+	}
+}
+
+// leave closes the popups that stay, because nobody would update them any more.
+func (d *Desktop) leave(ctx context.Context) {
+	limited, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, p := range d.open {
+		if p.stays {
+			d.bus.Object(d.owner, object).CallWithContext(limited, service+".CloseNotification", 0, id)
 		}
 	}
 }
@@ -198,7 +224,13 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 		d.mu.Unlock()
 		return ErrSlow // asking again would show it twice
 	}
+	content := title + "\n" + text
+	late := p.late
+	p.late = ""
 	d.mu.Unlock()
+	if late == content {
+		return nil // it was shown after all, and may be dismissed by now
+	}
 	if owner == "" {
 		d.start(ctx)
 		return ErrNoService
@@ -225,9 +257,12 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 	d.mu.Unlock()
 	logs.Go(func() {
 		<-call.Done
-		p.answered(call, owner)
+		err := p.answered(call, owner)
 		d.mu.Lock()
 		p.asking = nil
+		if err == nil {
+			p.late = content
+		}
 		d.mu.Unlock()
 		d.Changed.Send()
 	})
