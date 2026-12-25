@@ -22,11 +22,11 @@ const size = 64
 
 // colours are opaque, also those of the dimmed icon, because trays disagree about
 // what half-transparent means. The outline keeps the icon visible on a light bar.
-type colours struct{ paper, outline, badge, number color.Color }
+type colours struct{ paper, outline, badge, mark, number color.Color }
 
 var (
-	bright = colours{grey(0xf3), grey(0x30), color.NRGBA{0xb4, 0x23, 0x2f, 0xff}, color.White}
-	dimmed = colours{grey(0x80), grey(0x30), grey(0x50), grey(0xc8)}
+	bright = colours{grey(0xf3), grey(0x30), color.NRGBA{0xb4, 0x23, 0x2f, 0xff}, color.NRGBA{0x3d, 0x5a, 0x80, 0xff}, color.White}
+	dimmed = colours{grey(0x80), grey(0x30), grey(0x50), grey(0x50), grey(0xc8)}
 )
 
 func grey(v uint8) color.Color { return color.NRGBA{v, v, v, 0xff} }
@@ -37,6 +37,7 @@ type Mark int
 const (
 	NoMark  Mark = iota
 	Warning      // something needs the user
+	Silent       // popups wait
 	marks
 )
 
@@ -54,7 +55,12 @@ func Icon(s State) *image.NRGBA {
 	if s.Number > 0 {
 		label(img, c, s.Number)
 	}
-	if s.Mark == Warning {
+	switch s.Mark {
+	case Silent:
+		disc(img, c.mark)
+		fill(img, c.number, box(8, 8, 12, 22, 2))
+		fill(img, c.number, box(16, 8, 20, 22, 2))
+	case Warning:
 		// Never dimmed, because it matters more than the rest.
 		disc(img, amber)
 		fill(img, bright.outline, box(11, 5, 17, 17, 3))

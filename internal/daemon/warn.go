@@ -20,7 +20,7 @@ import (
 // dismisses it or everything is well again.
 func (d *Daemon) warn(ctx context.Context, o *opened) {
 	p := d.desktop.New(true)
-	changed, stop := signal.Listen(&o.engine.Changed, &d.desktop.Changed)
+	changed, stop := signal.Listen(&o.engine.Changed, &d.desktop.Changed, &o.silence.Changed)
 	defer stop()
 	told := map[accounts.ID]time.Time{} // when they stopped
 	for {
@@ -39,6 +39,8 @@ func (d *Daemon) warn(ctx context.Context, o *opened) {
 		case len(now) == 0:
 			p.Close(ctx)
 			told = now
+		case fresh && o.silence.Now().Silent:
+			// It waits, and appears only if it is still true then.
 		case fresh || p.OnScreen() && !maps.Equal(now, told):
 			if err := p.Show(ctx, title, text, "email"); err != nil {
 				again = clock.After(popupAgain)

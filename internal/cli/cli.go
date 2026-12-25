@@ -54,7 +54,7 @@ func commands() []command {
 	return []command{
 		accountCommand,
 		listCommand,
-		badgeCommand,
+		badgeCommand, pauseCommand, resumeCommand,
 		statusCommand,
 		configCommand,
 	}

@@ -15,8 +15,10 @@ import (
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/marks"
 	"github.com/franckKyete/pigeon/internal/paths"
+	"github.com/franckKyete/pigeon/internal/prefs"
 	"github.com/franckKyete/pigeon/internal/protocol"
 	"github.com/franckKyete/pigeon/internal/signal"
+	"github.com/franckKyete/pigeon/internal/silence"
 	"github.com/franckKyete/pigeon/internal/storage"
 )
 
@@ -35,7 +37,9 @@ type data struct {
 	mu     sync.Mutex
 	opened *opened
 	why    error
-	maxAge func() time.Duration // the setting
+	// The settings.
+	maxAge     func() time.Duration
+	quietHours func() [7]prefs.Span
 }
 
 // opened is what works once the storage is open.
@@ -45,6 +49,7 @@ type opened struct {
 	cache    *cache.Cache
 	engine   *engine.Engine
 	marks    *marks.Marks
+	silence  *silence.Silence
 }
 
 // ring is what data needs from the keyring.
@@ -99,7 +104,12 @@ func (d *data) tryOpen(ctx context.Context, p paths.Paths, k ring) (*opened, err
 		store.Close()
 		return nil, err
 	}
-	return &opened{store, m, c, engine.New(m, c, d.maxAge), marks.New(store, c)}, nil
+	quiet, err := silence.New(ctx, store, d.quietHours)
+	if err != nil {
+		store.Close()
+		return nil, err
+	}
+	return &opened{store, m, c, engine.New(m, c, d.maxAge), marks.New(store, c), quiet}, nil
 }
 
 // set remembers the outcome of a try, and says whether it is a new one.

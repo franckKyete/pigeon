@@ -57,9 +57,9 @@ None of them shows names or subjects. All but the one about another program stay
 
 ## Pause and quiet hours
 
-- **Pause:** for 1 hour, until 08:00 tomorrow, or until resumed. It survives a restart.
+- **Pause:** for 1 hour, until 08:00, or until resumed. It survives a restart. Until 08:00 means the next time that clocks show it, so shortly after midnight it is the same morning.
 - **Quiet hours:** off until set. Times per weekday, in local time, in the configuration.
-- Silence ends when neither applies. The summary covers what the number still counts, such as "12 new emails since 20:00". Opening the panel during the silence therefore leaves only later mail to report.
+- Silence ends when neither applies. The summary covers what the number still counts, such as "12 new emails since 20:00". Opening the panel during the silence therefore leaves only later mail to report. Mail that a popup had already shown before the silence isn't reported again. A single email gets its ordinary popup.
 - Returned snoozes wait too, because they follow the same rules as new mail.
 - Refused sign-in also waits, and is announced afterwards only if still refused. The icon and panel show it at once.
 - The desktop's own do-not-disturb mode is left to the desktop.
@@ -95,7 +95,7 @@ It gives the exact number, the tooltip and a class for each state. It never cont
 | Field | Value |
 |---|---|
 | `text` | The exact number. Empty for zero, so Waybar hides the item |
-| `class` | A list of all that applies: `new`, `offline`, `needs_you` |
+| `class` | A list of all that applies: `new`, `offline`, `silent`, `needs_you` |
 | `alt` | One of them, for `format-icons`: the last in `class`, or `none` |
 
 - While pigeon isn't running, the item is empty, with `stopped` as `alt` and `class`. The command waits and goes on by itself.
@@ -113,6 +113,7 @@ It gives the exact number, the tooltip and a class for each state. It never cont
 - Keep a *new* mark per message and per returned snooze, stored with the local-only data ([mail](mail.md)). Number, popup and summary are all worked out from these marks.
 - Marks and mail are in two files, which can't be stored together. So the cache numbers its arrivals and notes which are over, and the local-only data remembers up to which number it has made marks. After a crash the rest is made up from there.
 - A mark survives a new download of the cache. If its message was deleted elsewhere meanwhile, the mark goes once that first sync is complete.
+- Quiet hours are worked out as moments, not as times on a clock, so they begin and end once in the night when the clocks change.
 - Update the popup with the standard `replaces_id`. There is no standard grouping hint. Forget the ID when the popup closes or the notification service restarts.
 - Use the `default` action key, so clicking works where the service supports it. Services may ignore actions or show them in a menu.
 - Use normal urgency and the category `email.arrived`. Critical notifications should never expire.

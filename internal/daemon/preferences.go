@@ -43,6 +43,27 @@ func (p *preferences) get() (prefs.Prefs, <-chan struct{}) {
 	return p.inUse, p.changed
 }
 
+// follow returns a channel that gets a value whenever the settings have changed,
+// until ctx ends.
+func (p *preferences) follow(ctx context.Context) <-chan struct{} {
+	c := make(chan struct{}, 1)
+	logs.Go(func() {
+		for {
+			_, changed := p.get()
+			select {
+			case <-ctx.Done():
+				return
+			case <-changed:
+			}
+			select {
+			case c <- struct{}{}:
+			default: // one is waiting already
+			}
+		}
+	})
+	return c
+}
+
 // load looks at the file, and uses it unless it has mistakes.
 func (p *preferences) load(ctx context.Context, path string) {
 	f := prefs.Load(path)
