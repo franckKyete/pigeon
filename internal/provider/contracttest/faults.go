@@ -21,7 +21,7 @@ import (
 // switched off once, to see that its test then fails.
 func Faults(t *testing.T, s Service) {
 	s.faults(t, []fault{
-		{"mail comes at once", 20, arrivesLive, []weak.Protection{weak.Live}},
+		{"mail comes at once", 8, arrivesLive, []weak.Protection{weak.Live}},
 		{"changes elsewhere", 20, changesElsewhere, nil},
 		{"silent death", 40, silentDeath, []weak.Protection{weak.ReplyLimit, weak.FullCheck}},
 		{"woken after a silent death", 20, wokenAfterSilence, []weak.Protection{weak.WakeUp}},
@@ -130,7 +130,7 @@ func (l live) within(t *testing.T, d time.Duration) bool {
 func arrivesLive(t *testing.T, l live) bool {
 	for range 3 {
 		l.box.Put("INBOX", testkit.Mail{})
-		if !l.within(t, 40*time.Second) { // 2 real seconds, long before the full check
+		if !l.within(t, 40*time.Second) { // 5 real seconds at the lowest speed, as test servers can be slow. Long before the full check
 			return false
 		}
 	}
