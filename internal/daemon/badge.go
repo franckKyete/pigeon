@@ -19,6 +19,9 @@ import (
 // should know.
 const stateOffline = "offline"
 
+// stateNeedsYou says that an account has stopped until the user does something.
+const stateNeedsYou = "needs_you"
+
 // badge is what the tray icon and the bar show.
 func (d *Daemon) badge(ctx context.Context) (protocol.Badge, error) {
 	b := protocol.Badge{ID: "badge", States: []string{}}
@@ -38,9 +41,12 @@ func (d *Daemon) badge(ctx context.Context) (protocol.Badge, error) {
 	default:
 		b.Tooltip = fmt.Sprintf("%d new messages", b.Number)
 	}
-	offline, all, since := 0, 0, time.Time{}
+	offline, stopped, all, since := 0, 0, 0, time.Time{}
 	for _, s := range open.engine.States() {
 		all++
+		if s.NeedsYou() {
+			stopped++
+		}
 		if s.Offline() {
 			if offline++; offline == 1 || s.Since.Before(since) {
 				since = s.Since
@@ -54,6 +60,14 @@ func (d *Daemon) badge(ctx context.Context) (protocol.Badge, error) {
 			who = fmt.Sprintf("%d of %d accounts offline", offline, all)
 		}
 		b.Tooltip += "\n" + who + " since " + since.Format("15:04")
+	}
+	if stopped > 0 {
+		b.States = append(b.States, stateNeedsYou)
+		who := "The account has stopped"
+		if all > 1 {
+			who = fmt.Sprintf("%d of %d accounts stopped", stopped, all)
+		}
+		b.Tooltip += "\n" + who + " and needs you: pigeon status"
 	}
 	return b, nil
 }
@@ -103,6 +117,9 @@ func (d *Daemon) showTray(ctx context.Context, quit func()) {
 				return last
 			}
 			last = tray.State{Number: b.Number, Dimmed: slices.Contains(b.States, stateOffline), Tooltip: b.Tooltip}
+			if slices.Contains(b.States, stateNeedsYou) {
+				last.Mark = tray.Warning
+			}
 			return last
 		},
 		Click: func() {

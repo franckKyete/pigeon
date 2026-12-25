@@ -105,6 +105,7 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 		defer close(announcing)
 		d.announce(ctx, o)
 	})
+	logs.Go(func() { d.warn(ctx, o) })
 	defer func() { <-announcing }()
 	o.engine.Run(ctx)
 }

@@ -31,19 +31,34 @@ var (
 
 func grey(v uint8) color.Color { return color.NRGBA{v, v, v, 0xff} }
 
+// Mark is a sign in the corner opposite the number.
+type Mark int
+
+const (
+	NoMark  Mark = iota
+	Warning      // something needs the user
+	marks
+)
+
 // Icon draws an envelope with the number of new messages: nothing for 0, and "9+"
 // above 9. It is dimmed while an account is offline.
-func Icon(number int, dim bool) *image.NRGBA {
+func Icon(s State) *image.NRGBA {
 	c := bright
-	if dim {
+	if s.Dimmed {
 		c = dimmed
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	fill(img, c.outline, box(1, 9, 63, 55, 8))
 	fill(img, c.paper, box(4, 12, 60, 52, 5))
 	fill(img, c.outline, flap)
-	if number > 0 {
-		label(img, c, number)
+	if s.Number > 0 {
+		label(img, c, s.Number)
+	}
+	if s.Mark == Warning {
+		// Never dimmed, because it matters more than the rest.
+		disc(img, amber)
+		fill(img, bright.outline, box(11, 5, 17, 17, 3))
+		fill(img, bright.outline, box(11, 19, 17, 25, 3))
 	}
 	// The library behind the tray gets the colour of half-transparent points
 	// wrong. As trays make the icon smaller, its edge is smooth without them.
@@ -55,6 +70,15 @@ func Icon(number int, dim bool) *image.NRGBA {
 		}
 	}
 	return img
+}
+
+// amber is the colour of problems, as in the panel.
+var amber = color.NRGBA{0xe9, 0xb4, 0x4c, 0xff}
+
+// disc is what a mark is drawn on.
+func disc(img draw.Image, c color.Color) {
+	fill(img, bright.outline, box(-2, -1, 30, 31, 16))
+	fill(img, c, box(0, 1, 28, 29, 14))
 }
 
 // label puts the number in the corner.

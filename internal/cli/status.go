@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/franckKyete/pigeon/internal/protocol"
@@ -126,6 +127,9 @@ func (s *statusJSON) print(e *env) {
 		if a.Server != "" {
 			fmt.Fprintf(e.out, "  The server says: %s\n", text.Line(a.Server))
 		}
+		if a.NeedsYou {
+			fmt.Fprintf(e.out, "  To go on: pigeon account set %s password\n", forShell(a))
+		}
 	}
 	for _, p := range s.Daemon.Problems {
 		fmt.Fprintln(e.out, text.Line(p.Text))
@@ -148,4 +152,15 @@ func (s *statusJSON) outcome() error {
 		}
 	}
 	return nil
+}
+
+// inShell matches names that a shell takes as they are.
+var inShell = regexp.MustCompile(`^[A-Za-z0-9@._+][A-Za-z0-9@._+-]*$`)
+
+// forShell is how to name an account in a command that the user can copy.
+func forShell(a protocol.AccountState) string {
+	if inShell.MatchString(a.Name) {
+		return a.Name
+	}
+	return a.ID
 }

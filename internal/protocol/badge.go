@@ -7,6 +7,6 @@ package protocol
 type Badge struct {
 	ID      string   `json:"id"` // always "badge"
 	Number  int      `json:"number"`
-	States  []string `json:"states"` // "offline", or none
+	States  []string `json:"states"` // "offline" and "needs_you"
 	Tooltip string   `json:"tooltip"`
 }

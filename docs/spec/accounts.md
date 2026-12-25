@@ -29,6 +29,8 @@
 
 One notification, and the panel shows "Sign in again". Pigeon stops trying, so the account doesn't get locked. Cached mail stays readable. This happens on Gmail whenever the Google password changes, because that revokes all app passwords.
 
+Until there is a panel, `pigeon status` names the command that enters a new password. It also continues after changed encryption, because it asks about that again.
+
 ## Encryption
 
 - Servers without encryption, or with a certificate that can't be verified, are allowed after a warning, accepted once per account.

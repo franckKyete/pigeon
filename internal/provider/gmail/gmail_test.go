@@ -44,6 +44,7 @@ func TestContract(t *testing.T) {
 	}
 	contracttest.Run(t, s)
 	t.Run("Threads", func(t *testing.T) { contracttest.Threads(t, s, g) })
+	t.Run("StopsOnEither", func(t *testing.T) { contracttest.StopsOnEither(t, s, g) })
 	if faults != nil {
 		t.Run("Faults", func(t *testing.T) { faults(t, cert, g) })
 	}
