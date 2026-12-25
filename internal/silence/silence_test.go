@@ -162,7 +162,7 @@ func TestPause(t *testing.T) {
 			t.Errorf("it ended at %v", at)
 		}
 		check("over, but not told", s, false, false, start, never)
-		if err := s.Over(t.Context()); err != nil {
+		if err := s.Over(t.Context(), s.Now().Began); err != nil {
 			t.Fatal(err)
 		}
 		check("told", s, false, false, never, never)
@@ -180,5 +180,45 @@ func TestUnreadablePause(t *testing.T) {
 	s, err := New(t.Context(), &memory{"from the future"}, func() (h [7]prefs.Span) { return h })
 	if err != nil || s.Now().Silent {
 		t.Errorf("got %+v, %v", s, err)
+	}
+}
+
+// A summary that is finished only after the next silence has begun ends the old
+// one, not the new one.
+func TestOverComesLate(t *testing.T) {
+	for _, byPause := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			var hours [7]prefs.Span
+			s, err := New(t.Context(), &memory{}, func() [7]prefs.Span { return hours })
+			if err != nil {
+				t.Fatal(err)
+			}
+			over := func(began, want time.Time) {
+				t.Helper()
+				if err := s.Over(t.Context(), began); err != nil || !s.Now().Began.Equal(want) {
+					t.Errorf("over %v: %+v, %v, want %v", began, s.Now(), err, want)
+				}
+			}
+			s.note(t.Context())
+			s.Pause(t.Context(), time.Time{})
+			first := s.Now().Began
+			over(time.Time{}, first) // an ordinary popup from before
+			s.Resume(t.Context())
+			time.Sleep(time.Hour)
+			s.note(t.Context())
+
+			second := time.Now()
+			if byPause {
+				s.Pause(t.Context(), time.Time{})
+			} else {
+				hours[second.Weekday()] = prefs.Span{From: second.Hour() * 60, To: second.Hour()*60 + 60}
+			}
+			over(time.Time{}, first)
+			over(first, second)
+			s.Resume(t.Context())
+			hours = [7]prefs.Span{}
+			over(first, second) // told twice, which changes nothing
+			over(second, time.Time{})
+		})
 	}
 }

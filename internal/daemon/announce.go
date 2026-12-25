@@ -103,7 +103,7 @@ func (a *announcer) look(ctx context.Context) error {
 		if quiet.Silent {
 			return nil
 		}
-		return a.silence.Over(ctx)
+		return a.silence.Over(ctx, quiet.Began)
 	}
 	if a.engine.CatchingUp() {
 		return nil // what was read elsewhere meanwhile shall not be shown
@@ -139,7 +139,7 @@ func (a *announcer) look(ctx context.Context) error {
 	if quiet.Silent {
 		return nil
 	}
-	return a.silence.Over(ctx)
+	return a.silence.Over(ctx, quiet.Began)
 }
 
 // names returns what the accounts are called, or nothing if there is only one.

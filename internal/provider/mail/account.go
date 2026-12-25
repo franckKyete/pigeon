@@ -31,6 +31,9 @@ const (
 	quickly     = 500 * time.Millisecond
 	quicklyFor  = 30 * time.Second
 	longestWait = time.Minute
+	// lookAgain is how long after a check there is a second one. Servers don't
+	// always report mail that came in the moment before pigeon began to listen.
+	lookAgain = 5 * time.Second
 	// steady is how long a connection has to last before the next loss counts as
 	// a new one.
 	steady = time.Minute
@@ -69,7 +72,14 @@ func (a *Account) Sync(ctx context.Context, from provider.Position, sink provide
 	second := make(chan struct{})
 	logs.Go(func() {
 		defer close(second)
-		quiet := func(provider.Status, error) {} // mail arrives without this connection
+		// Mail arrives without this connection, so its status isn't shown.
+		quiet := func(status provider.Status, err error) {
+			if status == provider.Offline && err == nil {
+				// After waking up it must not come back before the other one, or a
+				// refused password would be sent twice.
+				s.offline()
+			}
+		}
 		cancel(a.keep(both, quiet, func(ctx context.Context, signedIn *time.Time) error { return a.sort(ctx, &s, signedIn) }))
 	})
 	err := a.keep(both, sink.Status, func(ctx context.Context, signedIn *time.Time) error {
@@ -142,6 +152,7 @@ func (a *Account) keep(ctx context.Context, status func(provider.Status, error),
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-woken:
+			status(provider.Offline, nil)
 			tries = retries{}
 		case <-wait:
 		}
@@ -226,10 +237,12 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 		return &storeError{err}
 	}
 
-	y := &syncer{session: c, sink: sink, index: newIndex(stored), pos: *pos, allIsArchive: a.settings.kind.AllIsArchive}
+	y := &syncer{session: c, sink: sink, index: newIndex(stored), pos: *pos, allIsArchive: a.settings.kind.AllIsArchive, empty: map[spot]bool{}}
 	full := clock.After(checkEvery)
+	again := true
 	for all := true; ; {
 		first := !y.pos.Synced
+		y.more = false
 		err := y.check(ctx, all)
 		*pos = y.pos
 		if err != nil {
@@ -251,6 +264,12 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 		if weak.Without(weak.FullCheck) {
 			full = nil
 		}
+		// Another one follows until a look finds nothing.
+		var look <-chan time.Time
+		if (again || y.more) && poll == nil && !weak.Without(weak.SecondLook) {
+			look = clock.After(lookAgain)
+		}
+		again, y.quick = true, false
 		live := reported
 		if weak.Without(weak.Live) {
 			live = nil
@@ -264,6 +283,8 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 			case <-live:
 				logs.Step(ctx, "the server reports a change")
 			case <-poll:
+			case <-look:
+				again, y.quick = false, true
 			case <-answers:
 			case <-full:
 				logs.Step(ctx, "time for a full check")

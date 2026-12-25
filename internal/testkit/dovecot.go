@@ -93,6 +93,8 @@ namespace inbox {
   }
 {{end}}
 }
+# Without a cache, a message that is gone while it is read comes out empty.
+mail_cache_min_mail_count = 1000000
 mail_max_userip_connections = 100
 {{if .Hide}}
 imap_capability {

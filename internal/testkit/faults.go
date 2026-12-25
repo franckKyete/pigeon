@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"net"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +26,9 @@ type Faults struct {
 	drip    time.Duration
 	cutAt   string
 	cuts    int
+	before  string
+	do      func()
+	lose    bool
 	all     map[*link]bool
 	counter int
 	last    time.Time // when anything was said
@@ -111,7 +115,18 @@ func (f *Faults) pass(k *link, from, to net.Conn) {
 			f.cutAt = ""
 			f.cuts++
 		}
+		var do func()
+		if f.before != "" && bytes.Contains(b[:n], []byte(f.before)) {
+			do, f.before = f.do, ""
+		}
+		lost := f.lose && from == k.server && newMail.Match(b[:n])
 		f.mu.Unlock()
+		if do != nil {
+			do()
+		}
+		if lost {
+			continue
+		}
 		if dead {
 			if err != nil {
 				return // the other side never hears about it
@@ -183,12 +198,29 @@ func (f *Faults) Drip(pause time.Duration) {
 	}
 }
 
+// Before runs do once, just before something that contains text is passed on.
+func (f *Faults) Before(text string, do func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.before, f.do = text, do
+}
+
+// newMail matches what a server says about new mail without being asked.
+var newMail = regexp.MustCompile(`^(\* \d+ (EXISTS|RECENT)\r\n)+$`)
+
+// Lose keeps these reports back, as if the server had never sent them.
+func (f *Faults) Lose() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lose = true
+}
+
 // Heal ends all troubles for new connections. Silent ones stay dead, like after
 // a change of networks.
 func (f *Faults) Heal() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.silent, f.refuse, f.delay, f.drip, f.cutAt = false, false, 0, 0, ""
+	f.silent, f.refuse, f.delay, f.drip, f.cutAt, f.before, f.lose = false, false, 0, 0, "", "", false
 }
 
 // Cut closes every connection.
