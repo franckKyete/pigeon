@@ -12,6 +12,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/prefs"
 	"github.com/franckKyete/pigeon/internal/provider"
+	"github.com/franckKyete/pigeon/internal/provider/gmail"
 	"github.com/franckKyete/pigeon/internal/provider/imap"
 	"github.com/franckKyete/pigeon/internal/server"
 	"github.com/franckKyete/pigeon/internal/signal"
@@ -21,7 +22,7 @@ import (
 
 // providers are the services pigeon can talk to. New accounts try the first one,
 // which names another if that fits better.
-var providers = []provider.Provider{imap.Provider{}}
+var providers = []provider.Provider{imap.Provider{}, gmail.Provider{}}
 
 // Daemon is one running pigeond.
 type Daemon struct {

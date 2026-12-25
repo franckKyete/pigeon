@@ -12,7 +12,7 @@
 - **Live mail:** the inbox only, one live connection per account. Other folders update during the regular check and when opened.
 - **No repeats:** an email is announced once, even if it gets a new number on the server. It is recognised by its `Message-ID` together with its sender and date, because some programs repeat a `Message-ID`, and a stranger could copy one to hide an email.
 - **While offline:** after 1 minute the panel shows "Offline since …" for that account and the tray icon dims. Being offline sends no notification. A refused sign-in does ([accounts](accounts.md)).
-- **Gmail's second connection** follows the same rules. Mail still arrives when only that one is down.
+- **Gmail's second connection** follows the same rules. Mail still arrives when only that one is down. It opens after the first one, which matters more if Gmail allows only one. A refused sign-in on either of them stops the account, so that it doesn't get locked.
 
 ### Notes for the build
 
@@ -74,6 +74,9 @@
 
 - Dovecot's THREAD command is not used for grouping. Its `REFERENCES` method also joins by subject, which breaks the headers-only rule.
 - Thread IDs and headers can disagree, so pigeon needs its own conversation identity that survives a regroup.
+- Once Gmail has named a thread, headers no longer join it with another.
+- Open the folder again before asking for the thread of a new message. A server may answer nothing about messages that came since.
+- Gmail refuses too many connections (15 per account) with the same kind of answer as a wrong password. Only the words differ, so pigeon looks at them and tries again.
 
 ## Folders
 

@@ -151,7 +151,7 @@ func (g *guard) allowCommand(command string, complete bool) bool {
 
 // peeks matches a FETCH of parts that don't mark a message as read.
 var peeks = func() *regexp.Regexp {
-	const part = `(FLAGS|UID|INTERNALDATE|ENVELOPE|BODYSTRUCTURE|MODSEQ|RFC822\.SIZE|RFC822\.HEADER|BINARY\.SIZE\[[0-9.]*\]|(BODY|BINARY)\.PEEK\[[^\]]*\](<[0-9.]+>)?)`
+	const part = `(FLAGS|UID|INTERNALDATE|ENVELOPE|BODYSTRUCTURE|MODSEQ|RFC822\.SIZE|RFC822\.HEADER|X-GM-THRID|BINARY\.SIZE\[[0-9.]*\]|(BODY|BINARY)\.PEEK\[[^\]]*\](<[0-9.]+>)?)`
 	return regexp.MustCompile(`(?i)^[0-9:*,]+ (` + part + `|\(` + part + `( ` + part + `)*\))( \(CHANGEDSINCE [0-9]+\))?$`)
 }()
 

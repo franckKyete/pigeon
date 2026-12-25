@@ -60,7 +60,7 @@ func TestRefusedOrNot(t *testing.T) {
 		imap.ResponseCodeUnavailable: provider.ErrOffline, imap.ResponseCodeInUse: provider.ErrOffline, imap.ResponseCodeContactAdmin: provider.ErrOffline,
 	} {
 		answer := &imap.Error{Type: imap.StatusResponseTypeNo, Code: code}
-		if err := imapProblem(s, answer); !errors.Is(err, want) {
+		if err := imapProblem(account{receiving: s}, answer); !errors.Is(err, want) {
 			t.Errorf("%q: got %v", code, err)
 		}
 	}
@@ -98,7 +98,7 @@ func TestRefusedOrNot(t *testing.T) {
 				}
 			}
 		}()
-		if err := signInSending(ours, s, "user", "password"); !errors.Is(err, c.want) {
+		if err := signInSending(ours, account{sending: s, user: "user", password: "password"}); !errors.Is(err, c.want) {
 			t.Errorf("%+v: got %v", c, err)
 		}
 		theirs.Close()
@@ -276,5 +276,55 @@ func TestUpgradeReadsNoFurther(t *testing.T) {
 			t.Errorf("%s: read too far, %q is left", p.name, rest)
 		}
 		ours.Close()
+	}
+}
+
+// indexOf returns an index that knows messages.
+func indexOf(all ...provider.Stored) *index { return newIndex(all) }
+
+func storedAs(id, key string, uid int, thread uint64, references ...string) provider.Stored {
+	at := spot{"INBOX", 1, imap.UID(uid)}
+	return provider.Stored{ID: provider.MessageID(id), Global: id, Conversation: provider.ConversationKey(key), References: references,
+		Places: []provider.Place{{Folder: "INBOX", Ref: at.ref(false, thread)}}}
+}
+
+// After the server has split what the headers join, a reply goes to the message
+// it answers.
+func TestReplyAfterSplit(t *testing.T) {
+	for _, order := range [][]int{{0, 1}, {1, 0}} {
+		both := []provider.Stored{storedAs("a", "A", 1, 1), storedAs("b", "B", 2, 2, "a")}
+		x := indexOf(both[order[0]], both[order[1]])
+		for i, c := range []struct {
+			refers []string
+			want   provider.ConversationKey
+		}{{[]string{"a"}, "A"}, {[]string{"a", "b"}, "B"}, {[]string{"b"}, "B"}} {
+			id := provider.MessageID(fmt.Sprint("c", i))
+			x.found(spot{"INBOX", 1, imap.UID(10 + i)}, provider.Message{ID: id, Global: string(id), References: c.refers}, false)
+			if got := x.messages[id].conversation; got != c.want {
+				t.Errorf("a reply to %v is in %q, want %q", c.refers, got, c.want)
+			}
+		}
+	}
+}
+
+// If headers join several threads, the largest keeps the conversation.
+func TestLargestThreadKeepsTheConversation(t *testing.T) {
+	for range 20 {
+		var all []provider.Stored
+		var s sorting
+		found := map[spot]uint64{}
+		for i := range 10 {
+			all = append(all, storedAs(fmt.Sprint("m", i), "K", i+1, 0))
+			found[spot{"INBOX", 1, imap.UID(i + 1)}] = 7
+		}
+		found[spot{"INBOX", 1, 1}] = 3
+		x := indexOf(all...)
+		s.answer(found)
+		for _, a := range s.answers() {
+			x.sorted(a.at, a.thread)
+		}
+		if first, last := x.messages["m0"].conversation, x.messages["m9"].conversation; first == "K" || last != "K" || len(x.groups["K"]) != 9 {
+			t.Fatalf("one is in %q, the nine are in %q", first, last)
+		}
 	}
 }

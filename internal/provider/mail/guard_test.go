@@ -130,7 +130,7 @@ func TestGuardOnARealServer(t *testing.T) {
 	}
 	sender, _ := sending.parse(set[settingSending])
 	set[settingSendingAccepted] = noEncryption(sender)
-	err = Check(t.Context(), set, func(c *imapclient.Client) error { return c.Create("new", nil).Wait() })
+	err = check(t.Context(), set, Kind{}, func(c *imapclient.Client) error { return c.Create("new", nil).Wait() })
 	if err == nil {
 		t.Error("a changing command went through while testing an account")
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/emersion/go-imap/v2"
@@ -20,10 +21,15 @@ type index struct {
 	inbox    provider.FolderID
 	messages map[provider.MessageID]*known
 	at       map[spot]*known
+	byID     map[string]*known // by Message-ID, one of them if several share it
 	// groups holds the messages of each conversation, and byReference the
 	// conversation that each Message-ID belongs to, seen or only mentioned.
 	groups      map[provider.ConversationKey]map[*known]bool
 	byReference map[string]provider.ConversationKey
+	// byThread is the conversation for each of the server's own, and claimed the
+	// other way round. Only some servers have them.
+	byThread map[uint64]provider.ConversationKey
+	claimed  map[provider.ConversationKey]uint64
 
 	// What has changed since the last batch.
 	fresh   map[provider.MessageID]provider.Message
@@ -33,9 +39,11 @@ type index struct {
 
 // known is one stored message.
 type known struct {
+	global       string // its Message-ID
 	id           provider.MessageID
 	conversation provider.ConversationKey
 	references   []string // its own Message-ID included
+	thread       uint64   // the server's own conversation, or 0
 	spots        map[spot]bool
 }
 
@@ -48,38 +56,50 @@ type spot struct {
 }
 
 // ref is how the core stores a spot.
-func (s spot) ref(read bool) string {
+func (s spot) ref(read bool, thread uint64) string {
 	text := fmt.Sprintf("%d/%d", s.validity, s.uid)
 	if read {
 		text += " read"
 	}
+	if thread != 0 {
+		text += fmt.Sprintf(" thread %x", thread)
+	}
 	return text
 }
 
-func readRef(p provider.Place) (s spot, read, ok bool) {
+func readRef(p provider.Place) (s spot, read bool, thread uint64, ok bool) {
 	s.folder = p.Folder
-	text, read := strings.CutSuffix(p.Ref, " read")
+	text, name, _ := strings.Cut(p.Ref, " thread ")
+	thread, _ = strconv.ParseUint(name, 16, 64)
+	text, read = strings.CutSuffix(text, " read")
 	_, err := fmt.Sscanf(text, "%d/%d", &s.validity, &s.uid)
-	return s, read, err == nil
+	return s, read, thread, err == nil
 }
 
 func newIndex(stored []provider.Stored) *index {
 	x := &index{
 		messages:    make(map[provider.MessageID]*known, len(stored)),
 		at:          make(map[spot]*known, len(stored)),
+		byID:        make(map[string]*known, len(stored)),
 		groups:      map[provider.ConversationKey]map[*known]bool{},
 		byReference: map[string]provider.ConversationKey{},
+		byThread:    map[uint64]provider.ConversationKey{},
+		claimed:     map[provider.ConversationKey]uint64{},
 	}
 	for _, s := range stored {
-		k := &known{id: s.ID, references: ownFirst(s.Global, s.References), spots: map[spot]bool{}}
+		k := &known{id: s.ID, global: s.Global, references: ownFirst(s.Global, s.References), spots: map[spot]bool{}}
 		for _, p := range s.Places {
-			if at, read, ok := readRef(p); ok {
-				k.spots[at] = read
+			if at, read, thread, ok := readRef(p); ok {
+				k.spots[at], k.thread = read, thread
 				x.at[at] = k
 			}
 		}
 		x.messages[k.id] = k
+		x.named(k)
 		x.join(k, s.Conversation)
+		if k.thread != 0 {
+			x.claim(s.Conversation, k.thread)
+		}
 	}
 	x.settled()
 	return x
@@ -128,7 +148,7 @@ func (k *known) state(inbox provider.FolderID) (inInbox, read bool, places []pro
 	for at, isRead := range k.spots {
 		inInbox = inInbox || at.folder == inbox
 		read = read && isRead
-		places = append(places, provider.Place{Folder: at.folder, Ref: at.ref(isRead)})
+		places = append(places, provider.Place{Folder: at.folder, Ref: at.ref(isRead, k.thread)})
 	}
 	slices.SortFunc(places, func(a, b provider.Place) int { return strings.Compare(string(a.Folder)+a.Ref, string(b.Folder)+b.Ref) })
 	return inInbox, read, places
@@ -139,10 +159,11 @@ func (k *known) state(inbox provider.FolderID) (inInbox, read bool, places []pro
 func (x *index) found(at spot, m provider.Message, read bool) {
 	k := x.messages[m.ID]
 	if k == nil {
-		k = &known{id: m.ID, references: ownFirst(m.Global, m.References), spots: map[spot]bool{}}
+		k = &known{id: m.ID, global: m.Global, references: ownFirst(m.Global, m.References), spots: map[spot]bool{}}
 		x.messages[m.ID] = k
 		x.fresh[m.ID] = m
 		x.join(k, x.conversationOf(k))
+		x.named(k)
 	}
 	k.spots[at] = read
 	x.at[at] = k
@@ -171,6 +192,9 @@ func (x *index) gone(at spot) {
 	}
 	delete(x.touched, k)
 	delete(x.messages, k.id)
+	if x.byID[k.global] == k {
+		delete(x.byID, k.global)
+	}
 	delete(x.groups[k.conversation], k)
 	if _, isNew := x.fresh[k.id]; isNew {
 		delete(x.fresh, k.id)
@@ -210,12 +234,22 @@ func (x *index) where(f func(spot) bool) []spot {
 func (x *index) conversationOf(k *known) provider.ConversationKey {
 	var keys []provider.ConversationKey
 	for _, id := range k.references {
-		if key, ok := x.byReference[id]; ok && !slices.Contains(keys, key) {
-			keys = append(keys, key)
+		key, ok := x.byReference[id]
+		// Where a message is counts more than where it was mentioned.
+		if other := x.byID[id]; other != nil {
+			key, ok = other.conversation, true
+		}
+		if ok {
+			keys = append(slices.DeleteFunc(keys, func(k provider.ConversationKey) bool { return k == key }), key)
 		}
 	}
 	if len(keys) == 0 {
 		return provider.ConversationKey(k.id) // the first message gives its name
+	}
+	// Once the server has said anything about them, it knows better than to join
+	// them. The message then belongs to the last one it refers to.
+	if slices.ContainsFunc(keys, func(k provider.ConversationKey) bool { return x.claimed[k] != 0 }) {
+		return keys[len(keys)-1]
 	}
 	// The largest one keeps its key, so that the fewest messages move.
 	slices.SortFunc(keys, func(a, b provider.ConversationKey) int {
@@ -248,4 +282,52 @@ func (x *index) join(k *known, key provider.ConversationKey) {
 	for _, id := range k.references {
 		x.byReference[id] = key
 	}
+}
+
+// unsorted returns the places of all messages whose thread isn't known.
+func (x *index) unsorted() map[spot]bool {
+	all := map[spot]bool{}
+	for at, k := range x.at {
+		if k.thread == 0 {
+			all[at] = true
+		}
+	}
+	return all
+}
+
+// sorted takes in what the server says about the thread of a message. A
+// conversation keeps its key as long as it can.
+func (x *index) sorted(at spot, thread uint64) {
+	k := x.at[at]
+	if k == nil || thread == 0 || k.thread == thread {
+		return
+	}
+	k.thread = thread
+	x.touched[k] = true
+	key, known := x.byThread[thread]
+	if !known {
+		key = k.conversation
+		if x.claimed[key] != 0 { // by another thread
+			key = provider.ConversationKey(fmt.Sprintf("thread %x", thread))
+			for x.claimed[key] != 0 {
+				key += "'"
+			}
+		}
+		x.claim(key, thread)
+	}
+	if key != k.conversation {
+		delete(x.groups[k.conversation], k)
+		x.join(k, key)
+	}
+}
+
+// named makes a message findable by its Message-ID.
+func (x *index) named(k *known) {
+	if k.global != "" && x.byID[k.global] == nil {
+		x.byID[k.global] = k
+	}
+}
+
+func (x *index) claim(key provider.ConversationKey, thread uint64) {
+	x.byThread[thread], x.claimed[key] = key, thread
 }

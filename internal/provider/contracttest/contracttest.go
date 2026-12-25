@@ -25,6 +25,15 @@ type Service struct {
 	Settings func(user string) provider.Settings
 	Sending  *testkit.SendingServer
 	Dovecot  *testkit.Dovecot
+	// SentFolder is the folder that the server marks for sent mail, "Sent" if it
+	// is empty.
+	SentFolder string
+	// Marked are the folders that the server marks for a purpose, or else the
+	// usual ones of the test server.
+	Marked map[provider.Role]string
+	// OwnThreads is set if the server knows better than the headers which
+	// messages belong together.
+	OwnThreads bool
 	// Troubled returns settings that lead through a program that makes trouble.
 	Troubled func(user string) (*testkit.Faults, provider.Settings)
 }

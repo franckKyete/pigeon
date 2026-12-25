@@ -34,6 +34,13 @@ func (s Service) sync(t *testing.T) {
 	}
 }
 
+func (s Service) sent() string {
+	if s.SentFolder != "" {
+		return s.SentFolder
+	}
+	return "Sent"
+}
+
 // testUser makes a user name out of the name of a test.
 func testUser(name string) string {
 	return strings.NewReplacer("/", ".", "_", "", " ", "").Replace(name)
@@ -98,17 +105,21 @@ func (s Service) changes(t *testing.T, user string, box *testkit.Mailbox) {
 
 func (s Service) conversations(t *testing.T, user string, box *testkit.Mailbox) {
 	c := newCore(t)
-	box.Create("Sent")
+	box.Create(s.sent())
 	subject := testkit.Marker("same")
 	first := box.Put("INBOX", testkit.Mail{Subject: subject})
 	other := box.Put("INBOX", testkit.Mail{Subject: subject})
-	reply := box.Put("Sent", testkit.Mail{Subject: "Re: " + subject, References: []string{first}, From: box.Address})
+	reply := box.Put(s.sent(), testkit.Mail{Subject: "Re: " + subject, References: []string{first}, From: box.Address})
 	renamed := box.Put("INBOX", testkit.Mail{Subject: testkit.Marker("renamed"), References: []string{first, reply}})
 	// Its parent never arrived, only the parent's parent did.
 	gap := box.Put("INBOX", testkit.Mail{References: []string{renamed, "missing@else.example"}})
 	s.run(t, c, user, "all are there", func() bool { n, _ := c.count(); return n == 5 })
 	key := c.conversation(first)
-	for _, id := range []string{reply, renamed, gap} {
+	together := []string{reply, renamed, gap}
+	if s.OwnThreads {
+		together = together[:1] // about another subject, the server may think differently
+	}
+	for _, id := range together {
 		if c.conversation(id) != key {
 			t.Errorf("%s isn't in the conversation it belongs to", id)
 		}
@@ -117,6 +128,9 @@ func (s Service) conversations(t *testing.T, user string, box *testkit.Mailbox) 
 		t.Error("the same subject joined two conversations")
 	}
 
+	if s.OwnThreads {
+		return
+	}
 	// Two conversations turn out to be one, also after a restart.
 	joining := box.Put("INBOX", testkit.Mail{References: []string{other, gap}})
 	s.run(t, c, user, "the joining message is there", func() bool { _, ok := c.find(joining); return ok })
@@ -130,9 +144,9 @@ func (s Service) conversations(t *testing.T, user string, box *testkit.Mailbox) 
 
 func (s Service) copies(t *testing.T, user string, box *testkit.Mailbox) {
 	c := newCore(t)
-	box.Create("Sent")
+	box.Create(s.sent())
 	id := box.Put("INBOX", testkit.Mail{})
-	box.Copy("INBOX", id, "Sent")
+	box.Copy("INBOX", id, s.sent())
 	box.Copy("INBOX", id, "INBOX")
 	s.run(t, c, user, "all copies are found", func() bool { m, _ := c.find(id); return len(m.Places) == 3 })
 	if n, _ := c.count(); n != 1 {
@@ -155,10 +169,10 @@ func (s Service) sameID(t *testing.T, user string, box *testkit.Mailbox) {
 
 func (s Service) folderGone(t *testing.T, user string, box *testkit.Mailbox) {
 	c := newCore(t)
-	box.Create("Sent")
-	inInbox, sent := box.Put("INBOX", testkit.Mail{}), box.Put("Sent", testkit.Mail{})
+	box.Create(s.sent())
+	inInbox, sent := box.Put("INBOX", testkit.Mail{}), box.Put(s.sent(), testkit.Mail{})
 	s.run(t, c, user, "both are there", func() bool { n, _ := c.count(); return n == 2 })
-	box.Remove("Sent")
+	box.Remove(s.sent())
 	box.Create("Archive")
 	s.run(t, c, user, "the other one is dropped", func() bool { _, ok := c.find(sent); return !ok })
 	if _, ok := c.find(inInbox); !ok {
@@ -171,11 +185,11 @@ func (s Service) folderGone(t *testing.T, user string, box *testkit.Mailbox) {
 
 func (s Service) age(t *testing.T, user string, box *testkit.Mailbox) {
 	c := newCore(t)
-	box.Create("Sent")
+	box.Create(s.sent())
 	old := time.Now().AddDate(0, 0, -200)
 	inInbox := box.Put("INBOX", testkit.Mail{Date: old})
-	box.Put("Sent", testkit.Mail{Date: old})
-	recent := box.Put("Sent", testkit.Mail{})
+	box.Put(s.sent(), testkit.Mail{Date: old})
+	recent := box.Put(s.sent(), testkit.Mail{})
 	s.run(t, c, user, "both folders are there", func() bool { _, ok := c.find(recent); return ok })
 	_, a := c.find(inInbox)
 	_, b := c.find(recent)
@@ -194,9 +208,15 @@ func (s Service) age(t *testing.T, user string, box *testkit.Mailbox) {
 
 func (s Service) foldersFound(t *testing.T, user string, box *testkit.Mailbox) {
 	c := newCore(t)
-	box.Create("Ablage")
+	want := map[provider.Role]string{provider.Archive: "Ablage", provider.Trash: "Deleted Items"}
+	if s.Marked != nil {
+		want = maps.Clone(s.Marked)
+	}
+	for _, name := range want {
+		box.Create(name)
+	}
 	box.Create("Archive") // the mark comes before the name
-	box.Create("Deleted Items")
+	want[provider.Inbox] = "Inbox"
 	before := box.Folders()
 	s.run(t, c, user, "folders are known", func() bool { return true })
 	roles := map[provider.Role]string{}
@@ -205,7 +225,6 @@ func (s Service) foldersFound(t *testing.T, user string, box *testkit.Mailbox) {
 			roles[f.Role] = f.Name
 		}
 	}
-	want := map[provider.Role]string{provider.Inbox: "Inbox", provider.Archive: "Ablage", provider.Trash: "Deleted Items"}
 	if !maps.Equal(roles, want) {
 		t.Errorf("found %v, want %v", roles, want)
 	}
