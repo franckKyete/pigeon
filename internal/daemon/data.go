@@ -40,6 +40,7 @@ type data struct {
 	panelOpen func() bool
 	// The settings.
 	maxAge     func() time.Duration
+	maxSize    func() int64
 	quietHours func() [7]prefs.Span
 }
 
@@ -110,7 +111,7 @@ func (d *data) tryOpen(ctx context.Context, p paths.Paths, k ring) (*opened, err
 		store.Close()
 		return nil, err
 	}
-	return &opened{store, m, c, engine.New(m, c, d.maxAge), marks.New(store, c, d.panelOpen), quiet}, nil
+	return &opened{store, m, c, engine.New(m, c, d.maxAge, d.maxSize), marks.New(store, c, d.panelOpen), quiet}, nil
 }
 
 // set remembers the outcome of a try, and says whether it is a new one.

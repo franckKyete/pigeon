@@ -37,6 +37,7 @@ type Faults struct {
 // link is one connection through Faults. A dead one passes nothing on, but
 // nobody is told.
 type link struct {
+	number         int
 	client, server net.Conn
 	dead           bool
 	drip           time.Duration
@@ -71,6 +72,7 @@ func (f *Faults) serve(raw net.Conn, config *tls.Config) {
 	k := &link{client: raw}
 	f.mu.Lock()
 	f.counter++
+	k.number = f.counter
 	refuse, dead := f.refuse, f.silent
 	k.dead = dead
 	f.all[k] = true
@@ -236,6 +238,21 @@ func (f *Faults) Cut() {
 	}
 }
 
+// CutOldest closes the connection that has been open the longest.
+func (f *Faults) CutOldest() {
+	f.mu.Lock()
+	var oldest *link
+	for k := range f.all {
+		if oldest == nil || k.number < oldest.number {
+			oldest = k
+		}
+	}
+	f.mu.Unlock()
+	if oldest != nil {
+		f.end(oldest)
+	}
+}
+
 // CutAt closes a connection in the middle of the next text like this one, from
 // either side.
 func (f *Faults) CutAt(text string) {
@@ -270,4 +287,11 @@ func (f *Faults) Connections() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.counter
+}
+
+// Open is how many connections are open now.
+func (f *Faults) Open() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.all)
 }

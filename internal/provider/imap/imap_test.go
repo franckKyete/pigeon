@@ -46,6 +46,14 @@ func TestContract(t *testing.T) {
 		contracttest.Run(t, contracttest.Service{Provider: imap.Provider{}, Settings: settings(few.TLS, smtp.TLS), Sending: smtp, Dovecot: few})
 	})
 
+	t.Run("a refused password is sent once", func(t *testing.T) {
+		front := testkit.StartSwitch(t, dovecot.TLS)
+		changed := testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: cert, Password: testkit.Marker("changed")})
+		s := contracttest.Service{Provider: imap.Provider{}, Dovecot: dovecot}
+		contracttest.RefusedOnce(t, s, "once", settings(front.Address, smtp.TLS)("once"),
+			func() { front.To(changed.TLS) }, changed.SignInTries)
+	})
+
 	if faults != nil {
 		t.Run("Faults", func(t *testing.T) { faults(t, cert, dovecot) })
 	}

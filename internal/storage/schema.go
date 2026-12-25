@@ -123,4 +123,23 @@ var cacheSchema = schema{steps: []string{
 	ALTER TABLE numbered RENAME TO arrivals;
 	ALTER TABLE accounts ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
 	INSERT INTO facts VALUES ('this cache', lower(hex(randomblob(16))))`,
+
+	// Message numbers now sort by date, so the mail is downloaded again, and its
+	// texts with it. What has arrived stays, so that nothing old counts as new.
+	//
+	// A text that pigeon was asked for stays until the next start, however old it
+	// is. size is before the texts, so that adding up doesn't read them.
+	`DELETE FROM messages;
+	DELETE FROM conversations;
+	DELETE FROM folders;
+	UPDATE accounts SET position = x'', settled = 0;
+	CREATE TABLE texts (
+		message   INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE,
+		converter INTEGER NOT NULL, -- the version that made it, 0 if nothing did
+		size      INTEGER NOT NULL,
+		asked     INTEGER NOT NULL,
+		plain     TEXT NOT NULL, -- for search
+		body      TEXT NOT NULL  -- the rest, as JSON
+	) STRICT;
+	CREATE INDEX text_sizes ON texts (size)`,
 }}

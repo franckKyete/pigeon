@@ -55,6 +55,7 @@ const chunk = 200
 type syncer struct {
 	session *session
 	sink    provider.Sink
+	places  *places
 	index   *index
 	pos     position
 	folders []provider.Folder
@@ -143,6 +144,7 @@ func (y *syncer) store(ctx context.Context, last bool) error {
 	if err := y.sink.Apply(ctx, b); err != nil {
 		return &storeError{err}
 	}
+	y.places.apply(b)
 	crashstep.At(crashstep.BatchStored)
 	if b.Initial {
 		// The first sync can take long. Later ones only count once they are

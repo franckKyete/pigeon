@@ -47,6 +47,9 @@ func TestStopsAndAsks(t *testing.T) {
 			mailServers{&testkit.Dovecot{TLS: front.Address}, m.smtp, m.cert}.add(t, c, "stops")
 			eventuallyListed(t, c, subject("stored"))
 			connected(t, c)
+			// The connection that fetches the text comes a moment later, and the
+			// server's log another moment after it.
+			time.Sleep(2 * time.Second)
 			good := m.dovecot.SignInTries()
 
 			bad := how.server(m.cert)

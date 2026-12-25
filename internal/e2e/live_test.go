@@ -66,6 +66,9 @@ func TestSleep(t *testing.T) {
 			before := faults.Connections()
 			box.Put("INBOX", testkit.Mail{Subject: subject("before")})
 			eventuallyListed(t, c, subject("before"))
+			// Another one fetches its text.
+			testkit.Eventually(t, "it is there", func() bool { return faults.Connections() == before+1 })
+			before++
 
 			faults.Silence()
 			box.Put("INBOX", testkit.Mail{Subject: subject("asleep")})
@@ -74,12 +77,12 @@ func TestSleep(t *testing.T) {
 			start := time.Now()
 			wake(c, d)
 			eventuallyListed(t, c, subject("asleep"), subject("before"))
-			time.Sleep(700 * time.Millisecond) // the clocks are compared every half second
 			// The full check would come after 12 real seconds.
 			if took := time.Since(start); took > 6*time.Second {
 				t.Errorf("it took %v", took)
 			}
-			if n := faults.Connections() - before; n != 1 {
+			time.Sleep(700 * time.Millisecond) // the clocks are compared every half second
+			if n := faults.Connections() - before; n != 2 {
 				t.Errorf("%d new connections", n)
 			}
 			d.Stop()

@@ -51,6 +51,31 @@ func BuildWith(version string) (string, error) {
 	return dir, nil
 }
 
+// BuildCommit compiles the programs of an earlier commit, as test builds, and
+// returns their folder, which the test deletes at its end. It needs the history
+// of the repository.
+func BuildCommit(t testing.TB, commit string) string {
+	t.Helper()
+	root, err := Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, programs := t.TempDir(), t.TempDir()
+	run := func(dir, name string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("building commit %s: %s: %v\n%s", commit, name, err, out)
+		}
+	}
+	archive := filepath.Join(source, "source.tar")
+	run(root, "git", "-c", "safe.directory="+root, "archive", "-o", archive, commit)
+	run(source, "tar", "-xf", archive)
+	run(source, "go", "build", "-tags", "pigeontest", "-buildvcs=false", "-o", programs, "./cmd/...")
+	return programs
+}
+
 // Clean removes what Build made. TestMain calls it at the end.
 func Clean() {
 	if built.Load() {

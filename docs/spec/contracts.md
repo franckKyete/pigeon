@@ -58,6 +58,8 @@ type Account interface {
 	// changed networks. Sync then connects again at once, without testing them.
 	Wake()
 	OpenFolder(ctx context.Context, f FolderID, page Cursor) (Page, error)
+	// What is asked for, such as Body, needs Sync to be running and never makes it
+	// wait. Without a connection it returns ErrOffline.
 	Complete(ctx context.Context, c ConversationKey) ([]Message, error)
 	Body(ctx context.Context, m MessageID) (Body, error)
 	Attachment(ctx context.Context, m MessageID, part string) (io.ReadCloser, error)

@@ -26,6 +26,7 @@ func (s Service) sync(t *testing.T) {
 		"many":          s.many,
 		"same ID":       s.sameID,
 		"folder gone":   s.folderGone,
+		"texts":         s.texts,
 	} {
 		t.Run(name, func(t *testing.T) {
 			user := testUser(t.Name())

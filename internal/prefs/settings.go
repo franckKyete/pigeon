@@ -30,6 +30,12 @@ var settings = append([]setting{
 		about:   "How long mail stays stored on this computer, from 7d to 3650d. What is in the\ninbox stays longer. Nothing is deleted on the server.",
 		read:    days(7, 3650, func(p *Prefs) *time.Duration { return &p.MaxAge }),
 	},
+	{
+		name:    "storage.max_size",
+		initial: `"500MB"`,
+		about:   "How much text of emails stays stored in all, from 50MB to 100GB. The oldest\ngoes first. Headers stay, and a text that is gone is fetched when you open it.",
+		read:    size(50, 100_000, func(p *Prefs) *int64 { return &p.MaxSize }),
+	},
 }, quietHours()...)
 
 func quietHours() []setting {
@@ -62,6 +68,29 @@ func days(least, most int, field func(*Prefs) *time.Duration) func(*Prefs, any) 
 			return fmt.Sprintf("must be between %dd and %dd", least, most)
 		}
 		*field(p) = time.Duration(n) * 24 * time.Hour
+		return ""
+	}
+}
+
+// size reads a number of megabytes or gigabytes, such as "500MB". least and most
+// are megabytes.
+func size(least, most int64, field func(*Prefs) *int64) func(*Prefs, any) string {
+	return func(p *Prefs, value any) string {
+		text, _ := value.(string)
+		number, unit := strings.CutSuffix(text, "MB")
+		times := int64(1)
+		if !unit {
+			number, unit = strings.CutSuffix(text, "GB")
+			times = 1000
+		}
+		if !unit || number == "" || strings.Trim(number, "0123456789") != "" {
+			return `must be a size, such as "500MB" or "2GB"`
+		}
+		n, err := strconv.ParseInt(number, 10, 64)
+		if err != nil || n > most || n*times < least || n*times > most {
+			return fmt.Sprintf("must be between %dMB and %dGB", least, most/1000)
+		}
+		*field(p) = n * times * 1_000_000
 		return ""
 	}
 }

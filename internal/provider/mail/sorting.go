@@ -139,7 +139,7 @@ func (a *Account) sort(ctx context.Context, s *sorting, signedIn *time.Time) err
 	if err := s.afterFirst(ctx); err != nil {
 		return err
 	}
-	c, err := openThreads(ctx, a.settings)
+	c, err := openThreads(ctx, a.settings, a.gate)
 	if err != nil {
 		return err
 	}

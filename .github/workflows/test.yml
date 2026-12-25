@@ -30,6 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the upgrade test builds the programs of M1
       - run: chown -R tester .
       - run: runuser -u tester -- env HOME=/home/tester make ${{ matrix.target }}
       # The panel's pictures as this container draws them, and old and difference

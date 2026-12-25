@@ -20,7 +20,7 @@ The rule: something about one account or calendar is stored with it, and a prefe
 | Setting | Default | From |
 |---|---|---|
 | Age limit for stored mail | 90 days. 7 days to 10 years (3650 days) allowed | [mail](mail.md) |
-| Size limit for stored text | 500 MB | [mail](mail.md) |
+| Size limit for stored text | 500 MB. 50 MB to 100 GB allowed | [mail](mail.md) |
 | Snooze times | 3 hours, tomorrow 08:00, Monday 08:00 | [new mail](new-mail.md) |
 | Quiet hours | Off | [new mail](new-mail.md) |
 | Undo time, one for sending and one for archive, delete and move | 10 seconds each. 5 to 30 allowed, never off | [sending](sending.md) |
@@ -59,7 +59,7 @@ The rule: something about one account or calendar is stored with it, and a prefe
 
 `~/.config/pigeon/config.toml`. It is optional, and pigeon never writes to it. `pigeon config example` prints one with every setting and its default.
 
-**A setting appears with the milestone that uses it.** Until then its name is unknown, and counts as a mistake like any other, so no setting is accepted without having an effect. M1 has `[quiet_hours]` and `max_age`. This is the file with everything that is planned:
+**A setting appears with the milestone that uses it.** Until then its name is unknown, and counts as a mistake like any other, so no setting is accepted without having an effect. M1 has `[quiet_hours]` and `max_age`, M2 adds `max_size`. This is the file with everything that is planned:
 
 ```toml
 [storage]
