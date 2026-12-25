@@ -23,7 +23,7 @@ It counts messages, plus one for each conversation whose snooze time came.
 |---|---|
 | A message arrives in the inbox while the panel is closed | +1 |
 | The same email again, for example moved away and back ([mail](mail.md)) | No change |
-| It arrives already read | No change, and no popup |
+| It arrives already read | No change, and no popup. Marking it unread later changes nothing either |
 | First sync of an account | No change, and no popup |
 | A snooze time comes | +1 for the conversation, even if all of it was read before |
 | A snooze ends because someone replied | +1 for the reply only |
@@ -74,7 +74,7 @@ None of them shows names or subjects. All but the one about another program stay
 | An account offline for over 1 minute ([mail](mail.md)) | Dimmed, number still shown |
 | Sign-in refused | Warning mark, which replaces the silent mark |
 
-The tooltip gives the exact number and the reason for any mark, but no senders or subjects.
+The tooltip gives the exact number and the reason for any mark, but no senders, subjects or account names. While the stored data can't be opened, it says why.
 
 ## Waybar
 
@@ -92,6 +92,17 @@ A command prints one line of JSON at each change, so nothing is polled:
 
 It gives the exact number, the tooltip and a class for each state. It never contains mail text.
 
+| Field | Value |
+|---|---|
+| `text` | The exact number. Empty for zero, so Waybar hides the item |
+| `class` | A list of all that applies: `new`, `offline` |
+| `alt` | One of them, for `format-icons`: the last in `class`, or `none` |
+
+- While pigeon isn't running, the item is empty, with `stopped` as `alt` and `class`. The command waits and goes on by itself.
+- After an update of pigeon the old command ends, and `restart-interval` starts the new one.
+- `pigeon toggle` comes with M2. Until then, leave `on-click` out.
+- `pigeon badge` without `--follow` prints the line once.
+
 ## Privacy
 
 - Wayland's session-lock protocol tells the desktop to hide normal windows while locked, so popups should not show there. A desktop can make exceptions.
@@ -100,11 +111,13 @@ It gives the exact number, the tooltip and a class for each state. It never cont
 ## Notes for the build
 
 - Keep a *new* mark per message and per returned snooze, stored with the local-only data ([mail](mail.md)). Number, popup and summary are all worked out from these marks.
+- Marks and mail are in two files, which can't be stored together. So the cache numbers its arrivals and notes which are over, and the local-only data remembers up to which number it has made marks. After a crash the rest is made up from there.
+- A mark survives a new download of the cache. If its message was deleted elsewhere meanwhile, the mark goes once that first sync is complete.
 - Update the popup with the standard `replaces_id`. There is no standard grouping hint. Forget the ID when the popup closes or the notification service restarts.
 - Use the `default` action key, so clicking works where the service supports it. Services may ignore actions or show them in a menu.
 - Use normal urgency and the category `email.arrived`. Critical notifications should never expire.
 - **Escape sender and subject** when the service supports markup, and strip control characters. They are written by strangers.
-- `fyne.io/systray` can't set an attention status or overlay ([panel](panel.md)), so draw every state into the icon.
+- `fyne.io/systray` can't set an attention status or overlay ([panel](panel.md)), so draw every state into the icon. It also gets the colours of half-transparent points wrong, so use none, and dim with darker colours.
 - After sleep, sync first and then show one popup, so mail handled elsewhere isn't announced.
 - Changes made elsewhere may take up to 2 minutes to show, the interval of the full check ([mail](mail.md)).
 

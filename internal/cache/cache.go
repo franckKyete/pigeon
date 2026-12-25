@@ -34,7 +34,7 @@ func New(db *sql.DB) *Cache { return &Cache{db: db} }
 // Begin makes room for an account, unless it has some, and returns the position
 // to continue from.
 func (c *Cache) Begin(ctx context.Context, account int64) (provider.Position, error) {
-	if _, err := c.db.ExecContext(ctx, `INSERT INTO accounts VALUES (?, x'') ON CONFLICT DO NOTHING`, account); err != nil {
+	if _, err := c.db.ExecContext(ctx, `INSERT INTO accounts (id, position) VALUES (?, x'') ON CONFLICT DO NOTHING`, account); err != nil {
 		return nil, err
 	}
 	var p provider.Position

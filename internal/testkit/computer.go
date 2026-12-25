@@ -88,6 +88,13 @@ func NewComputer(t testing.TB) *Computer {
 // Setenv adds a variable for programs started from now on.
 func (c *Computer) Setenv(name, value string) { c.env = append(c.env, name+"="+value) }
 
+// Switch changes a variable until back is called.
+func (c *Computer) Switch(name, value string) (back func()) {
+	before := slices.Clone(c.env)
+	c.Setenv(name, value)
+	return func() { c.env = before }
+}
+
 // Result is how a run of the pigeon command ended.
 type Result struct {
 	Out, Err string

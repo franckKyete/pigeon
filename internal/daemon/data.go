@@ -13,8 +13,10 @@ import (
 	"github.com/franckKyete/pigeon/internal/engine"
 	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/logs"
+	"github.com/franckKyete/pigeon/internal/marks"
 	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/protocol"
+	"github.com/franckKyete/pigeon/internal/signal"
 	"github.com/franckKyete/pigeon/internal/storage"
 )
 
@@ -27,6 +29,9 @@ const askAgain = 10 * time.Minute
 // data is the storage, or the reason why it isn't open. Without either it is
 // still opening.
 type data struct {
+	// changed is sent when it opens, or when the reason changes.
+	changed signal.Signal
+
 	mu     sync.Mutex
 	opened *opened
 	why    error
@@ -39,6 +44,7 @@ type opened struct {
 	accounts *accounts.Manager
 	cache    *cache.Cache
 	engine   *engine.Engine
+	marks    *marks.Marks
 }
 
 // ring is what data needs from the keyring.
@@ -93,7 +99,7 @@ func (d *data) tryOpen(ctx context.Context, p paths.Paths, k ring) (*opened, err
 		store.Close()
 		return nil, err
 	}
-	return &opened{store, m, c, engine.New(m, c, d.maxAge)}, nil
+	return &opened{store, m, c, engine.New(m, c, d.maxAge), marks.New(store, c)}, nil
 }
 
 // set remembers the outcome of a try, and says whether it is a new one.
@@ -102,6 +108,9 @@ func (d *data) set(o *opened, why error) bool {
 	defer d.mu.Unlock()
 	changed := o != nil || d.why == nil || logs.KindOf(d.why) != logs.KindOf(why)
 	d.opened, d.why = o, why
+	if changed {
+		d.changed.Send()
+	}
 	return changed
 }
 

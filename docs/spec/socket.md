@@ -65,7 +65,7 @@
 
 | Name | Contains |
 |---|---|
-| `badge` | Number, state and tooltip ([new mail](new-mail.md)) |
+| `badge` | One row with number, states and tooltip ([new mail](new-mail.md)). Also available while the stored data isn't open |
 | `state` | Connection and problem of each account, pause, settings errors, keys in use, a failed update, locked keyring, how many wait in the outbox, and what can be undone until when |
 | `folders`, `list` | Folders of each account. Rows of a folder, Snoozed or Drafts, filtered by account if wanted |
 | `conversation` | Its messages with text as blocks, files, pictures, invitation and conflicts. If it is joined with another one, the new ID |

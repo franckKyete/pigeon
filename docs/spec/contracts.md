@@ -131,6 +131,7 @@ type Batch struct {
 	Folders  []Folder // all of the account's folders, or nil if none changed
 	Position Position
 	Initial  bool // part of the account's first sync: never announce these messages
+	Complete bool // everything that the server had is stored now
 }
 
 // Update is the new state of a message that the core already has. A new

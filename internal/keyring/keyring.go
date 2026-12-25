@@ -17,6 +17,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/franckKyete/pigeon/internal/logs"
+	"github.com/franckKyete/pigeon/internal/sessionbus"
 )
 
 var (
@@ -175,6 +176,9 @@ func (k *Keyring) connect(ctx context.Context) (*session, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.bus == nil || !k.bus.Connected() {
+		if err := sessionbus.Check(); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrMissing, err)
+		}
 		// The library ends a connection together with its context, so ctx may only
 		// limit the connecting.
 		life, end := context.WithCancel(context.Background())
