@@ -50,10 +50,10 @@ func describeState(a accounts.Account, s engine.State) protocol.AccountState {
 		row.State, row.Text, row.NeedsYou = "sign_in", "Sign-in refused"+why, true
 	case s.Status == provider.Unsafe:
 		row.State, row.Text, row.NeedsYou = "unsafe", "Stopped. "+s.Err.Error(), true
-	case !s.Synced && s.Err == nil:
-		row.State, row.Text = "connecting", "Connecting"
-	default:
+	case s.Offline():
 		row.State, row.Text = "offline", "Offline since "+s.Since.Format("15:04")+why
+	default:
+		row.State, row.Text = "connecting", "Connecting"+why
 	}
 	return row
 }

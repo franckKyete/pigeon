@@ -21,7 +21,7 @@
 | **Long random runs:** faults and crashes at random, as in [mail](mail.md) | Dovecot | Every week, and before each milestone ends |
 | **Real Gmail, and the checklists** | The real thing | By hand, at the milestones in the [plan](../PLAN.md) |
 
-- `make test` runs the quick ones, `make test-all` everything automatic. The aim for all of it is 10 minutes.
+- `make test` runs the quick ones, `make test-all` everything automatic, and `make chaos TIME=1h` a long random run. `PIGEON_SEED` repeats one. The aim for all of it is 10 minutes.
 - **No test needs a real account or a password.** The real Gmail check never runs on GitHub, and no secret is stored there.
 - **The contract tests** also check that what an account says it supports is what it does.
 - **A test that can't fail is no test.** Each fault test is run once with the protection switched off, as [mail](mail.md) did, to see it fail.

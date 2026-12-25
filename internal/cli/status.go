@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"time"
 
 	"github.com/franckKyete/pigeon/internal/protocol"
 	"github.com/franckKyete/pigeon/internal/text"
@@ -15,7 +16,7 @@ import (
 
 var statusCommand = command{
 	name:  "status",
-	usage: "[--json]",
+	usage: "[--json] [--trace 10m]",
 	about: "Shows versions and problems",
 	run:   runStatus,
 }
@@ -33,14 +34,22 @@ type statusJSON struct {
 
 func runStatus(e *env, args []string) error {
 	var asJSON bool
+	var trace time.Duration
 	rest, err := e.parseFlags("status", args, func(f *flag.FlagSet) {
 		f.BoolVar(&asJSON, "json", false, "print JSON for scripts")
+		f.DurationVar(&trace, "trace", 0, "log every step for this long, without any mail")
 	})
 	if err != nil {
 		return err
 	}
 	if len(rest) > 0 {
 		return wrongUse("pigeon status takes no arguments")
+	}
+	if trace != 0 && asJSON {
+		return wrongUse("--trace and --json don't go together")
+	}
+	if trace != 0 {
+		return e.startTrace(trace)
 	}
 
 	s := statusJSON{Command: version.String()}
@@ -67,6 +76,23 @@ func runStatus(e *env, args []string) error {
 		return err
 	}
 	return s.outcome()
+}
+
+func (e *env) startTrace(d time.Duration) error {
+	if d < time.Minute || d%time.Minute != 0 {
+		return wrongUse("A trace lasts whole minutes, such as 10m")
+	}
+	c, err := connect()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	var t protocol.Trace
+	if err := c.Ask("trace", protocol.TraceFields{Minutes: int(d.Minutes())}, &t); err != nil {
+		return err
+	}
+	fmt.Fprintf(e.out, "Logging every step until %s: journalctl --user -u pigeond -f\n", time.UnixMilli(t.Until).Format("15:04"))
+	return nil
 }
 
 // ask fills in what the daemon says.

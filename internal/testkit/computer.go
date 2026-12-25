@@ -39,9 +39,13 @@ type Computer struct {
 	BusAddr  string
 	Keyring  *Keyring
 
-	t   testing.TB
-	env []string
+	t       testing.TB
+	env     []string
+	running *Daemon
 }
+
+// Running is the pigeond that was started last.
+func (c *Computer) Running() *Daemon { return c.running }
 
 // NewComputer sets one up.
 func NewComputer(t testing.TB) *Computer {
@@ -147,6 +151,7 @@ func (c *Computer) launch(extra ...string) *Daemon {
 		cmd.Wait()
 		close(d.done)
 	}()
+	c.running = d
 	c.t.Cleanup(func() {
 		d.Kill()
 		if HasMarker([]byte(d.Log())) {
@@ -205,7 +210,13 @@ func (d *Daemon) Wait() int {
 // Eventually waits up to 20 seconds for something to become true.
 func Eventually(t testing.TB, what string, ok func() bool) {
 	t.Helper()
-	end := time.Now().Add(20 * time.Second)
+	EventuallyWithin(t, 20*time.Second, what, ok)
+}
+
+// EventuallyWithin is the same with another limit.
+func EventuallyWithin(t testing.TB, limit time.Duration, what string, ok func() bool) {
+	t.Helper()
+	end := time.Now().Add(limit)
 	for !ok() {
 		if time.Now().After(end) {
 			t.Fatalf("waited too long until %s", what)

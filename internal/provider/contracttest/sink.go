@@ -24,7 +24,7 @@ type core struct {
 	messages map[provider.MessageID]provider.Message
 	folders  []provider.Folder
 	position provider.Position
-	rounds   int // batches that came after the first sync
+	rounds   int // how often it was online, at least once after each round
 	arrived  []string
 	status   provider.Status
 	err      error

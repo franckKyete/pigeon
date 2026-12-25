@@ -54,6 +54,9 @@ type Account interface {
 	// Sync runs until ctx ends. The provider owns its connections, reconnects
 	// by itself, and continues from the last position the sink stored.
 	Sync(ctx context.Context, from Position, sink Sink) error
+	// Wake says that connections have probably died, because the computer slept or
+	// changed networks. Sync then connects again at once, without testing them.
+	Wake()
 	OpenFolder(ctx context.Context, f FolderID, page Cursor) (Page, error)
 	Complete(ctx context.Context, c ConversationKey) ([]Message, error)
 	Body(ctx context.Context, m MessageID) (Body, error)

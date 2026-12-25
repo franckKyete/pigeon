@@ -60,7 +60,7 @@ func begin(t *testing.T, c *Cache, account int64) provider.Position {
 
 func apply(t *testing.T, c *Cache, b provider.Batch) {
 	t.Helper()
-	if err := c.Apply(t.Context(), acct, me, b); err != nil {
+	if _, err := c.Apply(t.Context(), acct, me, b); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -109,7 +109,7 @@ func TestList(t *testing.T) {
 		message("a1", "a", 1), message("a2", "a", 5, own), message("a3", "a", 6, bob, read), message("a4", "a", 7, read),
 		message("b1", "b", 9, read), message("c1", "c", 3), message("d1", "d", 20, own),
 	}})
-	if err := c.Apply(t.Context(), 2, "", provider.Batch{Messages: []provider.Message{message("a1", "a", 8)}}); err != nil {
+	if _, err := c.Apply(t.Context(), 2, "", provider.Batch{Messages: []provider.Message{message("a1", "a", 8)}}); err != nil {
 		t.Fatal(err)
 	}
 	all := list(t, c, Filter{})
@@ -186,6 +186,40 @@ func TestChangesAndRemovals(t *testing.T) {
 	}
 }
 
+func TestArrivals(t *testing.T) {
+	c := open(t)
+	arrived := func(b provider.Batch) int {
+		t.Helper()
+		n, err := c.Apply(t.Context(), acct, me, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	one := func(m provider.Message) provider.Batch { return provider.Batch{Messages: []provider.Message{m}} }
+	first := one(message("a", "a", 1))
+	first.Initial = true
+	elsewhere := message("c", "c", 3)
+	elsewhere.InInbox = false
+	for _, step := range []struct {
+		what string
+		b    provider.Batch
+		want int
+	}{
+		{"the first sync", first, 0},
+		{"a new one", one(message("b", "b", 2)), 1},
+		{"in another folder", one(elsewhere), 0},
+		{"leaves", provider.Batch{Removed: []provider.MessageID{"a", "b"}}, 0},
+		{"comes back", provider.Batch{Messages: []provider.Message{message("a", "a", 1), message("b", "b", 2)}}, 0},
+		{"moves into the inbox", provider.Batch{Updates: []provider.Update{{ID: "c", Conversation: "c", InInbox: true}}}, 1},
+		{"changes", provider.Batch{Updates: []provider.Update{{ID: "c", Conversation: "c", InInbox: true, Read: true}}}, 0},
+	} {
+		if n := arrived(step.b); n != step.want {
+			t.Errorf("%s: %d arrived, want %d", step.what, n, step.want)
+		}
+	}
+}
+
 func TestStoredComesBack(t *testing.T) {
 	c := open(t)
 	apply(t, c, provider.Batch{Messages: []provider.Message{message("a", "k", 1, func(m *provider.Message) {
@@ -207,10 +241,10 @@ func TestForget(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A batch that comes too late must not bring anything back.
-	if err := c.Apply(t.Context(), acct, me, provider.Batch{Messages: []provider.Message{message("b", "b", 1)}}); !errors.Is(err, ErrGone) {
+	if _, err := c.Apply(t.Context(), acct, me, provider.Batch{Messages: []provider.Message{message("b", "b", 1)}}); !errors.Is(err, ErrGone) {
 		t.Errorf("got %v", err)
 	}
-	for _, table := range []string{"accounts", "folders", "conversations", "messages", "places"} {
+	for _, table := range []string{"accounts", "folders", "conversations", "messages", "places", "arrivals"} {
 		var n int
 		if err := c.db.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil || n != 0 {
 			t.Errorf("%d rows are left in %s, %v", n, table, err)

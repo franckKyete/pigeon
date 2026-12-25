@@ -30,6 +30,13 @@ func Known(err error) error {
 	return err
 }
 
+// serverCode finds the code of a server's answer in an error.
+var serverCode = func(error) string { return "" }
+
+// Codes sets how the code of a server's answer is found. What find returns must
+// come from a fixed list or be a number. It is called while the program starts.
+func Codes(find func(error) string) { serverCode = find }
+
 func ownKind(err error) string {
 	ownMu.RLock()
 	defer ownMu.RUnlock()
@@ -86,6 +93,9 @@ func libraryKind(err error) string {
 		if errors.Is(err, k.err) {
 			return k.kind
 		}
+	}
+	if code := serverCode(err); code != "" {
+		return code
 	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) {

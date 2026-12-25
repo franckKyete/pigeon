@@ -14,28 +14,35 @@ import (
 	"github.com/franckKyete/pigeon/internal/crashstep"
 	"github.com/franckKyete/pigeon/internal/provider"
 	"github.com/franckKyete/pigeon/internal/text"
+	"github.com/franckKyete/pigeon/internal/weak"
 )
 
 // Apply stores a batch and its position together, or nothing at all. own is the
-// account's address, which tells the user's own messages.
-func (c *Cache) Apply(ctx context.Context, account int64, own string, b provider.Batch) error {
+// account's address, which tells the user's own messages. arrived is how many
+// messages came into the inbox that were never there before.
+func (c *Cache) Apply(ctx context.Context, account int64, own string, b provider.Batch) (arrived int, err error) {
+	if weak.Without(weak.Together) {
+		if _, err := c.db.ExecContext(ctx, `UPDATE accounts SET position = ? WHERE id = ?`, []byte(b.Position), account); err != nil {
+			return 0, err
+		}
+	}
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
-	w := writer{ctx: ctx, tx: tx, account: account, own: own, touched: map[int64]bool{}}
+	w := writer{ctx: ctx, tx: tx, account: account, own: own, initial: b.Initial, touched: map[int64]bool{}}
 	if err := w.write(b); err != nil {
-		return err
+		return 0, err
 	}
 	crashstep.At(crashstep.BatchHalf)
 	if err := tx.Commit(); err != nil {
-		return err
+		return 0, err
 	}
 	if len(b.Messages)+len(b.Updates)+len(b.Removed)+len(b.Folders) > 0 {
 		c.Changed.Send()
 	}
-	return nil
+	return w.arrived, nil
 }
 
 // writer stores one batch.
@@ -44,6 +51,8 @@ type writer struct {
 	tx      *sql.Tx
 	account int64
 	own     string
+	initial bool
+	arrived int
 	touched map[int64]bool // conversations to work out again
 }
 
@@ -199,6 +208,11 @@ func (w *writer) update(u provider.Update) error {
 	if err := w.exec(`UPDATE messages SET conversation = ?, inbox = ?, read = ? WHERE number = ?`, conversation, u.InInbox, u.Read, number); err != nil {
 		return err
 	}
+	if u.InInbox {
+		if err := w.arrive(u.ID); err != nil {
+			return err
+		}
+	}
 	if err := w.exec(`DELETE FROM places WHERE message = ?`, number); err != nil {
 		return err
 	}
@@ -208,6 +222,23 @@ func (w *writer) update(u provider.Update) error {
 		}
 	}
 	return nil
+}
+
+// arrive notes that a message is in the inbox, and counts it the first time.
+func (w *writer) arrive(id provider.MessageID) error {
+	again := `NOTHING`
+	if weak.Without(weak.KnownBefore) {
+		again = `UPDATE SET new = new + 1`
+	}
+	result, err := w.tx.ExecContext(w.ctx, `INSERT INTO arrivals VALUES (?, ?, ?) ON CONFLICT DO `+again, w.account, id, !w.initial)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if !w.initial {
+		w.arrived += int(n)
+	}
+	return err
 }
 
 func (w *writer) remove(id provider.MessageID) error {

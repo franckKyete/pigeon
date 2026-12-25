@@ -7,7 +7,8 @@
 ### Decisions
 
 - **On wake or a network change:** drop the connections and reconnect at once, without testing the old one. Retry twice a second for 30 seconds, then wait longer each time, up to 1 minute.
-- **Silent failures:** a full check every 2 minutes. Any reply that takes longer than 15 seconds closes the connection and starts a reconnect.
+- **A server that signs pigeon in and throws it out again** three times in a row gets the longer waits at once, so pigeon doesn't sign in twice a second.
+- **Silent failures:** a full check every 2 minutes. A reply that takes longer than 15 seconds closes the connection and starts a reconnect. A list of many messages may take 5 minutes, as long as the server never falls silent for 15 seconds.
 - **Live mail:** the inbox only, one live connection per account. Other folders update during the regular check and when opened.
 - **No repeats:** an email is announced once, even if it gets a new number on the server. It is recognised by its `Message-ID` together with its sender and date, because some programs repeat a `Message-ID`, and a stranger could copy one to hide an email.
 - **While offline:** after 1 minute the panel shows "Offline since …" for that account and the tray icon dims. Being offline sends no notification. A refused sign-in does ([accounts](accounts.md)).
