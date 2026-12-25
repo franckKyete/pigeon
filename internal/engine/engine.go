@@ -38,6 +38,7 @@ type Engine struct {
 	states map[accounts.ID]State
 	since  time.Time                   // when pigeon started or the computer woke up
 	late   map[accounts.ID]*time.Timer // until an account has been offline for long
+	slept  time.Duration               // how long the computer had slept in all by then
 	listed bool                        // all accounts have been started once
 	// behind are the accounts that haven't caught up since then. While the value
 	// is true, even their old connection hasn't been dropped yet.
@@ -47,7 +48,7 @@ type Engine struct {
 // Wake makes every account connect again at once.
 func (e *Engine) Wake() {
 	e.mu.Lock()
-	e.since = clock.Now()
+	e.since, e.slept = clock.Now(), clock.Slept()
 	for id, s := range e.states {
 		if !s.NeedsYou() {
 			e.behind[id] = s.Status != provider.Offline
@@ -70,7 +71,13 @@ const catchUp = 20 * time.Second
 func (e *Engine) CatchingUp() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return clock.Now().Sub(e.since) < catchUp && (!e.listed || len(e.behind) > 0) && !weak.Without(weak.CatchUp)
+	if weak.Without(weak.CatchUp) {
+		return false
+	}
+	if clock.Slept()-e.slept >= clock.ShortSleep {
+		return true // the computer has just woken up, and Wake comes in a moment
+	}
+	return clock.Now().Sub(e.since) < catchUp && (!e.listed || len(e.behind) > 0)
 }
 
 // patience is how long an account may be without a connection before anyone is
@@ -98,7 +105,7 @@ func (s State) NeedsYou() bool {
 // New returns an engine that hasn't started. maxAge is how long mail outside the
 // inbox is kept.
 func New(m *accounts.Manager, c *cache.Cache, maxAge func() time.Duration) *Engine {
-	return &Engine{accounts: m, cache: c, maxAge: maxAge, states: map[accounts.ID]State{}, late: map[accounts.ID]*time.Timer{}, since: clock.Now(), behind: map[accounts.ID]bool{}}
+	return &Engine{accounts: m, cache: c, maxAge: maxAge, states: map[accounts.ID]State{}, late: map[accounts.ID]*time.Timer{}, since: clock.Now(), slept: clock.Slept(), behind: map[accounts.ID]bool{}}
 }
 
 // States returns the state of every account that runs.

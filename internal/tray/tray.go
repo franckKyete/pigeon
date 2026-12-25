@@ -36,8 +36,15 @@ type Tray struct {
 	// one.
 	Look    func() State
 	Changed <-chan struct{}
-	// Click and Quit are called for a click on the icon and on the menu's Quit.
-	Click, Quit func()
+	// Click is called for a click on the icon.
+	Click func()
+	Menu  []Item
+}
+
+// Item is one line of the menu.
+type Item struct {
+	Label string
+	Do    func()
 }
 
 // Run shows the icon until ctx ends.
@@ -46,14 +53,14 @@ func (t Tray) Run(ctx context.Context) {
 	// the menu.
 	systray.SetOnTapped(func() { logs.Go(t.Click) })
 	systray.SetTitle("Pigeon")
-	quit := systray.AddMenuItem("Quit", "")
-	logs.Go(func() {
-		// The library drops clicks that nobody waits for, so nothing else is done
-		// here.
-		for range quit.ClickedCh {
-			t.Quit()
-		}
-	})
+	for _, item := range t.Menu {
+		line := systray.AddMenuItem(item.Label, "")
+		logs.Go(func() {
+			for range line.ClickedCh {
+				logs.Go(item.Do) // the library drops clicks that nobody waits for
+			}
+		})
+	}
 	told := false
 	for {
 		// The library uses this same connection. It would end the program if it

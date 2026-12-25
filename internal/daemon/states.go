@@ -51,7 +51,7 @@ func describeState(a accounts.Account, s engine.State) protocol.AccountState {
 	case s.Status == provider.Unsafe:
 		row.State, row.Text, row.NeedsYou = "unsafe", "Stopped. "+s.Err.Error(), true
 	case s.Offline():
-		row.State, row.Text = "offline", "Offline since "+s.Since.Format("15:04")+why
+		row.State, row.Text = "offline", "Offline since "+moment(s.Since)+why
 	default:
 		row.State, row.Text = "connecting", "Connecting"+why
 	}

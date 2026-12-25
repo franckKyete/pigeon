@@ -70,6 +70,10 @@ func Sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// ShortSleep is the shortest sleep that counts. The two clocks are never read at
+// quite the same moment.
+const ShortSleep = 2 * time.Second
+
 // Slept is how long the computer has been asleep since it started.
 func Slept() time.Duration {
 	mu.RLock()

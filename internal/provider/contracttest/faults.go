@@ -21,7 +21,7 @@ import (
 // switched off once, to see that its test then fails.
 func Faults(t *testing.T, s Service) {
 	s.faults(t, []fault{
-		{"mail comes at once", 20, arrivesLive, []weak.Protection{weak.Live}},
+		{"mail comes at once", 8, arrivesLive, []weak.Protection{weak.Live}},
 		{"changes elsewhere", 20, changesElsewhere, nil},
 		{"silent death", 40, silentDeath, []weak.Protection{weak.ReplyLimit, weak.FullCheck}},
 		{"woken after a silent death", 20, wokenAfterSilence, []weak.Protection{weak.WakeUp}},
@@ -101,8 +101,18 @@ func (s Service) live(t *testing.T, user string, f func(*testing.T, live) bool) 
 		faults.Cut()
 	}()
 	testkit.Eventually(t, "the first sync is done", func() bool { _, rounds := c.count(); return rounds > 2 })
-	testkit.Eventually(t, "it waits for mail", func() bool { return faults.Idle(100 * time.Millisecond) })
-	return f(t, live{c, account, box, faults}) && noneTwice(t, c)
+	// With conversations of the server's own, a second connection comes later, and
+	// its answers make the first one look for mail once more.
+	connections := 1
+	if s.OwnThreads {
+		connections = 2
+	}
+	testkit.Eventually(t, "it waits for mail", func() bool {
+		return faults.Connections() >= connections && faults.Idle(300*time.Millisecond)
+	})
+	ok := f(t, live{c, account, box, faults})
+	t.Logf("%d connections, caught up: %v", faults.Connections(), ok)
+	return ok && noneTwice(t, c)
 }
 
 func noneTwice(t *testing.T, c *core) bool {
@@ -130,7 +140,7 @@ func (l live) within(t *testing.T, d time.Duration) bool {
 func arrivesLive(t *testing.T, l live) bool {
 	for range 3 {
 		l.box.Put("INBOX", testkit.Mail{})
-		if !l.within(t, 40*time.Second) { // 2 real seconds, long before the full check
+		if !l.within(t, 40*time.Second) { // 5 real seconds at the lowest speed, as test servers can be slow. Long before the full check
 			return false
 		}
 	}

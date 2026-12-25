@@ -8,16 +8,21 @@ import (
 	"slices"
 	"time"
 
+	"github.com/franckKyete/pigeon/internal/clock"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/protocol"
 	"github.com/franckKyete/pigeon/internal/server"
 	"github.com/franckKyete/pigeon/internal/signal"
+	"github.com/franckKyete/pigeon/internal/silence"
 	"github.com/franckKyete/pigeon/internal/tray"
 )
 
 // stateOffline says that an account has been offline for so long that the user
 // should know.
 const stateOffline = "offline"
+
+// stateSilent says that popups wait.
+const stateSilent = "silent"
 
 // stateNeedsYou says that an account has stopped until the user does something.
 const stateNeedsYou = "needs_you"
@@ -59,7 +64,11 @@ func (d *Daemon) badge(ctx context.Context) (protocol.Badge, error) {
 		if all > 1 {
 			who = fmt.Sprintf("%d of %d accounts offline", offline, all)
 		}
-		b.Tooltip += "\n" + who + " since " + since.Format("15:04")
+		b.Tooltip += "\n" + who + " since " + moment(since)
+	}
+	if s := describeSilence(open.silence.Now()); s.Text != "" {
+		b.States = append(b.States, stateSilent)
+		b.Tooltip += "\n" + s.Text
 	}
 	if stopped > 0 {
 		b.States = append(b.States, stateNeedsYou)
@@ -74,7 +83,7 @@ func (d *Daemon) badge(ctx context.Context) (protocol.Badge, error) {
 
 // followBadge passes on everything that can change the badge.
 func (d *Daemon) followBadge(ctx context.Context, o *opened) {
-	changed, stop := signal.Listen(&o.marks.Changed, &o.engine.Changed, &o.accounts.Changed)
+	changed, stop := signal.Listen(&o.marks.Changed, &o.engine.Changed, &o.accounts.Changed, &o.silence.Changed)
 	defer stop()
 	for {
 		d.badgeChanged.Send()
@@ -105,6 +114,13 @@ func (d *Daemon) badgeWatch() server.Watch {
 func (d *Daemon) showTray(ctx context.Context, quit func()) {
 	changed, stop := d.listenToBadge()
 	defer stop()
+	pauseUntil := func(end func(now time.Time) time.Time) func() {
+		return func() {
+			if _, err := d.pause(ctx, end(clock.Now())); err != nil && ctx.Err() == nil {
+				logs.Warn("pausing failed", logs.Err(err))
+			}
+		}
+	}
 	var last tray.State
 	tray.Tray{
 		Changed: changed,
@@ -117,8 +133,11 @@ func (d *Daemon) showTray(ctx context.Context, quit func()) {
 				return last
 			}
 			last = tray.State{Number: b.Number, Dimmed: slices.Contains(b.States, stateOffline), Tooltip: b.Tooltip}
-			if slices.Contains(b.States, stateNeedsYou) {
+			switch {
+			case slices.Contains(b.States, stateNeedsYou):
 				last.Mark = tray.Warning
+			case slices.Contains(b.States, stateSilent):
+				last.Mark = tray.Silent
 			}
 			return last
 		},
@@ -131,9 +150,19 @@ func (d *Daemon) showTray(ctx context.Context, quit func()) {
 				logs.Warn("setting the number to zero failed", logs.Err(err))
 			}
 		},
-		Quit: func() {
-			logs.Info("asked to quit")
-			quit()
+		Menu: []tray.Item{
+			{Label: "Pause for 1 hour", Do: pauseUntil(func(now time.Time) time.Time { return now.Add(time.Hour) })},
+			{Label: "Pause until 08:00", Do: pauseUntil(func(now time.Time) time.Time { return silence.Next(now, 8, 0) })},
+			{Label: "Pause until resumed", Do: pauseUntil(func(time.Time) time.Time { return time.Time{} })},
+			{Label: "Resume", Do: func() {
+				if _, err := d.resume(ctx); err != nil && ctx.Err() == nil {
+					logs.Warn("resuming failed", logs.Err(err))
+				}
+			}},
+			{Label: "Quit", Do: func() {
+				logs.Info("asked to quit")
+				quit()
+			}},
 		},
 	}.Run(ctx)
 }

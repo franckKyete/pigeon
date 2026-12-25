@@ -5,6 +5,7 @@ package daemon
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/franckKyete/pigeon/internal/cache"
 	"github.com/franckKyete/pigeon/internal/testkit"
@@ -30,7 +31,7 @@ func TestEmailText(t *testing.T) {
 		"five":             {[]cache.Letter{letter(1, "a", "1"), letter(2, "b", "2"), letter(1, "c", "3"), one, one}, two, "5 new emails", "a: 1\nb: 2\nc: 3\nand 2 more"},
 		"long":             {[]cache.Letter{letter(1, strings.Repeat("ä", 101), strings.Repeat("ö", 100))}, nil, strings.Repeat("ä", 100) + "…", strings.Repeat("ö", 100)},
 	} {
-		if title, text := emailText(c.letters, c.names); title != c.title || text != c.text {
+		if title, text := emailText(c.letters, c.names, time.Time{}); title != c.title || text != c.text {
 			t.Errorf("%s: got %q, %q", name, title, text)
 		}
 	}

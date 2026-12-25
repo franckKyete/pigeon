@@ -131,6 +131,9 @@ func (s *statusJSON) print(e *env) {
 			fmt.Fprintf(e.out, "  To go on: pigeon account set %s password\n", forShell(a))
 		}
 	}
+	if s.Daemon.Silence.Text != "" {
+		fmt.Fprintf(e.out, "Popups wait: %s\n", s.Daemon.Silence.Text)
+	}
 	for _, p := range s.Daemon.Problems {
 		fmt.Fprintln(e.out, text.Line(p.Text))
 	}

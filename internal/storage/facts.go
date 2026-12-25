@@ -15,6 +15,7 @@ import (
 const (
 	factLossSeen    = "loss seen"
 	factPreferences = "last good preferences"
+	factSilence     = "silence"
 )
 
 // DataLost says that older data was set aside, and that the user hasn't started
@@ -59,6 +60,14 @@ func (s *Storage) LastPreferences(ctx context.Context) (string, error) {
 // SetLastPreferences remembers such a text.
 func (s *Storage) SetLastPreferences(ctx context.Context, text string) error {
 	return s.setFact(ctx, factPreferences, text)
+}
+
+// Silence is what package silence keeps.
+func (s *Storage) Silence(ctx context.Context) (string, error) { return s.fact(ctx, factSilence) }
+
+// SetSilence replaces it.
+func (s *Storage) SetSilence(ctx context.Context, text string) error {
+	return s.setFact(ctx, factSilence, text)
 }
 
 func (s *Storage) setFact(ctx context.Context, name, value string) error {

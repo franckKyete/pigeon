@@ -9,6 +9,7 @@ type Status struct {
 	Started  int64          `json:"started"`
 	Problems []Problem      `json:"problems"`
 	Accounts []AccountState `json:"accounts"`
+	Silence  Silence        `json:"silence"`
 }
 
 // AccountState is how one account is doing.

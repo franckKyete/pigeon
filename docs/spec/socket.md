@@ -79,7 +79,8 @@
 | Group | Requests | Access |
 |---|---|---|
 | `status`, `trace` | Versions, connections, problems, what is waiting | Command |
-| `pause`, `resume` | | Command |
+| `pause` | `minutes`, or `until` such as "08:00", or neither | Command |
+| `resume` | | Command |
 | `panel.` | `toggle`, `open` at a conversation, the outbox or settings, `compose` from an email link | Command |
 | `account.` | `form`, `check`, `add`, `set`, `main`, `remove`, `sign_in`, `alias_yes`, `alias_no`, `alias_test` | Command |
 | `calendar.` | `form`, `check`, `add`, `set`, `main`, `remove`, `open_web` | Command |

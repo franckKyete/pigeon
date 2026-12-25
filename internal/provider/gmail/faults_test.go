@@ -16,7 +16,7 @@ import (
 func init() { faults = testFaults }
 
 func testFaults(t *testing.T, cert testkit.Certificate, g *testkit.Gmail) {
-	contracttest.Faults(t, contracttest.Service{Provider: gmail.Provider{}, Dovecot: g.Dovecot,
+	contracttest.Faults(t, contracttest.Service{Provider: gmail.Provider{}, Dovecot: g.Dovecot, OwnThreads: true,
 		Troubled: func(user string) (*testkit.Faults, provider.Settings) {
 			f := testkit.StartFaults(t, cert, g.Plain)
 			return f, settings(f.Address, "127.0.0.1:1")(user)
