@@ -32,6 +32,7 @@ func TestChaos(t *testing.T) {
 
 	c := testkit.NewComputer(t)
 	c.Speed("30", "1h")
+	popups := testkit.StartPopups(t, c.BusAddr)
 	logged := 0 // how many emails pigeon said it had taken for new
 	arrived := regexp.MustCompile(` arrived=(\d+)`)
 	note := func(d *testkit.Daemon) {
@@ -66,7 +67,11 @@ func TestChaos(t *testing.T) {
 	}
 	for end := time.Now().Add(length); time.Now().Before(end); time.Sleep(time.Duration(r.IntN(150)) * time.Millisecond) {
 		what := "nothing"
-		switch n := r.IntN(100); {
+		n := r.IntN(100)
+		if n < 40 && len(box.State("INBOX")) > 300 {
+			n = 52 // deletes one, because pigeon list prints 500 at most
+		}
+		switch {
 		case n < 40:
 			what = "delivered"
 			delivered++
@@ -133,6 +138,7 @@ func TestChaos(t *testing.T) {
 			note(crashing)
 			d = c.Start()
 		case n < 95:
+			popups.Dismiss()
 			what = "renumbered"
 			box.Renumber()
 		default:

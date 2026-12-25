@@ -5,12 +5,14 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/franckKyete/pigeon/internal/cache"
 	"github.com/franckKyete/pigeon/internal/clock"
+	"github.com/franckKyete/pigeon/internal/crashstep"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/popup"
 	"github.com/franckKyete/pigeon/internal/signal"
@@ -33,11 +35,13 @@ type announcer struct {
 	popup *popup.Popup
 	shown []cache.Ref // what the popup on screen is about
 	said  string
+	// unnoted were shown, but that couldn't be stored yet.
+	unnoted map[cache.Ref]bool
 }
 
 // announce shows a popup for new mail, until ctx ends.
 func (d *Daemon) announce(ctx context.Context, o *opened) {
-	a := announcer{opened: o, popup: d.desktop.New(false)}
+	a := announcer{opened: o, popup: d.desktop.New(false), unnoted: map[cache.Ref]bool{}}
 	changed, stop := signal.Listen(&o.marks.Changed, &o.accounts.Changed, &o.engine.Changed, &d.desktop.Changed)
 	defer stop()
 	for told := false; ; {
@@ -50,7 +54,7 @@ func (d *Daemon) announce(ctx context.Context, o *opened) {
 			told = false
 		default:
 			if !told {
-				logs.Warn("a popup can't be shown yet", logs.Err(err))
+				logs.Warn("announcing new mail failed", logs.Err(err))
 			}
 			told, again = true, clock.After(popupAgain)
 		}
@@ -76,12 +80,9 @@ func (a *announcer) look(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var about, untold []cache.Ref
+	var about []cache.Ref
 	for _, m := range all {
-		if !m.Told {
-			untold = append(untold, m.Ref)
-		}
-		if !m.Told || slices.Contains(a.shown, m.Ref) {
+		if !m.Told && !a.unnoted[m.Ref] || slices.Contains(a.shown, m.Ref) {
 			about = append(about, m.Ref)
 		}
 	}
@@ -101,13 +102,26 @@ func (a *announcer) look(ctx context.Context) error {
 		return err
 	}
 	title, text := emailText(letters, names)
-	if said := title + "\n" + text; said != a.said || len(untold) > 0 {
+	if said := title + "\n" + text; said != a.said || len(letters) != len(a.shown) {
 		if err := a.popup.Show(ctx, title, text, "email.arrived"); err != nil {
 			return err
 		}
-		a.shown, a.said = about, said
+		crashstep.At(crashstep.PopupShown)
+		// Only what it names or counts: the rest may not be downloaded again yet.
+		a.shown, a.said = nil, said
+		for _, l := range letters {
+			a.shown = append(a.shown, l.Ref)
+			a.unnoted[l.Ref] = true
+		}
 	}
-	return a.marks.Tell(ctx, untold)
+	if len(a.unnoted) == 0 {
+		return nil
+	}
+	if err := a.marks.Tell(ctx, slices.Collect(maps.Keys(a.unnoted))); err != nil {
+		return err
+	}
+	clear(a.unnoted)
+	return nil
 }
 
 // names returns what the accounts are called, or nothing if there is only one.

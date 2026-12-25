@@ -29,6 +29,8 @@ const (
 	BatchStored  Step = "new messages are stored"
 	MarksHalf    Step = "new messages are stored, their marks aren't"
 
+	PopupShown Step = "a popup was shown, that isn't noted"
+
 	AccountNoted    Step = "a new account is noted, its password isn't saved"
 	AccountSecret   Step = "a new account's password is saved, the account isn't ready"
 	AccountPassword Step = "an account's new password is saved, its settings aren't"

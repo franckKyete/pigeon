@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/franckKyete/pigeon/internal/crashstep"
 	"github.com/franckKyete/pigeon/internal/testkit"
+	"github.com/franckKyete/pigeon/internal/weak"
 )
 
 var friend = testkit.Marker("friend")
@@ -144,6 +146,34 @@ func TestHostilePopup(t *testing.T) {
 	}
 }
 
+// What was handled elsewhere while pigeon was away is never announced.
+func TestPopupsWaitForTheServer(t *testing.T) {
+	for _, protected := range []bool{true, false} {
+		c := testkit.NewComputer(t)
+		c.Speed("5", "") // the wait is 4 seconds at most
+		if !protected {
+			c.Setenv("PIGEON_WITHOUT", string(weak.CatchUp))
+		}
+		box, faults := troubled(t, c, "away")
+		firstSync(t, c)
+
+		// Without a notification service, it waits to be announced.
+		id := box.Put("INBOX", testkit.Mail{Subject: subject("a")})
+		eventuallyListed(t, c, subject("a"))
+		c.Running().Stop()
+		box.SetRead("INBOX", id, true)
+		faults.Slow(100 * time.Millisecond)
+		p := testkit.StartPopups(t, c.BusAddr)
+		c.Start()
+		connected(t, c)
+		time.Sleep(200 * time.Millisecond)
+		if _, fresh := p.Screen(); (fresh == 0) != protected {
+			t.Errorf("at the start, protected: %v, %d popups", protected, fresh)
+		}
+		c.Running().Stop()
+	}
+}
+
 func TestPopupAfterSleep(t *testing.T) {
 	t.Parallel()
 	c := testkit.NewComputer(t)
@@ -161,15 +191,49 @@ func TestPopupAfterSleep(t *testing.T) {
 	}
 	box.SetRead("INBOX", read, true)
 	faults.Heal()
+	faults.Slow(20 * time.Millisecond)
 	c.WakeUp()
 	// The popup goes straight from the old state to the final one.
-	for all, _ := p.Screen(); all[0].Title != "3 new emails"; all, _ = p.Screen() {
+	testkit.Eventually(t, "the popup is about the new mail", func() bool {
+		all, _ := p.Screen()
+		if len(all) == 1 && all[0].Title == "3 new emails" {
+			return true
+		}
 		if len(all) != 1 || all[0].Text != subject("read") {
 			t.Fatalf("in between: %+v", all)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return false
+	})
 	if _, fresh := p.Screen(); fresh != 1 {
 		t.Errorf("%d popups appeared", fresh)
 	}
+}
+
+// After a crash between showing and noting it, the same mail is announced again.
+// That is better than never.
+func TestCrashAfterPopup(t *testing.T) {
+	t.Parallel()
+	c := testkit.NewComputer(t)
+	m := servers(t, c)
+	box := m.dovecot.Mailbox(t, "crashed")
+	p := testkit.StartPopups(t, c.BusAddr)
+	d := c.Start()
+	ready(t, c)
+	m.add(t, c, "crashed")
+	firstSync(t, c)
+	d.Stop()
+	box.Put("INBOX", testkit.Mail{Subject: subject("a")})
+	if code := c.LaunchCrashing(crashstep.PopupShown, "0").Wait(); code != -1 {
+		t.Fatalf("ended with %d", code)
+	}
+	popup(t, p, 1, friend, subject("a"))
+	p.Dismiss()
+	d = c.Start()
+	popup(t, p, 2, friend, subject("a"))
+	p.Dismiss()
+	time.Sleep(200 * time.Millisecond) // until it is noted
+	d.Stop()
+	c.Start()
+	connected(t, c)
+	noPopup(t, p, 2)
 }

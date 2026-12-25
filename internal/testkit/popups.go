@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -23,6 +24,7 @@ type Popups struct {
 	screen []PopupShown
 	fresh  int
 	plain  bool
+	slow   time.Duration
 }
 
 // PopupShown is one popup on screen.
@@ -79,6 +81,21 @@ func (p *Popups) Plain() {
 	p.plain = true
 }
 
+// Slow makes the service take this long for each answer. The popup appears before
+// that.
+func (p *Popups) Slow(d time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.slow = d
+}
+
+func (p *Popups) wait() {
+	p.mu.Lock()
+	d := p.slow
+	p.mu.Unlock()
+	time.Sleep(d)
+}
+
 // Screen is what is on screen now, and fresh how many popups appeared so far, not
 // counting changes to one that was there.
 func (p *Popups) Screen() (all []PopupShown, fresh int) {
@@ -107,6 +124,7 @@ func (p *Popups) closed(id, reason uint32) {
 type popupService struct{ p *Popups }
 
 func (s popupService) GetCapabilities() ([]string, *dbus.Error) {
+	s.p.wait()
 	s.p.mu.Lock()
 	defer s.p.mu.Unlock()
 	if s.p.plain {
@@ -116,6 +134,7 @@ func (s popupService) GetCapabilities() ([]string, *dbus.Error) {
 }
 
 func (s popupService) Notify(_ string, replaces uint32, _, title, text string, actions []string, hints map[string]dbus.Variant, expires int32) (uint32, *dbus.Error) {
+	defer s.p.wait()
 	s.p.mu.Lock()
 	defer s.p.mu.Unlock()
 	one := PopupShown{ID: replaces, Title: title, Text: text, Actions: actions, Stays: expires == 0}
