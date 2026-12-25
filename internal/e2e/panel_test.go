@@ -261,9 +261,8 @@ func TestPanelCrashes(t *testing.T) {
 		t.Errorf("it was started %d times", starts)
 	}
 	want(t, c.Pigeon("status"), 4, "failed 5 times in a minute")
-	if !contains(bar.Tooltip(), "\nThe panel doesn't start") {
-		t.Errorf("the tooltip says %q", bar.Tooltip())
-	}
+	// The icon follows a moment after the status.
+	testkit.Eventually(t, "the tooltip says it", func() bool { return contains(bar.Tooltip(), "\nThe panel doesn't start") })
 
 	t.Log("opening it again tries again")
 	p.Set("mode", "")
