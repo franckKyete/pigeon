@@ -5,7 +5,7 @@ import QtQuick
 import "MadeUp.js" as MadeUp
 
 Item {
-    width: 388
+    width: 976
     height: 624
 
     PanelCase {

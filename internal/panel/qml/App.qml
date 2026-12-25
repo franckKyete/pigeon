@@ -19,6 +19,8 @@ FocusScope {
     property bool unreported: false
     // Tests fix the time.
     property var clock: () => new Date()
+    // How wide the card wants to be: it unfolds for a conversation.
+    readonly property int wantedWidth: card.reading ? 976 : 388
 
     signal opening
 
@@ -36,7 +38,22 @@ FocusScope {
             return;
         open = false;
         panel.closed(serial);
+        fold();
         list.reset();
+    }
+
+    // Shows a conversation left of the list, or another one there.
+    function read(key) {
+        if (key === thread.wanted || key === thread.last)
+            return;
+        card.conversation.clear();
+        thread.wanted = key;
+    }
+
+    // Back to the list alone.
+    function fold() {
+        thread.wanted = "";
+        card.conversation.clear();
     }
 
     // pigeond wants it open or closed.
@@ -53,6 +70,7 @@ FocusScope {
         serial = number;
         if (wanted) {
             card.now = clock();
+            fold();
             card.reset();
             open = true;
             unreported = true;
@@ -60,6 +78,7 @@ FocusScope {
         } else {
             open = false;
             unreported = false;
+            fold();
             list.reset();
         }
     }
@@ -87,6 +106,21 @@ FocusScope {
         session: session
     }
 
+    ConversationWatch {
+        id: thread
+
+        session: session
+        // Joined with another one: the list's row is that one now.
+        onLastChanged: if (last && last !== wanted)
+            card.inbox.selected = last
+    }
+
+    Texts {
+        id: texts
+
+        session: session
+    }
+
     Timer {
         interval: 30000
         running: app.open
@@ -104,6 +138,14 @@ FocusScope {
         accounts: accounts.rows
         problem: list.problem
         listed: list.loaded
+        reading: thread.wanted !== ""
+        conversation.rows: thread.messages
+        conversation.head: thread.head
+        conversation.cut: thread.head !== null && thread.more
+        conversation.problem: thread.problem
+        conversation.texts: texts
+        onOpenRequested: key => app.read(key)
+        onBackRequested: app.fold()
         onCloseRequested: app.close()
         onMoreWanted: list.loadMore()
     }

@@ -12,6 +12,8 @@ QtObject {
     property var watches: []
     property var byNumber: ({})
     property int last: 0
+    // What to do with the answers to requests, by their numbers.
+    property var waiting: ({})
 
     // A line for pigeond.
     signal out(string line)
@@ -27,6 +29,7 @@ QtObject {
     function disconnected() {
         ready = false;
         byNumber = {};
+        waiting = {};
     }
 
     function receive(line) {
@@ -42,6 +45,12 @@ QtObject {
                 for (const watch of watches)
                     watch.start();
             }
+            return;
+        }
+        if (message.watch === undefined && waiting[message.id]) {
+            const done = waiting[message.id];
+            delete waiting[message.id];
+            done(message.ok, message.error);
             return;
         }
         const watch = byNumber[message.watch ?? message.id];
@@ -68,9 +77,13 @@ QtObject {
             out(JSON.stringify(message));
     }
 
-    function ask(request, fields) {
+    // done, if given, is called with the answer or the error.
+    function ask(request, fields, done) {
+        const id = number();
+        if (done && ready)
+            waiting[id] = done;
         send(Object.assign({
-            "id": number(),
+            "id": id,
             "do": request
         }, fields));
     }

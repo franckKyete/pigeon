@@ -16,7 +16,8 @@ The views run without a window, in `qmltestrunner`, against a pretend daemon tha
 1. Add a function `test_…` to a `tst_*.qml`, or a new file that starts like the others with a `PanelCase`. Each test gets a new panel.
 2. Set the data: `daemon.set("list", MadeUp.many(3))`, or `openWithMail()`. Then `daemon.open()`.
 3. Use it as a person does, with `keyClick` and `mouseClick`, and check what is shown (`drawn()`, `texts()`, `inbox`) or what was asked (`asked("panel.closed")`).
-4. A new watch or request needs a few lines in `PretendDaemon.qml`, so that it answers.
+4. For an open conversation, `read("c1", messages, texts)` opens the panel on it, with rows made by `MadeUp.message` and texts as lists of parts.
+5. A new watch or request needs a few lines in `PretendDaemon.qml`, so that it answers.
 
 Any warning from QML fails the run.
 

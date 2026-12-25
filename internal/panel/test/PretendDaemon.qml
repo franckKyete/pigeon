@@ -21,6 +21,13 @@ QtObject {
     // A watch that answers with an error, and its words.
     property var problems: ({})
     property int serial: 0
+    // The conversations by their ID, each {head, messages}.
+    property var conversations: ({})
+    // The texts by the ID of their message: a list of parts, {error} or "hold"
+    // for an answer that never comes.
+    property var texts: ({})
+    property int quoted: 0
+    property var held: []
 
     property Connections lines: Connections {
         target: daemon.app.session
@@ -59,6 +66,8 @@ QtObject {
             tell(message.watch);
         } else {
             requests.push(message);
+            if (message.do === "message.text")
+                return answerText(message);
             say({
                 "id": message.id,
                 "ok": {}
@@ -73,6 +82,8 @@ QtObject {
         const request = watching[name];
         if (!request)
             return;
+        if (name === "conversation" && !problems[name])
+            return tellConversation(request);
         if (problems[name]) {
             say({
                 "id": request.id,
@@ -89,6 +100,65 @@ QtObject {
             "watch": request.id,
             "all": cut ? rows.slice(0, request.limit) : rows,
             "more": cut
+        });
+    }
+
+    function tellConversation(request) {
+        const asked = request.conversation;
+        const one = conversations[asked];
+        if (asked && !one) {
+            say({
+                "id": request.id,
+                "error": {
+                    "kind": "not_found",
+                    "text": "This conversation is gone"
+                }
+            });
+            return;
+        }
+        say({
+            "watch": request.id,
+            "all": !asked ? [] : [Object.assign({
+                    "id": "conversation",
+                    "asked": asked,
+                    "conversation": asked,
+                    "account": "1",
+                    "subject": "A subject",
+                    "online": true
+                }, one.head)].concat(one.messages),
+            "more": one?.more === true
+        });
+    }
+
+    // Changes one conversation, and tells the panel if it is the one it reads.
+    function setConversation(id, one) {
+        conversations[id] = one;
+        if (watching.conversation?.conversation === id)
+            tell("conversation");
+    }
+
+    function answerText(message) {
+        const text = texts[message.message];
+        if (text === "hold") {
+            held.push(message);
+            return;
+        }
+        if (text?.error) {
+            say({
+                "id": message.id,
+                "error": text.error
+            });
+            return;
+        }
+        say({
+            "id": message.id,
+            "ok": {
+                "part": message.part,
+                "parts": text?.length ?? 0,
+                "blocks": text?.[message.part] ?? [],
+                "quoted": quoted,
+                "unreadable": text?.unreadable === true
+            }
         });
     }
 

@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The open conversation, left of the list. What the user looks at stays where it
+// is, whatever arrives or loads: the view remembers the message at its top, and
+// how far into it, and goes back there after every change.
+
+import QtQuick
+import "Theme.js" as Theme
+import "Format.js" as Format
+
+Item {
+    id: view
+
+    // The MessageRows of the watch, the oldest first.
+    property var rows: []
+    // Its ConversationRow, or null before it has arrived.
+    property var head: null
+    property string problem
+    // There are older messages than the rows hold.
+    property bool cut: false
+    property var texts
+    property var now: new Date()
+
+    // The message at the top of the view, and how far below its start.
+    property string anchor
+    property real offset: 0
+    // The unread message last jumped to.
+    property string passed
+    property alias flick: flick
+    property alias messages: repeater
+    readonly property int step: 60
+    // Unread messages further down than what is being read.
+    readonly property var ahead: {
+        const after = Math.max(position(anchor), position(passed));
+        return rows.filter((row, i) => row.unread && i > after).map(row => row.id);
+    }
+
+    // Another conversation is about to be shown.
+    function clear() {
+        anchor = "";
+        passed = "";
+        offset = 0;
+        entries.clear();
+        texts.reset();
+        flick.contentY = 0;
+    }
+
+    function position(key) {
+        for (let i = 0; i < rows.length; i++) {
+            if (rows[i].id === key)
+                return i;
+        }
+        return -1;
+    }
+
+    function item(key) {
+        for (let i = 0; i < repeater.count; i++) {
+            if (repeater.itemAt(i)?.key === key)
+                return repeater.itemAt(i);
+        }
+        return null;
+    }
+
+    function furthest() {
+        return Math.max(0, column.height - flick.height);
+    }
+
+    // Takes note of where the user is.
+    function capture() {
+        for (let i = 0; i < repeater.count; i++) {
+            const one = repeater.itemAt(i);
+            if (one.y + one.height > flick.contentY + 1) {
+                anchor = one.key;
+                offset = flick.contentY - one.y;
+                return;
+            }
+        }
+    }
+
+    // Goes back there, after something has changed in size.
+    function restore() {
+        const one = item(anchor);
+        if (!one)
+            return;
+        flick.contentY = Math.max(0, Math.min(one.y + offset, furthest()));
+    }
+
+    function scroll(distance) {
+        flick.contentY = Math.max(0, Math.min(flick.contentY + distance, furthest()));
+        if (distance < 0)
+            passed = "";
+        capture();
+    }
+
+    function jump(key) {
+        passed = key;
+        anchor = key;
+        offset = 0;
+        restore();
+    }
+
+    function act(action) {
+        switch (action) {
+        case "down":
+            return scroll(step);
+        case "up":
+            return scroll(-step);
+        case "halfDown":
+            return scroll(flick.height / 2);
+        case "halfUp":
+            return scroll(-flick.height / 2);
+        case "pageDown":
+            return scroll(flick.height - 40);
+        case "pageUp":
+            return scroll(40 - flick.height);
+        case "nextUnread":
+            if (ahead.length) {
+                open(ahead[0]);
+                jump(ahead[0]);
+            }
+        }
+    }
+
+    function open(key) {
+        const state = texts.of(key);
+        state.open = true;
+        if (state.status === "" || state.status === "failed")
+            texts.want(key);
+    }
+
+    function toggle(key) {
+        const state = texts.of(key);
+        if (state.open)
+            state.open = false;
+        else
+            open(key);
+    }
+
+    function entry(row) {
+        return {
+            "key": row.id,
+            "from": row.from || row.address || "Unknown sender",
+            "address": row.address ?? "",
+            "to": (row.to ?? []).join(", "),
+            "time": Format.time(row.time, now),
+            "unread": row.unread === true,
+            "preview": row.preview ?? ""
+        };
+    }
+
+    // Changes the model row by row, so that what is drawn stays.
+    function sync() {
+        const first = entries.count === 0;
+        // Once all is loaded, what is on screen is what has to stay, also where
+        // the end of the conversation kept the view from going further down.
+        if (!first && !texts.busy)
+            capture();
+        const wanted = rows.map(entry);
+        const keep = new Set(wanted.map(w => w.key));
+        for (let i = entries.count - 1; i >= 0; i--) {
+            if (!keep.has(entries.get(i).key))
+                entries.remove(i);
+        }
+        const unread = rows.filter(row => row.unread);
+        const added = [];
+        for (let i = 0; i < wanted.length; i++) {
+            let j = i;
+            while (j < entries.count && entries.get(j).key !== wanted[i].key)
+                j++;
+            if (j === entries.count) {
+                // Unread messages are unfolded, and at first the newest if all
+                // are read.
+                const state = texts.of(wanted[i].key);
+                if (!state.status)
+                    state.open = wanted[i].unread || first && !unread.length && i === wanted.length - 1;
+                entries.insert(i, wanted[i]);
+                added.push(wanted[i].key);
+            } else {
+                if (j !== i)
+                    entries.move(j, i, 1);
+                entries.set(i, wanted[i]);
+            }
+        }
+        if (!entries.count)
+            return;
+        if (first || !keep.has(anchor)) {
+            const target = first ? (unread[0] ?? rows[rows.length - 1]).id : rows[0].id;
+            anchor = target;
+            passed = first ? target : "";
+            offset = 0;
+        }
+        // The one the view opens at is fetched first, then those below it.
+        const at = Math.max(0, position(anchor));
+        for (const key of added.sort((a, b) => (position(a) < at) - (position(b) < at) || position(a) - position(b))) {
+            if (texts.of(key).open)
+                texts.want(key);
+        }
+        column.forceLayout();
+        restore();
+    }
+
+    onRowsChanged: sync()
+    onNowChanged: sync()
+
+    // Back online, what failed is asked for again.
+    readonly property bool online: head?.online === true
+    onOnlineChanged: if (online)
+        texts.retry()
+
+    // Clicks stay here.
+    MouseArea {
+        anchors.fill: parent
+    }
+
+    Item {
+        id: top
+
+        width: parent.width
+        height: 48
+
+        Label {
+            x: 16
+            anchors.verticalCenter: parent.verticalCenter
+            width: (more.visible ? more.x - 10 : parent.width - 16) - x
+            text: view.head ? view.head.subject || "(no subject)" : ""
+            font.pixelSize: 16
+            font.weight: Font.DemiBold
+        }
+
+        TextButton {
+            id: more
+
+            visible: view.ahead.length > 0
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            text: view.ahead.length + " more unread"
+            onClicked: view.act("nextUnread")
+        }
+    }
+
+    ListModel {
+        id: entries
+    }
+
+    Flickable {
+        id: flick
+
+        anchors {
+            top: top.bottom
+            bottom: parent.bottom
+            left: parent.left
+            right: parent.right
+            bottomMargin: Theme.radius
+        }
+        clip: true
+        contentWidth: width
+        contentHeight: column.height
+        boundsBehavior: Flickable.StopAtBounds
+        // By the wheel or a finger.
+        onContentYChanged: if (moving) {
+            view.capture();
+            if (view.position(view.anchor) < view.position(view.passed))
+                view.passed = "";
+        }
+        onHeightChanged: view.restore()
+
+        Column {
+            id: column
+
+            width: flick.width
+            onPositioningComplete: view.restore()
+            onHeightChanged: view.restore()
+
+            Item {
+                visible: view.cut
+                width: parent.width
+                height: 40
+
+                Label {
+                    x: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Older messages aren't shown"
+                    color: Theme.secondary
+                }
+            }
+
+            Repeater {
+                id: repeater
+
+                model: entries
+
+                delegate: Message {
+                    width: column.width
+                    textState: view.texts.of(key)
+                    onToggled: {
+                        view.capture();
+                        view.toggle(key);
+                    }
+                    onMoreWanted: {
+                        view.capture();
+                        view.texts.want(key);
+                    }
+                    onQuoteWanted: {
+                        view.capture();
+                        textState.quoteShown = true;
+                    }
+                }
+            }
+        }
+    }
+
+    Notice {
+        anchors.fill: flick
+        visible: title !== ""
+        title: view.problem || (view.head && !view.rows.length ? "This conversation is gone" : "")
+    }
+}

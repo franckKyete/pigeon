@@ -65,3 +65,126 @@ function hostile() {
             "unread": true
         }), row("h2", ["Earlier"], "&amp; &lt;script&gt; **bold** [link](https://evil.example)", 2, {}), row("h3", ["A sender with a very long name that goes on and on past the end of the row"], "x".repeat(900), 3, {}), row("h4", ["مريم"], "שלום and 👨‍👩‍👧\nsecond line", 4, {}), row("h5", [], "", 5, {})];
 }
+
+// A row of a message, for the watch "conversation". at is in minutes before the
+// fixed time.
+function message(number, from, at, more) {
+    const time = Date.UTC(2026, 2, 14, 15, 30) - at * 60000;
+    return Object.assign({
+        "id": "m" + number,
+        "order": String(time).padStart(15, "0") + "." + String(number).padStart(20, "0"),
+        "from": from,
+        "address": from.toLowerCase().replace(/[^a-z]+/g, ".") + "@mail.example",
+        "to": ["Me"],
+        "time": time
+    }, more);
+}
+
+function paragraph(text, more) {
+    return Object.assign({
+        "kind": "paragraph",
+        "spans": [{
+                "text": text
+            }]
+    }, more);
+}
+
+// A text of one part with these paragraphs.
+function text(...lines) {
+    return [lines.map(line => paragraph(line))];
+}
+
+// Every kind of block.
+function formatted() {
+    return [[{
+                "kind": "heading",
+                "level": 1,
+                "spans": [{
+                        "text": "Harbour walk on Saturday"
+                    }]
+            }, {
+                "kind": "paragraph",
+                "spans": [{
+                        "text": "We meet at "
+                    }, {
+                        "text": "ten",
+                        "bold": true
+                    }, {
+                        "text": ", bring "
+                    }, {
+                        "text": "good shoes",
+                        "italic": true
+                    }, {
+                        "text": " and read "
+                    }, {
+                        "text": "the plan",
+                        "link": 1
+                    }, {
+                        "text": ". "
+                    }, {
+                        "text": "Rain cancels it.",
+                        "colour": 0x6cb6ff
+                    }]
+            }, {
+                "kind": "item",
+                "level": 1,
+                "spans": [{
+                        "text": "Water"
+                    }]
+            }, {
+                "kind": "item",
+                "level": 2,
+                "number": 1,
+                "spans": [{
+                        "text": "One bottle each"
+                    }]
+            }, {
+                "kind": "table",
+                "header": true,
+                "rows": [[[{
+                                "text": "Stop"
+                            }], [{
+                                "text": "Time"
+                            }]], [[{
+                                "text": "Old lock"
+                            }], [{
+                                "text": "10:30"
+                            }]], [[{
+                                "text": "Ferry house"
+                            }], [{
+                                "text": "12:00"
+                            }]]]
+            }, {
+                "kind": "rule"
+            }, {
+                "kind": "picture",
+                "alt": "A map of the canal"
+            }, paragraph("Who else is coming?", {
+                "quote": 1
+            }), paragraph("See you there.")]];
+}
+
+// Three messages: two read, then two unread.
+function talk() {
+    return [message(1, "Mara Lind", 60 * 24 * 2, {
+            "preview": "Shall we walk along the canal on Saturday?"
+        }), message(2, "Me", 60 * 20, {
+            "own": true,
+            "to": ["Mara Lind"],
+            "preview": "Yes, gladly. Where do we meet?"
+        }), message(3, "Mara Lind", 30, {
+            "unread": true
+        }), message(4, "Jonas Weber", 4, {
+            "unread": true,
+            "to": ["Mara Lind", "Me"]
+        })];
+}
+
+function talkTexts() {
+    return {
+        "m1": text("Shall we walk along the canal on Saturday?"),
+        "m2": text("Yes, gladly. Where do we meet?"),
+        "m3": formatted(),
+        "m4": text("Count me in. I will bring the sandwiches.")
+    };
+}

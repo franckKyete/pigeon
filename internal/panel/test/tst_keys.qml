@@ -5,7 +5,7 @@ import QtQuick
 import "MadeUp.js" as MadeUp
 
 Item {
-    width: 388
+    width: 976
     height: 624
 
     PanelCase {
@@ -28,17 +28,18 @@ Item {
 
         function test_other_keys_do_nothing() {
             openWithMail();
-            for (const [key, modifiers] of [[Qt.Key_A, 0], [Qt.Key_D, 0], [Qt.Key_Return, 0], [Qt.Key_J, Qt.ControlModifier], [Qt.Key_Q, Qt.AltModifier]])
+            for (const [key, modifiers] of [[Qt.Key_A, 0], [Qt.Key_D, 0], [Qt.Key_J, Qt.ControlModifier], [Qt.Key_Q, Qt.AltModifier]])
                 keyClick(key, modifiers);
             verify(app.open);
             compare(inbox.current, 0);
             compare(daemon.requests.length, 1); // panel.opened
         }
 
-        function test_click_selects() {
+        function test_click_opens() {
             openWithMail();
             mouseClick(inbox, 100, inbox.rowHeight * 1.5);
             compare(inbox.selected, "c2");
+            compare(daemon.watching.conversation.conversation, "c2");
             verify(app.open);
         }
     }

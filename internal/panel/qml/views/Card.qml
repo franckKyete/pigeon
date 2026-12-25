@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The closed panel: the header and the inbox.
+// The card: the header and the inbox, and left of them the open conversation.
 
 import QtQuick
 import "Theme.js" as Theme
 import "ListKeys.js" as ListKeys
+import "ConversationKeys.js" as ConversationKeys
 
 FocusScope {
     id: card
@@ -15,24 +16,45 @@ FocusScope {
     // The inbox has arrived.
     property bool listed: false
     property alias inbox: inbox
+    // A conversation is open. The list keeps its width.
+    property bool reading: false
+    property alias conversation: conversation
 
     signal closeRequested
     signal moreWanted
+    signal openRequested(string key)
+    signal backRequested
 
     function reset() {
         inbox.reset();
+    }
+
+    // The next or the previous conversation of the list.
+    function step(by) {
+        const before = inbox.selected;
+        inbox.select(inbox.current + by);
+        if (inbox.selected !== before)
+            openRequested(inbox.selected);
     }
 
     implicitWidth: 388
     implicitHeight: 624
 
     Keys.onPressed: event => {
-        const action = ListKeys.action(event);
+        const action = (reading ? ConversationKeys : ListKeys).action(event);
         if (!action)
             return;
         event.accepted = true;
         if (action === "close")
             card.closeRequested();
+        else if (action === "back")
+            card.backRequested();
+        else if (action === "nextConversation")
+            card.step(1);
+        else if (action === "previousConversation")
+            card.step(-1);
+        else if (reading)
+            conversation.act(action);
         else
             inbox.act(action);
     }
@@ -51,8 +73,30 @@ FocusScope {
     Header {
         id: header
 
-        width: parent.width
+        anchors.right: parent.right
+        width: Math.min(388, parent.width)
         title: "Inbox"
+    }
+
+    Conversation {
+        id: conversation
+
+        visible: card.reading
+        anchors {
+            top: parent.top
+            bottom: parent.bottom
+            left: parent.left
+            right: header.left
+        }
+        now: card.now
+    }
+
+    Rectangle {
+        visible: card.reading
+        anchors.right: header.left
+        width: 1
+        height: parent.height
+        color: Theme.selected
     }
 
     InboxList {
@@ -61,7 +105,7 @@ FocusScope {
         anchors {
             top: header.bottom
             bottom: parent.bottom
-            left: parent.left
+            left: header.left
             right: parent.right
             bottomMargin: Theme.radius
         }
@@ -69,6 +113,7 @@ FocusScope {
         accounts: card.accounts
         now: card.now
         onMoreWanted: card.moreWanted()
+        onOpened: key => card.openRequested(key)
     }
 
     Notice {

@@ -20,6 +20,8 @@ Rectangle {
     property alias view: view
 
     signal moreWanted
+    // The user wants to read a conversation.
+    signal opened(string key)
 
     function reset() {
         selected = "";
@@ -41,7 +43,16 @@ Rectangle {
             moreWanted();
     }
 
+    function open(index) {
+        if (index >= entries.count)
+            return;
+        select(index);
+        opened(selected);
+    }
+
     function act(action) {
+        if (action === "open")
+            return open(current);
         const page = Math.max(1, Math.floor(view.height / rowHeight));
         const half = Math.max(1, Math.floor(page / 2));
         select({
@@ -125,7 +136,7 @@ Rectangle {
             width: ListView.view.width
             height: list.rowHeight + (earlier ? lineHeight : 0)
             selected: index === list.current
-            onClicked: list.select(index)
+            onClicked: list.open(index)
         }
     }
 }

@@ -59,7 +59,8 @@ Scope {
             right: 10
             bottom: 10
         }
-        implicitWidth: Math.min(388, (screen ? screen.width : 408) - 20)
+        // Anchored at the right, so it unfolds to the left.
+        implicitWidth: Math.min(content.wantedWidth, (screen ? screen.width : content.wantedWidth + 20) - 20)
         // Keeps clear of the bar, and reserves no room of its own.
         exclusionMode: ExclusionMode.Normal
         exclusiveZone: 0
