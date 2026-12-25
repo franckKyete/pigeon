@@ -3,11 +3,14 @@
 package convert
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/franckKyete/pigeon/internal/blocks"
@@ -143,6 +146,10 @@ func FuzzPlain(f *testing.F) {
 		d := fromPlain([]byte(plain), subject)
 		list, links := d.finish()
 		sound(t, list, links)
+		// Every character of it is shown, in order.
+		if want := squash(text.Clean(string(utf8Text([]byte(plain), "text/plain")))); squash(allText(list)) != want {
+			t.Errorf("%q is shown as %q", plain, allText(list))
+		}
 		quickly(t, start)
 	})
 }
@@ -177,12 +184,98 @@ func FuzzLink(f *testing.F) {
 		if !ok {
 			return
 		}
+		site := l.Site // judging may name another recipient of a mailto
 		l.judge(words)
+		l.judge(words) // a second time changes nothing that was found
 		sound(t, nil, []provider.Link{l.Link})
 		// Reading the address that is kept gives the same one again.
 		again, ok := makeLink(l.URL)
-		if !ok || again.URL != l.URL || again.Site != l.Site {
+		if !ok || again.URL != l.URL || again.Site != site {
 			t.Errorf("%q is kept as %q, which reads as %q (%t)", href, l.URL, again.URL, ok)
+		}
+	})
+}
+
+// squash is a text without what reading it may move: space, and the ">" of
+// quoted lines.
+func squash(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || r == '>' {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func allText(list []provider.Block) string {
+	var b strings.Builder
+	spans := func(spans []provider.Span) {
+		for _, s := range spans {
+			b.WriteString(s.Text)
+		}
+		b.WriteByte('\n')
+	}
+	for _, block := range list {
+		spans(block.Spans)
+		for _, row := range block.Rows {
+			for _, cell := range row {
+				spans(cell)
+			}
+		}
+	}
+	return b.String()
+}
+
+// pieces are what FuzzWords builds emails from: nothing in them hides anything.
+// "%" stands for a new word.
+var pieces = []string{
+	"%", "% %", " ", "\n", "\t", "&nbsp;", "<br>", "&gt; ", "&gt;", "--", "-- <br>",
+	"<p>", "</p>", "<div>", "</div>", "<center>", "</center>", "<blockquote>", "</blockquote>",
+	"<pre>", "</pre>", "<b>", "</b>", "<i>", "</i>", "<span>", "</span>", "<h2>", "</h2>",
+	"<ul>", "</ul>", "<ol>", "</ol>", "<li>", "</li>", "<menu>", "</menu>", "<hr>",
+	`<a href="https://a.example">`, "</a>", "On % wrote:", "From: %<br>Sent: %<br>Subject: %",
+	"<div id=appendonsend></div>", `<div class="gmail_signature">`, `<div class="gmail_quote">`,
+	"<table>", "<table border=1>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "<th>", "<caption>",
+	"<table border=1><tr><th>%</th><th>%</th></tr><tr><td>%", "</td><td>%</td></tr></table>",
+}
+
+func FuzzWords(f *testing.F) {
+	at := func(want ...string) []byte {
+		var out []byte
+		for _, w := range want {
+			out = append(out, byte(slices.Index(pieces, w)))
+		}
+		return out
+	}
+	f.Add(at("<p>", "&gt; ", "%", "<br>", "%", "</p>"))
+	f.Add(at("<pre>", "&gt; ", "\t", "%", "\n", "%", "\n", "&gt; ", "%", "</pre>"))
+	f.Add(at("<table border=1><tr><th>%</th><th>%</th></tr><tr><td>%", "<br>", "<br>", "%", "</td><td>%</td></tr></table>"))
+	f.Fuzz(func(t *testing.T, choice []byte) {
+		if len(choice) > 200 {
+			return
+		}
+		var html strings.Builder
+		words := 0
+		for _, c := range choice {
+			for i, part := range strings.Split(pieces[int(c)%len(pieces)], "%") {
+				if i > 0 {
+					words++
+					fmt.Fprintf(&html, "w%dx", words)
+				}
+				html.WriteString(part)
+			}
+		}
+		d, err := fromHTML(Email{HTML: []byte(html.String())})
+		if err != nil {
+			return
+		}
+		list, links := d.finish()
+		sound(t, list, links)
+		shown := allText(list)
+		for i := 1; i <= words; i++ {
+			if !strings.Contains(shown, fmt.Sprintf("w%dx", i)) {
+				t.Errorf("word %d of %q is lost:\n%s", i, html.String(), shown)
+			}
 		}
 	})
 }

@@ -68,6 +68,7 @@ func fromPlain(raw []byte, subject string) document {
 		}})
 	}
 	d.pieces = recognise(d.pieces, subject)
+	d.forwarded = forwardSubject.MatchString(subject)
 	return d
 }
 

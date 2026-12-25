@@ -3,11 +3,9 @@
 package convert
 
 import (
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"golang.org/x/net/html"
 
@@ -17,13 +15,10 @@ import (
 )
 
 const (
-	maxQuote    = 8
-	maxDepth    = 6 // of lists
-	maxPictures = 200
-	maxRows     = 200
-	maxColumns  = 20
-	maxCellText = 500
-	maxLinkText = 4000
+	maxQuote = 8
+	maxDepth = 6 // of lists
+	// tinyEm of the usual 16 px is under a pixel.
+	tinyEm = 0.06
 	// white is what an email is written on unless it says otherwise.
 	white    = 0xffffff
 	linkBlue = 0x0000ee
@@ -58,13 +53,6 @@ type item struct {
 	begun  bool // its first block is made
 }
 
-type openLink struct {
-	link
-	number int
-	words  strings.Builder
-	ended  bool // its "</a>" was passed
-}
-
 type walker struct {
 	email   Email
 	forward bool
@@ -81,38 +69,6 @@ type walker struct {
 
 	complex map[*html.Node]bool // tables that hold more than lines of text
 	numbers map[*html.Node]int  // of the items of numbered lists
-}
-
-// survey finds in one pass which tables lay out a page rather than hold data.
-func (w *walker) survey(root *html.Node) {
-	w.complex = map[*html.Node]bool{}
-	var visit func(n *html.Node) (complex bool, length int)
-	visit = func(n *html.Node) (complex bool, length int) {
-		if n.Type == html.TextNode {
-			return false, len(strings.TrimSpace(n.Data))
-		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			inner, l := visit(c)
-			complex = complex || inner
-			length += l
-		}
-		if n.Type != html.ElementNode {
-			return complex, length
-		}
-		switch n.Data {
-		case "table":
-			if complex {
-				w.complex[n] = true
-			}
-			return true, length
-		case "td", "th":
-			complex = complex || length > maxCellText
-		case "img", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "hr", "pre":
-			complex = true
-		}
-		return complex, length
-	}
-	visit(root)
 }
 
 func (w *walker) children(n *html.Node, s state) error {
@@ -193,20 +149,17 @@ func (w *walker) begin(s state) {
 	}
 }
 
-// hear collects the words of a link, to judge it by.
-func (l *openLink) hear(s string) {
-	if l.words.Len() > maxLinkText {
-		l.judge(l.words.String())
-		l.words.Reset()
-	}
-	l.words.WriteString(s)
-}
-
 func (w *walker) flush() {
+	// A cell is one piece of text, whatever wants to end it: taking the spans
+	// here would lose them.
+	if w.cell {
+		w.para.newline(1)
+		return
+	}
 	spans := w.para.take()
 	block, of := w.block, w.of
 	w.block, w.of, w.begun = piece{}, nil, false
-	if len(spans) == 0 || w.cell {
+	if len(spans) == 0 {
 		return
 	}
 	if of != nil {
@@ -296,8 +249,12 @@ func (w *walker) enter(n *html.Node, s state) (state, declarations, bool, error)
 	if size := val(fontSize); size != "" {
 		v, unit, ok := length(size)
 		switch {
-		case ok && (unit == "em" || unit == "%" || unit == "ex"):
-			s.noSize = s.noSize || v <= 0
+		case ok && (unit == "em" || unit == "ex"):
+			s.noSize = s.noSize || v <= tinyEm
+		case ok && unit == "%":
+			s.noSize = s.noSize || v <= tinyEm*100
+		case ok && unit == "rem":
+			s.noSize = v <= tinyEm
 		case ok:
 			s.noSize = noSize(size)
 		case size != "inherit":
@@ -534,233 +491,4 @@ func hasWords(n *html.Node) bool {
 		}
 	}
 	return false
-}
-
-func (w *walker) anchor(n *html.Node, s state) error {
-	l, ok := makeLink(attr(n, "href"))
-	if !ok {
-		s.link = nil
-		return w.children(n, s)
-	}
-	open := &openLink{link: l, number: w.doc.links.reserve(l.URL)}
-	if open.number == 0 {
-		return w.children(n, s)
-	}
-	s.link = open
-	if err := w.children(n, s); err != nil {
-		return err
-	}
-	open.judge(open.words.String())
-	w.doc.links.set(open.number, open.Link)
-	return nil
-}
-
-func (w *walker) picture(n *html.Node, d declarations, s state) {
-	alt := text.Line(attr(n, "alt"))
-	if r := []rune(alt); len(r) > 500 {
-		alt = string(r[:500]) + "…"
-	}
-	if w.cell || s.invisible {
-		if w.cell && alt != "" {
-			w.write(alt, s)
-		}
-		return
-	}
-	size := func(p property, name string) int {
-		v, unit, ok := length(d[p].value)
-		if !ok {
-			v, unit, ok = length(strings.ToLower(strings.TrimSpace(attr(n, name))))
-		}
-		if !ok || unit != "" && unit != "px" {
-			return 0
-		}
-		if v <= 3 {
-			return -1
-		}
-		return int(min(v, 100_000))
-	}
-	p := provider.Picture{Alt: alt, Width: size(width, "width"), Height: size(height, "height")}
-	if p.Width < 0 || p.Height < 0 {
-		return // too small to be seen: it only counts who looks
-	}
-	src := strings.TrimSpace(attr(n, "src"))
-	if strings.HasPrefix(src, "//") {
-		src = "https:" + src
-	}
-	if id, ok := cutPrefixFold(src, "cid:"); ok {
-		if decoded, err := url.PathUnescape(id); err == nil {
-			id = decoded
-		}
-		p.Part = w.email.Pictures[id]
-	} else if l, ok := makeLink(src); ok && !l.mail {
-		p.URL = l.URL
-	}
-	if p.Part == "" && p.URL == "" && p.Alt == "" {
-		return
-	}
-	if s.link != nil {
-		p.Link = s.link.number
-		s.link.hear(" " + alt + " ")
-	}
-	if w.pictures++; w.pictures > maxPictures {
-		if alt != "" {
-			w.write(alt, s)
-		}
-		return
-	}
-	w.flush()
-	w.doc.pieces = append(w.doc.pieces, piece{
-		Block:     provider.Block{Kind: provider.PictureBlock, Quote: w.quoteOf(s), Picture: &p},
-		signature: s.signature,
-	})
-}
-
-func cutPrefixFold(s, prefix string) (string, bool) {
-	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
-		return s[len(prefix):], true
-	}
-	return s, false
-}
-
-// rowsOf are a table's own rows.
-func rowsOf(table *html.Node) (rows []*html.Node, headed bool) {
-	var add func(n *html.Node, head bool)
-	add = func(n *html.Node, head bool) {
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			switch {
-			case c.Type != html.ElementNode:
-			case c.Data == "tr":
-				rows = append(rows, c)
-				headed = headed || head && len(rows) == 1
-			case c.Data == "thead" || c.Data == "tbody" || c.Data == "tfoot":
-				add(c, c.Data == "thead")
-			}
-		}
-	}
-	add(table, false)
-	return rows, headed
-}
-
-func cellsOf(row *html.Node) []*html.Node {
-	var cells []*html.Node
-	for c := row.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type == html.ElementNode && (c.Data == "td" || c.Data == "th") {
-			cells = append(cells, c)
-		}
-	}
-	return cells
-}
-
-// isData tells a table of data from one that only places things on a page.
-func (w *walker) isData(table *html.Node) bool {
-	role := strings.ToLower(attr(table, "role"))
-	if w.complex[table] || role == "presentation" || role == "none" {
-		return false
-	}
-	rows, headed := rowsOf(table)
-	if len(rows) < 2 || len(rows) > maxRows {
-		return false
-	}
-	columns, even := 0, true
-	for i, row := range rows {
-		cells := cellsOf(row)
-		if len(cells) > maxColumns {
-			return false
-		}
-		even = even && (i == 0 || len(cells) == columns)
-		columns = max(columns, len(cells))
-		headed = headed || slices.ContainsFunc(cells, func(c *html.Node) bool { return c.Data == "th" })
-	}
-	border := attr(table, "border")
-	return columns >= 2 && (even || headed || border != "" && border != "0")
-}
-
-func (w *walker) table(n *html.Node, s state) error {
-	var ok bool
-	var err error
-	w.flush()
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type == html.ElementNode && c.Data == "caption" {
-			if err := w.visit(c, s); err != nil {
-				return err
-			}
-		}
-	}
-	w.flush()
-	block := piece{Block: provider.Block{Kind: provider.Table, Quote: w.quoteOf(s)}, signature: s.signature}
-	rows, headed := rowsOf(n)
-	w.cell = true
-	defer func() { w.cell = false }()
-	for i, row := range rows {
-		inRow := s
-		// The row's group and the row itself can hide or colour it.
-		if group := row.Parent; group != n {
-			if inRow, _, ok, err = w.enter(group, inRow); err != nil {
-				return err
-			} else if !ok {
-				continue
-			}
-		}
-		if inRow, _, ok, err = w.enter(row, inRow); err != nil {
-			return err
-		} else if !ok {
-			continue
-		}
-		var cells []provider.Cell
-		filled, header := false, true
-		for _, cell := range cellsOf(row) {
-			w.para = writer{}
-			if err := w.visit(cell, inRow); err != nil {
-				return err
-			}
-			spans := w.para.take()
-			w.block, w.of, w.begun = piece{}, nil, false
-			cells = append(cells, spans)
-			filled = filled || len(spans) > 0
-			header = header && cell.Data == "th"
-		}
-		if !filled {
-			continue
-		}
-		if len(block.Rows) == 0 {
-			block.Header = header || headed && i == 0
-		}
-		block.Rows = append(block.Rows, cells)
-	}
-	if len(block.Rows) > 0 {
-		w.doc.pieces = append(w.doc.pieces, block)
-	}
-	return nil
-}
-
-// quotedByMark quotes the paragraphs that are written with ">" in HTML too.
-func quotedByMark(pieces []piece) []piece {
-	for i := range pieces {
-		p := &pieces[i]
-		if p.Kind != provider.Paragraph || p.Quote > 0 || !strings.HasPrefix(spansText(p.Spans), ">") {
-			continue
-		}
-		all := spansText(p.Spans)
-		var spans []provider.Span
-		rest, depth, whole := p.Spans, maxQuote, true
-		for all != "" && whole {
-			line, after, more := strings.Cut(all, "\n")
-			n, inner := unquote(line)
-			whole = n > 0
-			depth = min(depth, n)
-			_, rest = cutSpans(rest, len(line)-len(inner))
-			keep := len(strings.TrimLeftFunc(inner, unicode.IsControl))
-			if more {
-				keep++
-			}
-			var head []provider.Span
-			head, rest = cutSpans(rest, keep)
-			spans = append(spans, head...)
-			all = after
-		}
-		if whole {
-			p.Spans, p.Quote = spans, depth
-		}
-	}
-	return pieces
 }

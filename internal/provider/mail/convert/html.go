@@ -183,5 +183,6 @@ func fromHTML(e Email) (document, error) {
 	}
 	w.flush()
 	w.doc.pieces = recognise(quotedByMark(w.doc.pieces), e.Subject)
+	w.doc.forwarded = w.forward
 	return w.doc, nil
 }

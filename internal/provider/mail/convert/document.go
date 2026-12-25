@@ -3,6 +3,7 @@
 package convert
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 
@@ -21,6 +22,7 @@ type document struct {
 	pieces     []piece
 	links      linkSet
 	dropped    bool // text was left out because nobody could see it
+	forwarded  bool // the subject says so: nothing is folded
 	unreadable bool
 }
 
@@ -59,7 +61,7 @@ func (d *document) finish() ([]provider.Block, []provider.Link) {
 	if n := len(kept); n > 0 && kept[n-1].Kind == provider.Rule {
 		kept = kept[:n-1]
 	}
-	fold(kept)
+	fold(kept, d.forwarded)
 	var list []provider.Block
 	number := d.links.numbering()
 	for _, p := range kept {
@@ -196,23 +198,23 @@ func (w *writer) take() []provider.Span {
 	return spans
 }
 
-// cutSpans cuts spans at a byte offset in their text. The second half shares
-// the given slice and changes it, so that cutting again and again stays cheap.
+// cutSpans cuts spans at a byte offset in their text. The given spans are not
+// changed.
 func cutSpans(spans []provider.Span, at int) (before, after []provider.Span) {
-	for i := range spans {
-		s := spans[i]
+	for i, s := range spans {
 		if at >= len(s.Text) {
 			at -= len(s.Text)
 			continue
 		}
-		before = spans[:i:i]
+		before = slices.Clone(spans[:i])
 		if at > 0 {
 			head := s
 			head.Text = s.Text[:at]
 			before = append(before, head)
 		}
-		spans[i].Text = s.Text[at:]
-		return before, spans[i:]
+		after = slices.Clone(spans[i:])
+		after[0].Text = s.Text[at:]
+		return before, after
 	}
 	return spans, nil
 }

@@ -3,6 +3,7 @@
 package convert
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,7 +71,7 @@ func (d *declarations) put(p property, v declaration) {
 
 // read adds what "name: value; …" says.
 func (d *declarations) read(s string) {
-	for _, part := range splitOutside(s, ';') {
+	for _, part := range splitOutside(withoutComments(s), ';') {
 		name, value, ok := strings.Cut(part, ":")
 		if !ok {
 			continue
@@ -194,19 +195,48 @@ func (s *sheet) add(css string) error {
 	return nil
 }
 
+// withoutComments takes the comments out. What looks like one inside quotes or
+// an unquoted url() is none.
 func withoutComments(css string) string {
+	if !strings.Contains(css, "/*") {
+		return css
+	}
 	var b strings.Builder
-	for {
-		before, after, found := strings.Cut(css, "/*")
-		b.WriteString(before)
-		if !found {
-			return b.String()
-		}
-		b.WriteByte(' ')
-		if _, css, found = strings.Cut(after, "*/"); !found {
-			return b.String()
+	kept := 0 // up to here css is written
+	quote := byte(0)
+	for i := 0; i < len(css); i++ {
+		switch c := css[i]; {
+		case c == '\\':
+			i++
+		case quote != 0:
+			if c == quote || c == '\n' {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '(' && i >= 3 && strings.EqualFold(css[i-3:i], "url"):
+			rest := strings.TrimLeft(css[i+1:], " \t\r\n")
+			if rest != "" && rest[0] != '"' && rest[0] != '\'' {
+				end := strings.IndexByte(rest, ')')
+				if end < 0 {
+					i = len(css)
+				} else {
+					i = len(css) - len(rest) + end
+				}
+			}
+		case c == '/' && i+1 < len(css) && css[i+1] == '*':
+			b.WriteString(css[kept:i])
+			b.WriteByte(' ')
+			end := strings.Index(css[i+2:], "*/")
+			if end < 0 {
+				return b.String()
+			}
+			i += end + 3
+			kept = i + 1
 		}
 	}
+	b.WriteString(css[kept:])
+	return b.String()
 }
 
 // indexOutside finds the first of some characters outside quotes.
@@ -470,6 +500,9 @@ func parseColour(s string, old bool) (rgb uint32, alpha float64, ok bool) {
 		}
 		return 0, 0, false
 	}
+	if strings.HasPrefix(s, "hsl") {
+		return parseHSL(s)
+	}
 	inside, found := strings.CutPrefix(s, "rgba(")
 	if !found {
 		inside, found = strings.CutPrefix(s, "rgb(")
@@ -501,4 +534,44 @@ func parseColour(s string, old bool) (rgb uint32, alpha float64, ok bool) {
 		}
 	}
 	return rgb, alpha, true
+}
+
+// parseHSL reads "hsl(120, 50%, 25%)" and its other ways of writing.
+func parseHSL(s string) (rgb uint32, alpha float64, ok bool) {
+	inside, found := strings.CutPrefix(s, "hsla(")
+	if !found {
+		inside, found = strings.CutPrefix(s, "hsl(")
+	}
+	inside, closed := strings.CutSuffix(inside, ")")
+	parts := strings.FieldsFunc(inside, func(r rune) bool { return r == ',' || r == ' ' || r == '/' })
+	if !found || !closed || len(parts) != 3 && len(parts) != 4 {
+		return 0, 0, false
+	}
+	var v [4]float64
+	v[3] = 1
+	for i, part := range parts {
+		scale := 1.0
+		if number, turns := strings.CutSuffix(part, "turn"); turns && i == 0 {
+			part, scale = number, 360
+		} else if number, degrees := strings.CutSuffix(part, "deg"); degrees && i == 0 {
+			part = number
+		} else if number, percent := strings.CutSuffix(part, "%"); percent && i > 0 {
+			part, scale = number, 0.01
+		} else if i == 1 || i == 2 {
+			scale = 0.01
+		}
+		n, err := strconv.ParseFloat(part, 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0, 0, false
+		}
+		v[i] = n * scale
+	}
+	hue := math.Mod(math.Mod(v[0], 360)+360, 360) / 30
+	sat, light := min(max(v[1], 0), 1), min(max(v[2], 0), 1)
+	for _, n := range []float64{0, 8, 4} {
+		k := math.Mod(n+hue, 12)
+		c := light - sat*min(light, 1-light)*max(-1, min(k-3, 9-k, 1))
+		rgb = rgb<<8 | uint32(min(max(c, 0), 1)*255+0.5)
+	}
+	return rgb, min(max(v[3], 0), 1), true
 }

@@ -4,6 +4,7 @@ package convert
 
 import (
 	"fmt"
+	"iter"
 	"net/url"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ type link struct {
 	provider.Link
 	mail     bool
 	userName bool
+	others   []string // the sites of a mailto's further recipients
 }
 
 // Browsers drop these from anywhere in an address.
@@ -48,19 +50,17 @@ func makeLink(raw string) (link, bool) {
 	var l link
 	switch strings.ToLower(scheme) {
 	case "mailto":
-		to, _, _ := strings.Cut(rest, "?")
-		if decoded, err := url.PathUnescape(to); err == nil {
-			to = decoded
+		// The recipients are read from the address as it is kept.
+		l.URL = visible(s)
+		_, kept, _ := strings.Cut(l.URL, ":")
+		sites, ok := recipientSites(kept)
+		if !ok {
+			return link{}, false
 		}
-		if at := strings.LastIndexByte(to, '@'); at >= 0 {
-			site, _, _ := strings.Cut(to[at+1:], ",")
-			var ok bool
-			if l.Site, ok = siteName(site); !ok {
-				return link{}, false
-			}
+		if len(sites) > 0 {
+			l.Site, l.others = sites[0], sites[1:]
 		}
 		l.mail = true
-		l.URL = visible(s)
 	case "http", "https":
 		// A browser takes "\" for "/" and any number of slashes for two.
 		query := strings.IndexAny(rest, "?#")
@@ -85,6 +85,42 @@ func makeLink(raw string) (link, bool) {
 		return link{}, false
 	}
 	return l, true
+}
+
+// maxRecipients is far more than a link to write an email has.
+const maxRecipients = 50
+
+// recipientSites are the sites of all that a mailto address writes to: those
+// before the "?", and those it names as to, cc or bcc.
+func recipientSites(rest string) (sites []string, ok bool) {
+	first, query, _ := strings.Cut(rest, "?")
+	lists := []string{first}
+	for field := range strings.SplitSeq(query, "&") {
+		name, value, _ := strings.Cut(field, "=")
+		switch strings.ToLower(name) {
+		case "to", "cc", "bcc":
+			lists = append(lists, value)
+		}
+	}
+	for _, list := range lists {
+		if decoded, err := url.PathUnescape(list); err == nil {
+			list = decoded
+		}
+		for address := range strings.SplitSeq(list, ",") {
+			at := strings.LastIndexByte(address, '@')
+			if at < 0 {
+				continue
+			}
+			site, ok := siteName(strings.Trim(address[at+1:], " >"))
+			if !ok || len(sites) == maxRecipients {
+				return nil, false
+			}
+			if !slices.Contains(sites, site) {
+				sites = append(sites, site)
+			}
+		}
+	}
+	return sites, true
 }
 
 // visible writes characters that can't be seen, or that turn the reading
@@ -138,23 +174,28 @@ func siteName(host string) (string, bool) {
 	return ascii, true
 }
 
-// judge says why a link is suspicious, given the words that lead there.
+// judge says why a link is suspicious, given words that lead there. It can be
+// asked again with further words: what it has found stays.
 func (l *link) judge(words string) {
-	named := ""
-	for _, host := range namedSites(words) {
-		if registrable(host) != registrable(l.Site) {
-			named = host
-			break
+	sites := append([]string{l.Site}, l.others...)
+	if l.Named == "" {
+		for host := range namedSites(words) {
+			named := registrable(host)
+			i := slices.IndexFunc(sites, func(site string) bool { return registrable(site) != named })
+			if i >= 0 {
+				l.Named, l.Site = host, sites[i] // the one it shouldn't go to
+				break
+			}
 		}
 	}
 	switch {
 	case l.userName:
-		l.Suspicious = provider.HasUserName
+		l.Suspicious, l.Named = provider.HasUserName, ""
 	case !l.mail && isNumber(l.Site):
-		l.Suspicious = provider.BareNumber
-	case named != "":
-		l.Suspicious, l.Named = provider.LooksElsewhere, named
-	case mixesAlphabets(l.Site):
+		l.Suspicious, l.Named = provider.BareNumber, ""
+	case l.Named != "":
+		l.Suspicious = provider.LooksElsewhere
+	case slices.ContainsFunc(sites, mixesAlphabets):
 		l.Suspicious = provider.MixedAlphabets
 	}
 }
@@ -162,67 +203,103 @@ func (l *link) judge(words string) {
 // Endings that are countries too, but mostly name files.
 var fileEndings = []string{"md", "mov", "pl", "py", "rs", "sh", "so", "zip"}
 
+// inHostName is whether a character can be part of a site's name as it is
+// written. All others end the name, so that nothing written against it hides it.
+func inHostName(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '-' || isDot(r)
+}
+
+func isDot(r rune) bool { return r == '.' || r == '。' || r == '．' || r == '｡' }
+
 // namedSites finds what looks like web addresses in the words of a link, and
-// returns their sites.
-func namedSites(words string) []string {
-	var out []string
-	// Invisible marks must not keep an address from being recognised.
+// yields their sites.
+func namedSites(words string) iter.Seq[string] {
+	// Invisible characters must not keep an address from being recognised.
 	words = strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
 	}, words)
-	for _, word := range strings.FieldsFunc(words, func(r rune) bool {
-		return unicode.IsSpace(r) || strings.ContainsRune("()<>\"'«»‹›“”‘’,;|", r)
-	}) {
-		word = strings.TrimRight(word, ".:!?]}")
-		word = strings.TrimLeft(word, "[{")
-		lower := strings.ToLower(word)
-		written := false // it says that it is an address
-		if rest, ok := strings.CutPrefix(lower, "https://"); ok {
-			lower, written = rest, true
-		} else if rest, ok := strings.CutPrefix(lower, "http://"); ok {
-			lower, written = rest, true
-		}
-		host, path := lower, ""
-		if i := strings.IndexAny(lower, "/?#\\"); i >= 0 {
-			host, path = lower[:i], lower[i:]
-		}
-		if at := strings.LastIndexByte(host, '@'); at >= 0 {
-			if !written {
-				continue // an email address, not a web address
+	return func(yield func(string) bool) {
+		for word := range strings.FieldsSeq(words) {
+			if !sitesInWord(word, yield) {
+				return
 			}
-			host = host[at+1:]
-		}
-		host = withoutPort(host)
-		written = written || strings.HasPrefix(host, "www.") || len(path) > 1
-		site, ok := siteName(host)
-		if !ok || !strings.Contains(site, ".") {
-			continue
-		}
-		if !written {
-			suffix, icann := publicsuffix.PublicSuffix(site)
-			// ".example" is nobody's, but it reads like an address.
-			if !icann && !strings.HasSuffix(site, ".example") {
-				_, icann = publicsuffix.PublicSuffix(site[strings.LastIndexByte(site, '.')+1:])
-			}
-			if !icann || suffix == site || slices.Contains(fileEndings, suffix) || !isHostName(host) {
-				continue
-			}
-		}
-		out = append(out, site)
-		if len(out) == 20 {
-			break
 		}
 	}
-	return out
 }
 
-func isHostName(s string) bool {
-	return !strings.ContainsFunc(s, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && r != '-' && r != '.' && r != '。' && r != '．'
-	}) && !strings.Contains(s, "..")
+// sitesInWord looks at what stands between two spaces. What follows an address,
+// its path, is not looked into.
+func sitesInWord(word string, yield func(string) bool) bool {
+	scheme := false // "http:" or "https:" was passed
+	for at := 0; at < len(word); {
+		start := strings.IndexFunc(word[at:], inHostName)
+		if start < 0 {
+			return true
+		}
+		start += at
+		end := len(word)
+		if i := strings.IndexFunc(word[start:], func(r rune) bool { return !inHostName(r) }); i >= 0 {
+			end = start + i
+		}
+		at = end
+		run, before, after := word[start:end], word[:start], word[end:]
+		if (strings.EqualFold(run, "http") || strings.EqualFold(run, "https")) && strings.HasPrefix(after, ":") {
+			scheme = true
+			continue
+		}
+		// An email address is not a web address.
+		if strings.HasPrefix(after, "@") || strings.HasSuffix(before, "@") && !scheme {
+			continue
+		}
+		host := strings.TrimFunc(run, func(r rune) bool { return r == '-' || isDot(r) || unicode.IsMark(r) })
+		if !strings.ContainsFunc(host, isDot) {
+			continue
+		}
+		site, ok := siteName(host)
+		if !ok || !strings.Contains(site, ".") || strings.Contains(site, "..") {
+			continue
+		}
+		path := len(after) > 1 && (after[0] == '/' || after[0] == '\\')
+		if !looksLikeAddress(site, scheme, path) {
+			continue
+		}
+		if !yield(site) {
+			return false
+		}
+		// The rest is where on that site, up to the next thing that can't be in
+		// an address.
+		if i := strings.IndexFunc(after, func(r rune) bool { return r > 0x7f || strings.ContainsRune("<>\"',;|()[]", r) }); i >= 0 {
+			at = end + i
+			scheme = false
+		} else {
+			return true
+		}
+	}
+	return true
+}
+
+// looksLikeAddress is whether a dotted name is meant as a site. One written
+// with "http:" is; one with "www." or a path is if it ends like a name; a bare
+// one has to end like a site that there could be.
+func looksLikeAddress(site string, scheme, path bool) bool {
+	if scheme {
+		return true
+	}
+	last := site[strings.LastIndexByte(site, '.')+1:]
+	if strings.HasPrefix(site, "www.") || path {
+		return !isNumber(site) && len(last) > 1 || isNumber(site) && strings.Count(site, ".") == 3
+	}
+	suffix, icann := publicsuffix.PublicSuffix(site)
+	// ".example" is nobody's, but it reads like an address.
+	if !icann && last != "example" {
+		_, icann = publicsuffix.PublicSuffix(last)
+	} else {
+		icann = true
+	}
+	return icann && suffix != site && !slices.Contains(fileEndings, suffix)
 }
 
 // registrable is the part of a host that somebody registered: two hosts with the

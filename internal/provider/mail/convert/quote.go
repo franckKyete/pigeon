@@ -9,6 +9,59 @@ import (
 	"github.com/franckKyete/pigeon/internal/provider"
 )
 
+// quotedByMark quotes the paragraphs that are written with ">" in HTML too: a
+// paragraph of which every line starts with one. Any other stays as it is.
+func quotedByMark(pieces []piece) []piece {
+	for i := range pieces {
+		p := &pieces[i]
+		if p.Kind != provider.Paragraph || p.Quote > 0 {
+			continue
+		}
+		if depth := markDepth(spansText(p.Spans)); depth > 0 {
+			p.Spans, p.Quote = withoutMarks(p.Spans), depth
+		}
+	}
+	return pieces
+}
+
+// markDepth is how deeply every line of a text is quoted: 0 if one isn't.
+func markDepth(text string) int {
+	depth := maxQuote
+	for line := range strings.SplitSeq(text, "\n") {
+		n, _ := unquote(line)
+		if depth = min(depth, n); depth == 0 {
+			break
+		}
+	}
+	return depth
+}
+
+// withoutMarks copies spans without the ">" at the start of each line, wherever
+// the spans are cut.
+func withoutMarks(spans []provider.Span) []provider.Span {
+	var out []provider.Span
+	start, space := true, false // at the start of a line; behind a ">"
+	for _, s := range spans {
+		var kept strings.Builder
+		for _, r := range s.Text {
+			switch {
+			case start && r == '>':
+				space = true
+				continue
+			case start && space && r == ' ':
+				space = false
+				continue
+			}
+			start, space = r == '\n', false
+			kept.WriteRune(r)
+		}
+		if s.Text = kept.String(); s.Text != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // maxAttribution is longer than any line that says who wrote a quote.
 const maxAttribution = 500
 
@@ -32,10 +85,12 @@ func recognise(pieces []piece, subject string) []piece {
 	out := make([]piece, 0, len(pieces))
 	signature, quotedFromHere := false, false
 	for _, p := range pieces {
+		// A signature ends where a quote begins: what is below is an answer.
+		signature = signature && p.Quote == 0
 		if p.Kind != provider.Paragraph {
 			p.signature = p.signature || signature && p.Quote == 0
 			if quotedFromHere {
-				p.Quote++
+				p.Quote = min(p.Quote+1, maxQuote)
 			}
 			out = append(out, p)
 			continue
@@ -61,7 +116,7 @@ func recognise(pieces []piece, subject string) []piece {
 		}
 		p.signature = p.signature || signature && p.Quote == 0
 		if quotedFromHere {
-			p.Quote++
+			p.Quote = min(p.Quote+1, maxQuote)
 			out = append(out, p)
 			continue
 		}
@@ -108,7 +163,10 @@ func isOutlookHeader(text string) bool {
 // fold marks the quoted text at the end: nothing of the sender's own follows it
 // except a signature. An answer below a quote, a forwarded email and an email
 // that is only a quote stay as they are.
-func fold(pieces []piece) {
+func fold(pieces []piece, forward bool) {
+	if forward {
+		return
+	}
 	for _, p := range pieces {
 		if p.Quote == 0 && len(p.Spans) > 0 && forwardedLine.MatchString(spansText(p.Spans)) {
 			return
