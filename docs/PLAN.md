@@ -2,7 +2,7 @@
 
 Pigeon is a small mail daemon for Linux desktops with a quick panel. This is the build-ready spec for its email version, milestones M0 to M5. The rules for each area are in [`spec/`](spec/), hard-to-reverse choices are in [`adr/`](adr/), and the words used are in the [glossary](../GLOSSARY.md).
 
-**Status:** planned in full. M1 is being built.
+**Status:** planned in full. M1 is built and is being tried with real accounts ([#45](https://github.com/franckKyete/pigeon/issues/45)).
 
 ## Why
 
