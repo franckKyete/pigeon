@@ -4,6 +4,7 @@ package tray
 
 import (
 	"bytes"
+	"sync"
 	"testing"
 )
 
@@ -24,4 +25,12 @@ func TestEveryIconIsDifferent(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestIconsAtOnce(t *testing.T) {
+	var all sync.WaitGroup
+	for n := range 8 {
+		all.Go(func() { Icon(State{Number: n + 1}) })
+	}
+	all.Wait()
 }

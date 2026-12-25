@@ -140,7 +140,12 @@ var numbers = sync.OnceValue(func() font.Face {
 	return face
 })
 
+// writing guards the font, which keeps parts of its work for the next time.
+var writing sync.Mutex
+
 func write(img draw.Image, c color.Color, text string, middle float32) {
+	writing.Lock()
+	defer writing.Unlock()
 	d := font.Drawer{Dst: img, Src: image.NewUniform(c), Face: numbers()}
 	d.Dot = fixed.Point26_6{X: fixed.Int26_6(middle*64) - d.MeasureString(text)/2, Y: fixed.I(60)}
 	d.DrawString(text)
