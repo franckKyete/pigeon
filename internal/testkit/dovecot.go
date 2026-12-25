@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"text/template"
@@ -152,30 +153,58 @@ func StartDovecot(t testing.TB, o DovecotOptions) *Dovecot {
 			t.Fatal(err)
 		}
 	}
-	plain, encrypted := FreePort(t), FreePort(t)
-	d := &Dovecot{TLS: local(encrypted), Plain: local(plain), dir: dir}
-	var config bytes.Buffer
-	err = dovecotConfig.Execute(&config, map[string]any{
-		"Dir": dir, "User": me.Username, "Group": group.Name, "Password": cmp.Or(o.Password, Password),
-		"NoTLS": o.NoTLS, "Gmail": o.Gmail, "Hide": o.Hide, "Certificate": o.Certificate, "PlainPort": plain, "TLSPort": encrypted,
-	})
-	if err != nil {
+	// A port that was free a moment ago can be taken by the time Dovecot binds it,
+	// because tests run side by side. Dovecot then ends, and gets other ports.
+	for attempt := 1; ; attempt++ {
+		plain, encrypted := freePort(t), freePort(t)
+		d := &Dovecot{TLS: local(encrypted), Plain: local(plain), dir: dir}
+		var config bytes.Buffer
+		err := dovecotConfig.Execute(&config, map[string]any{
+			"Dir": dir, "User": me.Username, "Group": group.Name, "Password": cmp.Or(o.Password, Password),
+			"NoTLS": o.NoTLS, "Gmail": o.Gmail, "Hide": o.Hide, "Certificate": o.Certificate, "PlainPort": plain, "TLSPort": encrypted,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		said, ok := d.run(t, config.Bytes())
+		if ok {
+			return d
+		}
+		if attempt == 3 {
+			t.Fatalf("Dovecot ended before it answered: %s", said)
+		}
+		t.Logf("Dovecot ended before it answered, trying other ports: %s", said)
+	}
+}
+
+// run starts the server and waits until it answers. If it ends before that, run
+// returns what it said.
+func (d *Dovecot) run(t testing.TB, config []byte) (said string, ok bool) {
+	t.Helper()
+	file := filepath.Join(d.dir, "dovecot.conf")
+	if err := os.WriteFile(file, config, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(dir, "dovecot.conf")
-	if err := os.WriteFile(file, config.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	var errors syncBuffer
 	cmd := exec.Command("dovecot", "-F", "-c", file)
+	cmd.Stdout, cmd.Stderr = &errors, &errors
+	cmd.WaitDelay = time.Second // its children may hold the output open
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting Dovecot: %v", err)
 	}
+	var ended atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cmd.Wait()
+		ended.Store(true)
+	}()
 	t.Cleanup(func() {
 		cmd.Process.Signal(syscall.SIGTERM)
-		cmd.Wait()
+		<-done
 		if t.Failed() {
 			// Its log has a line for everything, so only problems are shown.
-			log, _ := os.ReadFile(filepath.Join(dir, "log"))
+			log, _ := os.ReadFile(filepath.Join(d.dir, "log"))
 			for line := range strings.Lines(string(log)) {
 				if !strings.Contains(line, ": Info: ") {
 					t.Logf("log of Dovecot: %s", line)
@@ -183,8 +212,13 @@ func StartDovecot(t testing.TB, o DovecotOptions) *Dovecot {
 			}
 		}
 	})
-	Eventually(t, "Dovecot answers", func() bool { return answers(d.Plain) })
-	return d
+	Eventually(t, "Dovecot answers", func() bool { return ended.Load() || answers(d.Plain) })
+	// Another program may answer on the port that Dovecot failed to take.
+	time.Sleep(20 * time.Millisecond)
+	if ended.Load() {
+		return errors.String(), false
+	}
+	return "", true
 }
 
 // SignInTries is how many clients have tried to sign in, with any result.
@@ -192,6 +226,9 @@ func (d *Dovecot) SignInTries() int {
 	log, _ := os.ReadFile(filepath.Join(d.dir, "log"))
 	return bytes.Count(log, []byte("method="))
 }
+
+// freePort is where a test makes Dovecot try a taken port.
+var freePort = FreePort
 
 func answers(address string) bool {
 	c, err := net.DialTimeout("tcp", address, time.Second)
