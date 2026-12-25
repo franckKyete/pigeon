@@ -88,6 +88,7 @@ func (s Service) changes(t *testing.T, user string, box *testkit.Mailbox) {
 	}
 
 	// Nothing has changed, so nothing is stored.
+	s.run(t, c, user, "the position is up to date", func() bool { return true })
 	before := string(c.position)
 	s.run(t, c, user, "one more round", func() bool { return true })
 	if string(c.position) != before {
