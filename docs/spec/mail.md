@@ -11,7 +11,7 @@
 - **Silent failures:** a full check every 2 minutes. A reply that takes longer than 15 seconds closes the connection and starts a reconnect. A list of many messages may take 5 minutes, as long as the server never falls silent for 15 seconds.
 - **Live mail:** the inbox only, one live connection per account. Other folders update during the regular check and when opened.
 - **No repeats:** an email is announced once, even if it gets a new number on the server. It is recognised by its `Message-ID` together with its sender and date, because some programs repeat a `Message-ID`, and a stranger could copy one to hide an email.
-- **While offline:** after 1 minute the panel shows "Offline since …" for that account and the tray icon dims. Being offline sends no notification. A refused sign-in does ([accounts](accounts.md)).
+- **While offline:** after 1 minute the panel shows "Offline since …" for that account and the tray icon dims. Being offline sends no notification. A refused sign-in does ([accounts](accounts.md)). After the first sync, an account counts as connected once a check is complete, so catching up for more than a minute also shows as offline.
 - **Gmail's second connection** follows the same rules. Mail still arrives when only that one is down. It opens after the first one, which matters more if Gmail allows only one. A refused sign-in on either of them stops the account, so that it doesn't get locked.
 
 ### Notes for the build

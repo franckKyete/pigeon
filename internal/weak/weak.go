@@ -13,6 +13,7 @@ const (
 	Again       Protection = "a lost connection is opened again"
 	Live        Protection = "the server reports new mail at once"
 	WakeUp      Protection = "connections are renewed after sleep"
+	CatchUp     Protection = "popups wait until all accounts are back"
 	Together    Protection = "mail and position are stored together"
 	KnownBefore Protection = "an email is recognised when it comes back"
 )

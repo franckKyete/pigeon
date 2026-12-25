@@ -59,7 +59,7 @@ One small program sits between pigeon and any server. On command it goes silent 
 
 After every fault the same four things must hold:
 
-1. No mail is missing or announced twice.
+1. No mail is missing or announced twice, except after a crash in the moment between a popup and its note.
 2. No email was sent twice, unless the user pressed "Send again".
 3. The list matches the server.
 4. Nothing was deleted for good, except pigeon's own outdated draft copies.

@@ -136,7 +136,11 @@ func (y *syncer) store(ctx context.Context, last bool) error {
 		return &storeError{err}
 	}
 	crashstep.At(crashstep.BatchStored)
-	y.sink.Status(provider.Online, nil) // also during a long first sync
+	if b.Initial {
+		// The first sync can take long. Later ones only count once they are
+		// complete, so that nobody believes old news after a sleep.
+		y.sink.Status(provider.Online, nil)
+	}
 	y.pos, y.told = next, true
 	y.index.settled()
 	return nil

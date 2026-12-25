@@ -10,6 +10,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/paths"
+	"github.com/franckKyete/pigeon/internal/popup"
 	"github.com/franckKyete/pigeon/internal/prefs"
 	"github.com/franckKyete/pigeon/internal/provider"
 	"github.com/franckKyete/pigeon/internal/provider/gmail"
@@ -29,6 +30,8 @@ type Daemon struct {
 	started time.Time
 	data    data
 	prefs   *preferences
+
+	desktop popup.Desktop
 
 	badgeChanged signal.Signal
 }
@@ -90,12 +93,19 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 	d.prefs.opened(ctx, o.store)
 	logs.Go(func() { wake.Watch(ctx, o.engine.Wake) })
 	logs.Go(func() { d.followBadge(ctx, o) })
+	logs.Go(func() { d.desktop.Run(ctx) })
 	marking := make(chan struct{})
 	logs.Go(func() {
 		defer close(marking)
 		o.marks.Run(ctx)
 	})
 	defer func() { <-marking }()
+	announcing := make(chan struct{})
+	logs.Go(func() {
+		defer close(announcing)
+		d.announce(ctx, o)
+	})
+	defer func() { <-announcing }()
 	o.engine.Run(ctx)
 }
 

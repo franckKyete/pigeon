@@ -27,6 +27,7 @@ type Faults struct {
 	cuts    int
 	all     map[*link]bool
 	counter int
+	last    time.Time // when anything was said
 }
 
 // link is one connection through Faults. A dead one passes nothing on, but
@@ -99,6 +100,7 @@ func (f *Faults) pass(k *link, from, to net.Conn) {
 	for {
 		n, err := from.Read(b)
 		f.mu.Lock()
+		f.last = time.Now()
 		delay, dead := f.delay, k.dead
 		if f.drip != 0 {
 			k.drip = f.drip
@@ -152,6 +154,13 @@ func (f *Faults) end(k *link) {
 	}
 }
 
+// Idle says whether nothing was said for a while.
+func (f *Faults) Idle(d time.Duration) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return time.Since(f.last) > d
+}
+
 // Silence stops all traffic without closing anything. New connections get no
 // answer either.
 func (f *Faults) Silence() {
@@ -164,11 +173,14 @@ func (f *Faults) Silence() {
 }
 
 // Drip lets the server's answers through one byte at a time, with a pause before
-// each. Connections that have begun to drip go on after Heal.
+// each. Connections that are open now go on like this after Heal.
 func (f *Faults) Drip(pause time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.drip = pause
+	for k := range f.all {
+		k.drip = pause
+	}
 }
 
 // Heal ends all troubles for new connections. Silent ones stay dead, like after

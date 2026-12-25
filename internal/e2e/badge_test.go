@@ -188,7 +188,6 @@ func TestNumberAfterCrash(t *testing.T) {
 		}
 		online := c.Switch("SSL_CERT_FILE", "/nowhere") // so that no server is trusted
 		c.Start()
-		ready(t, c)
 		want := fmt.Sprint(i + 2)
 		testkit.Eventually(t, want+" are new", func() bool { return badge(t, c) == want })
 		online()

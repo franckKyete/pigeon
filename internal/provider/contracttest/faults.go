@@ -101,7 +101,7 @@ func (s Service) live(t *testing.T, user string, f func(*testing.T, live) bool) 
 		faults.Cut()
 	}()
 	testkit.Eventually(t, "the first sync is done", func() bool { _, rounds := c.count(); return rounds > 2 })
-	time.Sleep(50 * time.Millisecond) // until it waits for mail
+	testkit.Eventually(t, "it waits for mail", func() bool { return faults.Idle(100 * time.Millisecond) })
 	return f(t, live{c, account, box, faults}) && noneTwice(t, c)
 }
 

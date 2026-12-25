@@ -17,6 +17,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/provider"
 	"github.com/franckKyete/pigeon/internal/signal"
+	"github.com/franckKyete/pigeon/internal/weak"
 )
 
 // startAgain is how long to wait after an account couldn't be started, such as
@@ -35,11 +36,42 @@ type Engine struct {
 	woken  signal.Signal
 	mu     sync.Mutex
 	states map[accounts.ID]State
+	since  time.Time                   // when pigeon started or the computer woke up
 	late   map[accounts.ID]*time.Timer // until an account has been offline for long
+	listed bool                        // all accounts have been started once
+	// behind are the accounts that haven't caught up since then. While the value
+	// is true, even their old connection hasn't been dropped yet.
+	behind map[accounts.ID]bool
 }
 
 // Wake makes every account connect again at once.
-func (e *Engine) Wake() { e.woken.Send() }
+func (e *Engine) Wake() {
+	e.mu.Lock()
+	e.since = clock.Now()
+	for id, s := range e.states {
+		if !s.NeedsYou() {
+			e.behind[id] = s.Status != provider.Offline
+		}
+	}
+	e.mu.Unlock()
+	e.lookLater()
+	e.woken.Send()
+}
+
+// lookLater makes those who watch look again once the time to catch up is over.
+func (e *Engine) lookLater() { time.AfterFunc(clock.Real(catchUp+time.Second), e.Changed.Send) }
+
+// catchUp is how long popups wait for all accounts after pigeon started or the
+// computer slept.
+const catchUp = 20 * time.Second
+
+// CatchingUp says that some account isn't back yet after pigeon started or the
+// computer slept, so what is known of its mail may be old.
+func (e *Engine) CatchingUp() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return clock.Now().Sub(e.since) < catchUp && (!e.listed || len(e.behind) > 0) && !weak.Without(weak.CatchUp)
+}
 
 // patience is how long an account may be without a connection before anyone is
 // told.
@@ -58,10 +90,15 @@ func (s State) Offline() bool {
 	return s.Status == provider.Offline && clock.Now().Sub(s.Since) >= patience
 }
 
+// NeedsYou says that the account has stopped until the user changes it.
+func (s State) NeedsYou() bool {
+	return s.Status == provider.SignInRefused || s.Status == provider.Unsafe
+}
+
 // New returns an engine that hasn't started. maxAge is how long mail outside the
 // inbox is kept.
 func New(m *accounts.Manager, c *cache.Cache, maxAge func() time.Duration) *Engine {
-	return &Engine{accounts: m, cache: c, maxAge: maxAge, states: map[accounts.ID]State{}, late: map[accounts.ID]*time.Timer{}}
+	return &Engine{accounts: m, cache: c, maxAge: maxAge, states: map[accounts.ID]State{}, late: map[accounts.ID]*time.Timer{}, since: clock.Now(), behind: map[accounts.ID]bool{}}
 }
 
 // States returns the state of every account that runs.
@@ -87,6 +124,7 @@ func (r running) stop() {
 func (e *Engine) Run(ctx context.Context) {
 	changed, stop := signal.Listen(&e.accounts.Changed)
 	defer stop()
+	e.lookLater()
 	all := map[accounts.ID]running{}
 	defer func() {
 		for _, r := range all {
@@ -131,6 +169,7 @@ func (e *Engine) follow(ctx context.Context, all map[accounts.ID]running) error 
 			delete(all, id)
 			e.mu.Lock()
 			delete(e.states, id)
+			delete(e.behind, id)
 			if t := e.late[id]; t != nil {
 				t.Stop()
 				delete(e.late, id)
@@ -139,6 +178,9 @@ func (e *Engine) follow(ctx context.Context, all map[accounts.ID]running) error 
 			e.Changed.Send()
 		}
 	}
+	e.mu.Lock()
+	e.listed = true
+	e.mu.Unlock()
 	// An account can be removed while its mail is being stored, so look at what
 	// is there, not at what was running.
 	cached, err := e.cache.Accounts(ctx)
@@ -211,6 +253,16 @@ func (e *Engine) set(id accounts.ID, status provider.Status, err error) {
 		now.Since = clock.Now()
 	}
 	e.states[id] = now
+	if !e.listed {
+		e.behind[id] = false
+	}
+	if old, is := e.behind[id]; is {
+		if status == provider.Offline {
+			e.behind[id] = false
+		} else if !old || now.NeedsYou() {
+			delete(e.behind, id)
+		}
+	}
 	if !had || old.Status != status {
 		if t := e.late[id]; t != nil {
 			t.Stop()

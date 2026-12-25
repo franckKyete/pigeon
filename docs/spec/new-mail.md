@@ -118,7 +118,13 @@ It gives the exact number, the tooltip and a class for each state. It never cont
 - Use normal urgency and the category `email.arrived`. Critical notifications should never expire.
 - **Escape sender and subject** when the service supports markup, and strip control characters. They are written by strangers.
 - `fyne.io/systray` can't set an attention status or overlay ([panel](panel.md)), so draw every state into the icon. It also gets the colours of half-transparent points wrong, so use none, and dim with darker colours.
-- After sleep, sync first and then show one popup, so mail handled elsewhere isn't announced.
+- After sleep, and when pigeon starts, wait up to 20 seconds until every account is connected again, then show one popup, so mail handled elsewhere isn't announced.
+- Note for each mark whether a popup has shown it. Mail that came while no notification service ran is then announced once there is one.
+- Texts longer than 100 characters are cut.
+- A popup's number belongs to the service that gave it. After a restart of the service all popups are forgotten.
+- Until the service has said whether it reads HTML, assume that it does.
+- If the service is slow to answer, wait for that answer. Asking again would show the popup twice.
+- After a crash between showing a popup and noting it, the same mail is announced again. That is better than never.
 - Changes made elsewhere may take up to 2 minutes to show, the interval of the full check ([mail](mail.md)).
 
 ## Snooze
