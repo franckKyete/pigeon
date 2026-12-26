@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -243,6 +244,36 @@ func TestFetchLimits(t *testing.T) {
 		}
 		if took := time.Since(before); took > 3*time.Second {
 			t.Error(path, took)
+		}
+	}
+}
+
+type address string
+
+func (a address) Network() string { return "ip+net" }
+func (a address) String() string  { return string(a) }
+
+// The computer's own networks are refused, although their addresses are public.
+func TestPublicRefusesOwnNetworks(t *testing.T) {
+	was := interfaceAddrs
+	t.Cleanup(func() { interfaceAddrs = was })
+	interfaceAddrs = func() ([]net.Addr, error) {
+		return []net.Addr{address("93.184.216.5/24"), address("2600:1:2:3::5/128"), address("2600:9::1/48"),
+			address("1.2.3.4/0")}, nil
+	}
+	for a, public := range map[string]bool{
+		"93.184.216.34":          false,
+		"93.184.217.34":          true,
+		"2600:1:2:3::5":          false,
+		"2600:1:2:3:aaaa::1":     false, // another computer at home
+		"2600:1:2:4::1":          true,
+		"2600:9:0:ffff::1":       false, // a wider network stays as wide
+		"8.8.8.8":                true,  // a tunnel claims nothing
+		"::ffff:93.184.216.34":   false,
+		"64:ff9b::93.184.216.34": false,
+	} {
+		if Public(netip.MustParseAddr(a)) != public {
+			t.Errorf("%s: public %v", a, !public)
 		}
 	}
 }

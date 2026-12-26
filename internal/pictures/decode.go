@@ -24,6 +24,10 @@ const (
 	maxWidth, maxHeight = 1600, 4000
 	// tracking is the size up to which a picture only counts who looks.
 	tracking = 3
+	// maxScans is how often a JPEG may go over its points. Real ones do it about
+	// ten times. Each time costs seconds for a large picture, and a few bytes to
+	// ask for.
+	maxScans = 100
 )
 
 var (
@@ -89,6 +93,11 @@ func remake(data []byte) (out remade, err error) {
 	f, ok := formatOf(data)
 	if !ok {
 		return out, errFormat
+	}
+	// Every scan starts with these two bytes, and inside a scan's own data they
+	// can't stand. Counting them all can't be led past a scan the decoder reads.
+	if f.starts == jpegFormat.starts && bytes.Count(data, []byte("\xff\xda")) > maxScans {
+		return out, errTooLarge
 	}
 	c, err := f.config(data)
 	switch {

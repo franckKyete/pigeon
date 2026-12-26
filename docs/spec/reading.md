@@ -147,8 +147,8 @@ The button appears if the email offers a way to unsubscribe, and never in Spam, 
 - **The signature check** needs the original email and a DNS lookup, so do it only when the button is pressed.
 - **Stored text** carries the converter's version. After a change, a text is fetched again when it is opened ([running](running.md)).
 - **Opening the browser** goes through the one way of starting programs ([running](running.md)), which runs `xdg-open`. From M5 on, when pigeon is a service, it gets a fixed description such as "pigeon: open link", so the address stays out of the system log. Pass it as one argument, never through a shell.
-- **Pictures** are asked for with `message.show_pictures` ([socket](socket.md)). Each is saved as a JPEG or PNG of at most 1600 x 4000 points, turned as its Exif data says. They stay while a conversation with their message is watched.
-- **"Private and local"** is everything that isn't an ordinary address on the internet, and also every network that this computer is on, because with IPv6 the computers at home have public addresses. A proxy from the environment isn't used, as the address couldn't be checked through it.
+- **Pictures** are asked for with `message.show_pictures` ([socket](socket.md)). Each is saved as a JPEG or PNG of at most 1600 x 4000 points, turned as its Exif data says. A JPEG with more than 100 scans is refused, as each scan of a large one takes seconds. They stay while a conversation with their message is watched.
+- **"Private and local"** is everything that isn't an ordinary address on the internet, and also every network that this computer is on, because with IPv6 the computers at home have public addresses; around each of its own global IPv6 addresses, at least the /64 counts. A proxy from the environment isn't used, as the address couldn't be checked through it.
 
 ## Long conversations
 

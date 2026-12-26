@@ -32,24 +32,6 @@ func opens(l provider.Link) bool {
 	return found && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https"))
 }
 
-// shownAddress is a link's address as the user sees it, and as it is opened. A
-// name that mixes alphabets is written in its technical form.
-func shownAddress(l provider.Link) string {
-	if l.Suspicious != provider.MixedAlphabets || !opens(l) {
-		return l.URL
-	}
-	scheme, rest, _ := strings.Cut(l.URL, "://")
-	authority, after := rest, ""
-	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
-		authority, after = rest[:i], rest[i:]
-	}
-	port := ""
-	if i := strings.LastIndexByte(authority, ':'); i >= 0 && strings.Trim(authority[i+1:], "0123456789") == "" {
-		port = authority[i:]
-	}
-	return scheme + "://" + l.Site + port + after
-}
-
 // maxSite is how much of a site's name a warning holds: its end, which says
 // whose it is.
 const maxSite = 80

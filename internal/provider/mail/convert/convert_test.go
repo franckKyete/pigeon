@@ -380,6 +380,26 @@ func TestSuspicious(t *testing.T) {
 	}
 }
 
+// A name that mixes alphabets is never written as it looks, also when something
+// else about the link is said first. What stands around it stays.
+func TestMixedAlphabetsInTheAddress(t *testing.T) {
+	const apple = "xn--pple-43d.example"
+	for _, c := range []struct{ href, words, want string }{
+		{"https://аpple.example/a?b#c", "here", "https://" + apple + "/a?b#c"},
+		{"https://аpple.example", "paypal.com", "https://" + apple},
+		{"HTTPS://bo:pw@аpple.example:8443/p@q", "here", "HTTPS://bo:pw@" + apple + ":8443/p@q"},
+		{`https:\\x@%D0%B0pple.example?q=аpple`, "here", "https://x@" + apple + "?q=аpple"},
+		{"mailto:bo@аpple.example?cc=al%40%D0%B0pple.example%2Cjo@shop.example", "here",
+			"mailto:bo@" + apple + "?cc=al%40" + apple + "%2Cjo@shop.example"},
+		{"https://пример.example/", "here", "https://пример.example/"},
+	} {
+		l, ok := makeLink(c.href)
+		if l.judge(c.words); !ok || l.URL != c.want {
+			t.Errorf("%s: %q, want %q", c.href, l.URL, c.want)
+		}
+	}
+}
+
 func TestLinkWordsOnSeveralLines(t *testing.T) {
 	for _, words := range []string{"www.shop.example<br>Open", "<div>www.shop.example</div><div>Open</div>", "www.sho<b>p.exam</b>ple", `www.sho<span style="display:none">x</span>p.example`} {
 		b := fromString(`<a href="https://evil.example">` + words + `</a>`)

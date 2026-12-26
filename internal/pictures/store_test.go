@@ -90,3 +90,26 @@ func TestStoreInMemoryOnly(t *testing.T) {
 		t.Error("an earlier run's picture is still there")
 	}
 }
+
+// A picture that waited for others to be decoded isn't decoded for nobody.
+func TestSaveAfterClosingDecodesNothing(t *testing.T) {
+	s := newStore(t)
+	view := s.View()
+	view.Show([]int64{1})
+	held, err := s.Of(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.decoding.Lock()
+	saved := make(chan error)
+	go func() {
+		// Decoding this would say that it isn't a picture.
+		_, err := held.Save(1, []byte("junk"))
+		saved <- err
+	}()
+	view.Close()
+	s.decoding.Unlock()
+	if err := <-saved; !errors.Is(err, ErrClosed) {
+		t.Fatal(err)
+	}
+}

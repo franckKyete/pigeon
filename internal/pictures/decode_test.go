@@ -118,3 +118,47 @@ func TestRemakeRefuses(t *testing.T) {
 		}
 	}
 }
+
+// rescanned is a progressive grey JPEG that goes over its points again and again:
+// each scan takes a few bytes to send and every point of the picture to decode.
+func rescanned(size, scans int) []byte {
+	part := func(marker byte, data ...byte) []byte {
+		return append([]byte{0xff, marker, byte((len(data) + 2) >> 8), byte(len(data) + 2)}, data...)
+	}
+	// A table with the one code "0", for a symbol.
+	table := func(class, symbol byte) []byte {
+		return part(0xc4, append(append([]byte{class, 1}, make([]byte, 15)...), symbol)...)
+	}
+	blocks := (size + 7) / 8 * ((size + 7) / 8)
+	b := []byte{0xff, 0xd8}
+	b = append(b, part(0xdb, append([]byte{0}, bytes.Repeat([]byte{1}, 64)...)...)...)
+	b = append(b, part(0xc2, 8, byte(size>>8), byte(size), byte(size>>8), byte(size), 1, 1, 0x11, 0)...)
+	b = append(b, table(0x00, 0)...)
+	b = append(b, table(0x10, 0xe0)...) // no more in the next 16384 blocks or more
+	b = append(b, part(0xda, 1, 1, 0, 0, 0, 0)...)
+	b = append(b, make([]byte, (blocks+7)/8)...)
+	for range scans - 1 {
+		b = append(b, part(0xda, 1, 1, 0, 1, 63, 0x10)...)
+		b = append(b, make([]byte, 2*(blocks/16384+1))...)
+	}
+	return append(b, 0xff, 0xd9)
+}
+
+func TestRemakeRefusesEndlessScans(t *testing.T) {
+	if _, err := remake(rescanned(64, maxScans)); err != nil {
+		t.Fatal("as many as are allowed:", err)
+	}
+	if _, err := remake(rescanned(64, maxScans+1)); !errors.Is(err, errTooLarge) {
+		t.Fatal("one more:", err)
+	}
+}
+
+// The worst that still is decoded takes seconds, not minutes.
+func BenchmarkRemakeWorstScans(b *testing.B) {
+	data := rescanned(5000, maxScans)
+	for b.Loop() {
+		if _, err := remake(data); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

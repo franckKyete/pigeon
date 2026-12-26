@@ -143,6 +143,11 @@ func (h *Held) Saved(number int) (Picture, bool) {
 func (h *Held) Save(number int, data []byte) (Picture, error) {
 	s := h.store
 	s.decoding.Lock()
+	// The conversation may have been closed while others were decoded.
+	if h.ctx.Err() != nil {
+		s.decoding.Unlock()
+		return Picture{}, ErrClosed
+	}
 	made, err := remake(data)
 	s.decoding.Unlock()
 	if err != nil {

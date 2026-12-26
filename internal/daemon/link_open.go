@@ -36,7 +36,7 @@ func (d *Daemon) linkOpenRequest() server.Request {
 		if !opens(l) {
 			return nil, &protocol.Error{Kind: protocol.NotSupported, Text: "Pigeon can't write emails yet, so it doesn't open email links"}
 		}
-		address := shownAddress(l)
+		address := l.URL
 		if l.Suspicious != provider.NotSuspicious && !weak.Without(weak.AskFirst) {
 			if err := server.Confirm(ctx, linkWarning(l)+"\n\n"+address, "Open anyway"); err != nil {
 				return nil, err

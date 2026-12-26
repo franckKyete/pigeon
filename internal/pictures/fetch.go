@@ -205,17 +205,28 @@ func Public(a netip.Addr) bool {
 	return !ownNetwork(a)
 }
 
+// interfaceAddrs is replaced in tests.
+var interfaceAddrs = net.InterfaceAddrs
+
 // ownNetwork says whether an address is on a network that this computer is on.
-// With IPv6 the other computers at home have public addresses.
+// With IPv6 the other computers at home have public addresses, and this computer
+// may know only its own one of them, so the /64 around it counts too.
 func ownNetwork(a netip.Addr) bool {
-	all, err := net.InterfaceAddrs()
+	all, err := interfaceAddrs()
 	if err != nil {
 		return true
 	}
 	for _, one := range all {
 		p, err := netip.ParsePrefix(one.String())
+		if err != nil {
+			continue
+		}
+		bits := p.Bits()
+		if global.Contains(p.Addr()) && (bits < 8 || bits > 64) {
+			bits = 64
+		}
 		// A tunnel can claim everything, which says nothing about what is near.
-		if err == nil && p.Bits() >= 8 && p.Masked().Contains(a) {
+		if near, _ := p.Addr().Prefix(bits); bits >= 8 && near.Contains(a) {
 			return true
 		}
 	}
