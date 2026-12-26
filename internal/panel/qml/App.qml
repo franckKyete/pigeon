@@ -36,6 +36,40 @@ FocusScope {
 
     signal opening
 
+    // Where the user is, which pigeond keeps to come back there after a crash.
+    readonly property string here: JSON.stringify({
+        "folder": place.folder === "inbox" ? "" : place.folder,
+        "account": place.account,
+        "name": place.folder === "inbox" ? "" : place.name,
+        "filter": filter,
+        "conversation": thread.last || thread.wanted
+    })
+    // How many places were said, and the last.
+    property int places: 0
+    property string said
+    onHereChanged: Qt.callLater(sayPlace)
+
+    function sayPlace() {
+        if (!open || here === said || !session.ready)
+            return;
+        said = here;
+        panel.moved(serial, ++places, JSON.parse(here));
+    }
+
+    // Goes where pigeond wants an opening panel to be: to a popup's
+    // conversation, or to where it was when it crashed.
+    function restore(at) {
+        filter = at.filter ?? "";
+        if (at.folder)
+            show(at.folder, at.account ?? "", at.name ?? "");
+        else
+            show("inbox", "", "Inbox");
+        if (at.conversation) {
+            card.inbox.follow(at.conversation);
+            read(at.conversation);
+        }
+    }
+
     function show(folder, account, name) {
         fold();
         place = {
@@ -131,7 +165,7 @@ FocusScope {
     }
 
     // pigeond wants it open or closed.
-    function asked(wanted, number) {
+    function asked(wanted, number, at) {
         if (number === serial) {
             // Told again, such as after a lost connection: what was said may
             // not have arrived.
@@ -146,8 +180,11 @@ FocusScope {
         if (wanted) {
             card.now = clock();
             startOver();
+            said = here;
             open = true;
             unreported = true;
+            if (at)
+                restore(at);
             opening();
         } else {
             open = false;
@@ -165,13 +202,22 @@ FocusScope {
         id: panel
 
         session: session
-        onAsked: (wanted, number) => app.asked(wanted, number)
+        onAsked: (wanted, number, at) => app.asked(wanted, number, at)
     }
 
     ListWatch {
         id: list
 
         session: session
+    }
+
+    StateWatch {
+        id: state
+
+        session: session
+        // The mail is gone from view, so nothing stays open beside it.
+        onCardChanged: if (card)
+            app.fold()
     }
 
     AccountsWatch {
@@ -245,6 +291,10 @@ FocusScope {
         onEarlierWanted: list.loadEarlier()
         accounts: accounts.rows
         problem: list.problem
+        keys: state.keys
+        full: state.card
+        line: state.line
+        onPressed: request => state.press(request)
         listed: list.loaded
         reading: thread.wanted !== ""
         conversation.rows: thread.messages

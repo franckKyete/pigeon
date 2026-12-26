@@ -14,9 +14,9 @@ import (
 )
 
 type listedRow struct {
-	Account, Subject, Order string
-	Unread                  bool
-	Senders                 []struct {
+	ID, Account, Subject, Order string
+	Unread                      bool
+	Senders                     []struct {
 		Name string
 		Own  bool
 	}

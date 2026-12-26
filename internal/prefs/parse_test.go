@@ -21,11 +21,15 @@ func TestExampleHasTheDefaults(t *testing.T) {
 	if empty, _ := Parse(nil); !reflect.DeepEqual(empty, Default()) {
 		t.Errorf("an empty file gives %+v", empty)
 	}
-	if want := (Prefs{MaxAge: 90 * 24 * time.Hour, MaxSize: 500_000_000}); !reflect.DeepEqual(p, want) || p.Terminal != nil || p.Command != nil {
+	// keys_test.go holds the keys against the panel's.
+	if want := (Prefs{MaxAge: 90 * 24 * time.Hour, MaxSize: 500_000_000, Keys: p.Keys}); !reflect.DeepEqual(p, want) || p.Terminal != nil || p.Command != nil {
 		t.Errorf("the defaults are %+v, the spec says %+v", p, want)
 	}
 	for _, s := range settings {
-		if _, key, _ := strings.Cut(s.name, "."); strings.Count(text, "\n"+key+" = ") != 1 {
+		dot := strings.LastIndex(s.name, ".")
+		_, section, _ := strings.Cut(text, "\n["+s.name[:dot]+"]\n")
+		section, _, _ = strings.Cut(section, "\n[")
+		if strings.Count("\n"+section, "\n"+s.name[dot+1:]+" = ") != 1 {
 			t.Errorf("%s isn't in the example once:\n%s", s.name, text)
 		}
 	}

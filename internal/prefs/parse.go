@@ -51,6 +51,9 @@ func (p *Prefs) read(text []byte) []Mistake {
 	}
 	r := reader{prefs: p, lines: linesOfNames(text)}
 	r.section("", file)
+	if len(r.mistakes) == 0 {
+		r.keysTwice(file)
+	}
 	slices.SortFunc(r.mistakes, func(a, b Mistake) int {
 		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Text, b.Text))
 	})

@@ -26,6 +26,9 @@ const (
 	object  = "/org/freedesktop/Notifications"
 	busName = "org.freedesktop.DBus"
 
+	// openAction is the name that the standard gives to a click on a popup.
+	openAction = "default"
+
 	// answerTime is how long the service may take for an answer.
 	answerTime = 5 * time.Second
 	// busAgain is how often pigeon looks for a desktop's bus while there is none.
@@ -69,6 +72,7 @@ type Desktop struct {
 type Popup struct {
 	desktop *Desktop
 	stays   bool
+	opened  func() // "Open" was pressed, or nil if there is no such button
 
 	id     uint32        // 0 while it isn't on screen
 	shown  dbus.Sequence // when the service said so
@@ -78,6 +82,14 @@ type Popup struct {
 
 // New prepares a popup. One that stays is there until the user dismisses it.
 func (d *Desktop) New(stays bool) *Popup { return &Popup{desktop: d, stays: stays} }
+
+// OnOpen gives the popup the button "Open", which also is what a click on the
+// popup does. f is called for it, and must not wait. Call this before Show.
+func (p *Popup) OnOpen(f func()) {
+	p.desktop.mu.Lock()
+	defer p.desktop.mu.Unlock()
+	p.opened = f
+}
 
 // Run connects, and follows what happens to the popups, until ctx ends.
 func (d *Desktop) Run(ctx context.Context) {
@@ -104,6 +116,7 @@ func (d *Desktop) follow(ctx context.Context) {
 	bus.Signal(signals)
 	for _, match := range [][]dbus.MatchOption{
 		{dbus.WithMatchInterface(service), dbus.WithMatchMember("NotificationClosed")},
+		{dbus.WithMatchInterface(service), dbus.WithMatchMember("ActionInvoked")},
 		{dbus.WithMatchSender(busName), dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, service)},
 	} {
 		if err := bus.AddMatchSignalContext(ctx, match...); err != nil {
@@ -140,6 +153,13 @@ func (d *Desktop) follow(ctx context.Context) {
 			if len(s.Body) > 0 {
 				if id, ok := s.Body[0].(uint32); ok {
 					d.gone(s.Sender, id, s.Sequence)
+				}
+			}
+		case service + ".ActionInvoked":
+			if len(s.Body) == 2 {
+				id, ok := s.Body[0].(uint32)
+				if key, _ := s.Body[1].(string); ok && key == openAction {
+					d.invoked(s.Sender, id)
 				}
 			}
 		case busName + ".NameOwnerChanged":
@@ -223,6 +243,19 @@ func (d *Desktop) gone(sender string, id uint32, at dbus.Sequence) {
 	}
 }
 
+// invoked passes on a press of "Open". Other programs' popups have numbers too.
+func (d *Desktop) invoked(sender string, id uint32) {
+	d.mu.Lock()
+	var f func()
+	if p := d.open[id]; p != nil && sender == d.owner {
+		f = p.opened
+	}
+	d.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
 // OnScreen says whether the popup is there.
 func (p *Popup) OnScreen() bool {
 	p.desktop.mu.Lock()
@@ -241,6 +274,10 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 		return ErrSlow // asking again would show it twice
 	}
 	content := title + "\n" + text
+	actions := []string{}
+	if p.opened != nil {
+		actions = []string{openAction, "Open"}
+	}
 	late := p.late
 	p.late = ""
 	d.mu.Unlock()
@@ -266,7 +303,7 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 		numbered, ctx = done, context.WithoutCancel(ctx)
 	}
 	call := bus.Object(owner, object).GoWithContext(ctx, service+".Notify", 0, make(chan *dbus.Call, 1),
-		"Pigeon", id, "mail-unread", title, text, []string{}, map[string]dbus.Variant{
+		"Pigeon", id, "mail-unread", title, text, actions, map[string]dbus.Variant{
 			"urgency":  dbus.MakeVariant(byte(1)),
 			"category": dbus.MakeVariant(category),
 		}, expires)
