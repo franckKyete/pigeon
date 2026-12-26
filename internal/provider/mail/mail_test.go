@@ -358,7 +358,7 @@ func TestUpgradeReadsNoFurther(t *testing.T) {
 }
 
 // indexOf returns an index that knows messages.
-func indexOf(all ...provider.Stored) *index { return newIndex(all) }
+func indexOf(all ...provider.Stored) *index { return newIndex(all, nil) }
 
 func storedAs(id, key string, uid int, thread uint64, references ...string) provider.Stored {
 	at := spot{"INBOX", 1, imap.UID(uid)}

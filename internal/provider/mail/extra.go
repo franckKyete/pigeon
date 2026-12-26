@@ -184,6 +184,17 @@ var words = &mime.WordDecoder{CharsetReader: charset.Reader}
 // so it is run once more if an old connection turns out to be dead. f should be
 // short, such as one message or one page, as others wait for their turn.
 func (a *Account) use(ctx context.Context, f func(*session) error) error {
+	return a.onExtra(ctx, true, f)
+}
+
+// useBetween is like use, but a context that ends doesn't end the connection:
+// f finishes, and nothing is started after it. That is for short steps of
+// something longer, which the user can leave at any time.
+func (a *Account) useBetween(ctx context.Context, f func(*session) error) error {
+	return a.onExtra(ctx, false, f)
+}
+
+func (a *Account) onExtra(ctx context.Context, cut bool, f func(*session) error) error {
 	e := a.extra
 	select {
 	case e.turn <- struct{}{}:
@@ -204,7 +215,13 @@ func (a *Account) use(ctx context.Context, f func(*session) error) error {
 		if err != nil {
 			return unavailable(err)
 		}
-		stop := context.AfterFunc(ctx, func() { s.conn.Close() })
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		stop := func() bool { return true }
+		if cut {
+			stop = context.AfterFunc(ctx, func() { s.conn.Close() })
+		}
 		err = f(s)
 		if !stop() {
 			e.close()

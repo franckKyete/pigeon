@@ -24,6 +24,7 @@ function action(event) {
     const letter = event.modifiers & Qt.ShiftModifier ? event.text.toUpperCase() : event.text;
     return {
         "q": "back",
+        "c": "folders",
         "j": "down",
         "k": "up",
         "J": "nextConversation",

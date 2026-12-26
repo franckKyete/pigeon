@@ -16,6 +16,7 @@ QtObject {
     property var data: ({
             "panel": [],
             "list": [],
+            "folders": [],
             "accounts": []
         })
     // A watch that answers with an error, and its words.
@@ -101,7 +102,9 @@ QtObject {
             });
             return;
         }
-        const rows = data[name];
+        // A folder other than the inbox has rows of its own.
+        const all = name === "list" && request.folder !== "inbox" ? data["list " + request.folder] ?? [] : data[name];
+        const rows = all.slice(request.skip ?? 0);
         const cut = request.limit !== undefined && rows.length > request.limit;
         say({
             "watch": request.id,

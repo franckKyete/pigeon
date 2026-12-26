@@ -29,6 +29,7 @@ function action(event) {
     const letter = event.modifiers & Qt.ShiftModifier ? event.text.toUpperCase() : event.text;
     return {
         "q": "close",
+        "c": "folders",
         "j": "next",
         "k": "previous",
         "x": "fullClient",

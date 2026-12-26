@@ -67,6 +67,16 @@
 - The list uses what is already synced.
 - Opening a conversation shows that at once, then fetches missing older messages: Inbox, Sent and archive first, then other folders in the background.
 
+### Notes for the build
+
+- **A folder** is read over the extra connection, 50 messages at a time and newest first, as far as the list is scrolled. Once opened, the regular check keeps it up with what arrives afterwards. Only Inbox and Sent are fetched in advance.
+- **Older messages** are found by searching each folder for the `Message-ID`s of the conversation in `Message-ID`, `References` and `In-Reply-To`, on Gmail too, so no Gmail command is needed. Where the archive holds all mail, only it and Sent are searched. The inbox is complete and isn't searched. A Gmail thread member that no header ties to the others isn't found. What was searched for isn't searched for again for two minutes.
+- **Older than the age limit:** what was asked for stays until pigeon starts again, as texts do.
+- **Trash, Spam and Drafts** never join conversations: a new message there goes to the one it answers, so spam can't tie two together. What is only there doesn't count for a conversation's time, state or senders. A message that is moved out of them counts like any other.
+- **Read state:** a message in the inbox is read once its inbox copy is. Other copies are looked at less often.
+- IDs that aren't plain ASCII aren't searched for, because they would have to be sent as literals, which the read-only guard refuses. At most 100 are searched for: those of the conversation's own messages first, the latest first, then the closest ones they follow.
+- **If the second connection fails** while the account stays online, opened views try again, after 5 seconds at first and then up to once a minute.
+
 ### When messages regroup
 
 - If the conversation is open, nothing moves until you leave it.

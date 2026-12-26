@@ -97,7 +97,7 @@ func TestCrashWhileStoringText(t *testing.T) {
 			d.Stop()
 			// The second text, so that one is stored already.
 			crashing := c.LaunchCrashing(step, "1")
-			ready(t, c)
+			ready(t, c) // an answer alone can come before the data is open
 			// The command may not live to see the end of this.
 			c.PigeonWithInput(testkit.Password+"\n", m.arguments("crash")...)
 			if code := crashing.Wait(); code != -1 {

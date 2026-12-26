@@ -322,6 +322,34 @@ func (e *Engine) set(id accounts.ID, status provider.Status, err error) {
 	}
 }
 
+// OpenFolder fetches a page of a folder and stores it. It returns where the next
+// page starts, or "" after the last one.
+func (e *Engine) OpenFolder(ctx context.Context, id accounts.ID, f provider.FolderID, page provider.Cursor) (provider.Cursor, error) {
+	open := e.running(id)
+	if open == nil {
+		return "", provider.ErrOffline
+	}
+	got, err := open.OpenFolder(ctx, f, page)
+	return got.Next, err
+}
+
+// Complete fetches the older messages of a conversation and stores them.
+func (e *Engine) Complete(ctx context.Context, id accounts.ID, c provider.ConversationKey) error {
+	open := e.running(id)
+	if open == nil {
+		return provider.ErrOffline
+	}
+	_, err := open.Complete(ctx, c)
+	return err
+}
+
+// running returns an account that syncs, or nil.
+func (e *Engine) running(id accounts.ID) provider.Account {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.open[id]
+}
+
 // sink is where a provider hands over an account's mail.
 type sink struct {
 	engine  *Engine
