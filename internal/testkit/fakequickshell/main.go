@@ -12,8 +12,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/franckKyete/pigeon/internal/protocol"
 )
@@ -54,6 +56,103 @@ func main() {
 		note("error %v", err)
 		os.Exit(1)
 	}
+}
+
+// useLinks opens the first conversation as the panel does, asks about the links
+// of its newest message, opens the first one and loads the pictures, saying yes
+// to every question. It notes what it was told, and whether the pictures are
+// there, also once the conversation is closed.
+func useLinks(asking *protocol.Client) error {
+	dial := func() (*protocol.Client, error) {
+		return protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+	}
+	listing, err := dial()
+	if err != nil {
+		return err
+	}
+	defer listing.Close()
+	var list []protocol.ListRow
+	if _, err := listing.Look("list", protocol.ListFields{Folder: "inbox", Limit: 10}, &list); err != nil || len(list) == 0 {
+		return err
+	}
+	watching, err := dial()
+	if err != nil {
+		return err
+	}
+	defer watching.Close()
+	var rows []protocol.MessageRow
+	if _, err := watching.Look("conversation", protocol.ConversationFields{Conversation: list[0].ID}, &rows); err != nil {
+		return err
+	}
+	message := rows[len(rows)-1].ID
+	var text protocol.Text
+	if err := asking.Ask("message.text", protocol.TextFields{Message: message}, &text); err != nil {
+		return err
+	}
+	for _, w := range text.Warnings {
+		note("warning %q %v", w.Text, w.Links)
+	}
+	yes := func(q protocol.Confirm) bool {
+		note("question %q %s", q.Text, q.Yes)
+		return true
+	}
+	for link := 1; link <= 2; link++ {
+		fields := protocol.LinkFields{Message: message, Link: link}
+		var address protocol.LinkAddress
+		if err := asking.Ask("link.address", fields, &address); err != nil {
+			return err
+		}
+		note("address %s opens=%v", address.Address, address.Opens)
+		if err := asking.AskUser("link.open", fields, nil, yes); err != nil {
+			note("refused %v", err)
+		}
+	}
+	var paths []string
+	for _, from := range []string{protocol.PictureInEmail, protocol.PictureOnWeb} {
+		var loaded protocol.Pictures
+		if err := asking.AskUser("message.show_pictures", protocol.PicturesFields{Message: message, From: from}, &loaded, yes); err != nil {
+			return err
+		}
+		for _, p := range loaded.Pictures {
+			// A large one is asked for by its number, as a click does.
+			if p.State == protocol.PictureLarge {
+				note("picture %s %d large", from, p.Picture)
+				var one protocol.Pictures
+				if err := asking.Ask("message.show_pictures", protocol.PicturesFields{Message: message, From: from, Picture: p.Picture}, &one); err != nil {
+					return err
+				}
+				p = one.Pictures[0]
+			}
+			_, err := os.Stat(p.Path)
+			note("picture %s %d %dx%d state=%s there=%v", from, p.Picture, p.Width, p.Height, p.State, err == nil)
+			if p.Path != "" {
+				paths = append(paths, p.Path)
+			}
+		}
+	}
+	watching.Close()
+	for range 500 {
+		left := 0
+		for _, path := range paths {
+			if _, err := os.Stat(path); err == nil {
+				left++
+			}
+		}
+		if left == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); err == nil {
+			note("left %s", path)
+		}
+	}
+	var loaded protocol.Pictures
+	err = asking.Ask("message.show_pictures", protocol.PicturesFields{Message: message, From: protocol.PictureInEmail}, &loaded)
+	note("closed: %v", err)
+	note("used")
+	return nil
 }
 
 // readFirst opens the first conversation of the inbox as the panel does, and
@@ -233,6 +332,31 @@ func handOver(asking *protocol.Client) error {
 	return nil
 }
 
+// followState notes the rows of the watch "state" but the keys, each time they
+// are different.
+func followState() {
+	last := ""
+	for ; ; time.Sleep(100 * time.Millisecond) {
+		c, err := protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+		if err != nil {
+			return
+		}
+		var rows []map[string]any
+		_, err = c.Look("state", nil, &rows)
+		c.Close()
+		if err != nil {
+			note("state error %v", err)
+			return
+		}
+		rows = slices.DeleteFunc(rows, func(row map[string]any) bool { return row["id"] == "keys" })
+		now, err := json.Marshal(rows)
+		if err == nil && string(now) != last {
+			last = string(now)
+			note("state %s", last)
+		}
+	}
+}
+
 func run() error {
 	// SIGUSR2 is the user pressing "x".
 	hand := make(chan os.Signal, 1)
@@ -250,6 +374,9 @@ func run() error {
 		return err
 	}
 	note("access %s", watching.Daemon.Access)
+	if read("mode", "") == "state" {
+		go followState()
+	}
 	rows := make(chan protocol.PanelRow)
 	ended := make(chan error)
 	go func() {
@@ -269,6 +396,13 @@ func run() error {
 			return err
 		case last = <-rows:
 			note("row open=%v", last.Open)
+			if last.At != nil {
+				at, err := json.Marshal(last.At)
+				if err != nil {
+					return err
+				}
+				note("at %s", at)
+			}
 			if last.Open {
 				if err := asking.Ask("panel.opened", protocol.PanelSerial{Serial: last.Serial}, nil); err != nil {
 					return err
@@ -276,6 +410,22 @@ func run() error {
 				note("opened")
 				if read("mode", "") == "search" {
 					if err := search(); err != nil {
+						return err
+					}
+				}
+				// "place" holds where the user goes then.
+				if place := read("place", ""); place != "" {
+					said := protocol.PanelPlace{Serial: last.Serial, Number: 1}
+					if err := json.Unmarshal([]byte(place), &said.Place); err != nil {
+						return err
+					}
+					if err := asking.Ask("panel.place", said, nil); err != nil {
+						return err
+					}
+					note("placed")
+				}
+				if read("mode", "") == "links" {
+					if err := useLinks(asking); err != nil {
 						return err
 					}
 				}

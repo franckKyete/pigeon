@@ -87,12 +87,12 @@ ShellRoot {
 		}
 		conn.Write([]byte(`{"hello":0,"version":"test","access":"panel"}` + "\n"))
 		var watched []string
-		for range 6 {
+		for range 7 {
 			name, _ := read()["watch"].(string)
 			watched = append(watched, name)
 		}
 		slices.Sort(watched)
-		if !slices.Equal(watched, []string{"accounts", "conversation", "folders", "list", "panel", "search"}) {
+		if !slices.Equal(watched, []string{"accounts", "conversation", "folders", "list", "panel", "search", "state"}) {
 			t.Fatalf("connection %d watches %v", connection+1, watched)
 		}
 		conn.Close()

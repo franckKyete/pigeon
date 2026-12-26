@@ -113,7 +113,7 @@ Rectangle {
             return move(entries.length, -1);
         case "open":
             return choose(current);
-        case "close":
+        case "back":
         case "folders":
             return closed();
         }

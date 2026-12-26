@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -173,5 +174,28 @@ func TestPanelOnScreen(t *testing.T) {
 	time.Sleep(time.Second)
 	open()
 	screen.Click(1280+600, 400)
+	closed()
+
+	t.Log("killed with an email open, the panel comes back at it; killed again, it stays closed")
+	open()
+	screen.Key("Return")
+	testkit.Eventually(t, "the card is 976 wide", left(1280-10-976))
+	time.Sleep(500 * time.Millisecond) // for pigeond to hear where it is
+	kill := func() {
+		t.Helper()
+		was := pid()
+		if err := syscall.Kill(was, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		testkit.Eventually(t, "another panel runs", func() bool { now := pid(); return now != 0 && now != was })
+	}
+	kill()
+	testkit.Eventually(t, "it is open on the email again", left(1280-10-976))
+	// It has the keyboard.
+	screen.Key("Escape")
+	testkit.Eventually(t, "only the list is left", func() bool { return screen.Where(plain).Min.X >= 1280-10-388-2 })
+	kill()
+	testkit.Eventually(t, "the tooltip says it", func() bool { return contains(bar.Tooltip(), "stays closed") })
+	time.Sleep(2 * time.Second)
 	closed()
 }

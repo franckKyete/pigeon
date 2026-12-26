@@ -24,24 +24,44 @@ func (d *Daemon) messageTextRequest() server.Request {
 		if err != nil {
 			return nil, err
 		}
-		gone := &protocol.Error{Kind: protocol.NotFound, Text: "This message is gone"}
-		number, ok := numberOf("m", f.Message)
-		if !ok {
-			return nil, gone
-		}
-		account, id, err := open.cache.MessageAt(ctx, number)
-		if errors.Is(err, cache.ErrNoMessage) {
-			return nil, gone
-		}
+		m, err := messageText(ctx, open, f.Message)
 		if err != nil {
 			return nil, err
 		}
-		body, err := open.engine.Text(ctx, accounts.ID(account), id)
-		if err != nil {
-			return nil, textError(ctx, err)
-		}
-		return textPart(body, f.Part)
+		return textPart(m.body, f.Part)
 	})
+}
+
+var errNoMessage = &protocol.Error{Kind: protocol.NotFound, Text: "This message is gone"}
+
+// message is a message that a client named, with its text.
+type message struct {
+	number  int64
+	account accounts.ID
+	id      provider.MessageID
+	body    provider.Body
+}
+
+// messageText reads the text of a message, which is fetched now if it isn't
+// stored.
+func messageText(ctx context.Context, open *opened, name string) (m message, err error) {
+	number, ok := numberOf("m", name)
+	if !ok {
+		return m, errNoMessage
+	}
+	account, id, err := open.cache.MessageAt(ctx, number)
+	if errors.Is(err, cache.ErrNoMessage) {
+		return m, errNoMessage
+	}
+	if err != nil {
+		return m, err
+	}
+	m = message{number: number, account: accounts.ID(account), id: id}
+	m.body, err = open.engine.Text(ctx, m.account, id)
+	if err != nil {
+		return m, textError(ctx, err)
+	}
+	return m, nil
 }
 
 func textError(ctx context.Context, err error) error {
@@ -83,10 +103,25 @@ func textPart(body provider.Body, part int) (protocol.Text, error) {
 			t.Quoted++
 		}
 	}
-	if part < len(parts) {
-		for _, b := range parts[part] {
-			t.Blocks = append(t.Blocks, wireBlock(b))
+	for _, p := range picturesOf(list) {
+		if pictureSource(p) == protocol.PictureOnWeb {
+			t.Web++
 		}
+	}
+	if part < len(parts) {
+		pictures := 0
+		for _, before := range parts[:part] {
+			pictures += len(picturesOf(before))
+		}
+		for _, b := range parts[part] {
+			w := wireBlock(b)
+			if b.Picture != nil {
+				pictures++
+				w.Picture, w.Source = pictures, pictureSource(b.Picture)
+			}
+			t.Blocks = append(t.Blocks, w)
+		}
+		t.Warnings = warnings(t.Blocks, body.Links)
 	}
 	return t, nil
 }
@@ -111,6 +146,7 @@ func wireBlock(b provider.Block) protocol.Block {
 	}
 	if b.Picture != nil {
 		w.Alt, w.Link = b.Picture.Alt, b.Picture.Link
+		w.Width, w.Height = b.Picture.Width, b.Picture.Height
 	}
 	return w
 }

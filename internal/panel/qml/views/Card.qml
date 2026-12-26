@@ -4,8 +4,7 @@
 
 import QtQuick
 import "Theme.js" as Theme
-import "ListKeys.js" as ListKeys
-import "ConversationKeys.js" as ConversationKeys
+import "Keys.js" as Bindings
 
 FocusScope {
     id: card
@@ -42,10 +41,21 @@ FocusScope {
     // The conversations found, newest first.
     property var found: []
     // They are what the query finds, and not of one before it.
-    property bool answered: false
+    property bool foundAnswered: false
     property string searchProblem
     // The list that is shown.
     readonly property var listing: searching ? results : inbox
+
+    // The keys that pigeond says are in use, or null.
+    property var keys: null
+    // The row "card" and the row "line" of the watch "state", or null.
+    property var full: null
+    property var line: null
+    // The keys are shown over the list.
+    property bool helping: false
+    property alias help: help
+
+    signal pressed(string request)
 
     signal closeRequested
     signal moreWanted
@@ -56,7 +66,15 @@ FocusScope {
     signal folderRequested(string folder, string account, string name)
     signal accountRequested(string account)
 
+    function showKeys(on) {
+        choosing = false;
+        helping = on;
+        if (on)
+            help.reset();
+    }
+
     function choose(on) {
+        helping = false;
         choosing = on;
         if (on) {
             endSearch();
@@ -68,15 +86,23 @@ FocusScope {
     signal fullClientRequested
     // Pigeon's own short message at the bottom, or "".
     property string hint
+    // What has to be answered first: {text, yes}, or null.
+    property var question: null
+
+    signal answered(bool yes)
+    signal openLinkRequested(var link)
+    signal copyLinkRequested(var link)
 
     function reset() {
         choosing = false;
+        helping = false;
         inbox.reset();
         endSearch();
     }
 
     function startSearch() {
         choosing = false;
+        helping = false;
         if (reading)
             backRequested();
         searching = true;
@@ -102,26 +128,43 @@ FocusScope {
     implicitHeight: 624
 
     Keys.onPressed: event => {
+        // While a question is open, the keys only answer it.
+        if (question) {
+            event.accepted = true;
+            if (event.isAutoRepeat)
+                return;
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                card.answered(true);
+            else if (event.key === Qt.Key_Escape || event.text === "q")
+                card.answered(false);
+            return;
+        }
         // Letters never act while a text field has the keyboard.
         if (field.typing)
             return;
-        // The folders are a list, also beside an open conversation.
-        const action = (reading && !choosing ? ConversationKeys : ListKeys).action(event);
+        // The folders and the keys are lists, also beside an open conversation.
+        // The keys shown are still those of the view below.
+        const view = reading && !choosing ? "email" : "list";
+        const action = Bindings.action(view, event, card.keys);
         if (!action)
             return;
         event.accepted = true;
-        if (action === "fullClient" && event.isAutoRepeat)
+        if (["fullClient", "openLink", "copyLink"].includes(action) && event.isAutoRepeat)
             return;
-        if (choosing)
+        if (card.full) {
+            // There is nothing to do but to leave.
+            if (action === "back")
+                card.closeRequested();
+        } else if (helping)
+            help.act(action);
+        else if (action === "help")
+            card.showKeys(true);
+        else if (choosing)
             menu.act(action);
         else if (action === "folders")
             card.choose(true);
-        else if (action === "close" && card.searching)
-            card.endSearch();
-        else if (action === "close")
-            card.closeRequested();
         else if (action === "back")
-            card.backRequested();
+            reading ? card.backRequested() : card.searching ? card.endSearch() : card.closeRequested();
         else if (action === "nextConversation")
             card.step(1);
         else if (action === "previousConversation")
@@ -130,6 +173,10 @@ FocusScope {
             card.startSearch();
         else if (action === "fullClient")
             card.fullClientRequested();
+        else if (action === "openLink")
+            card.openLinkRequested(conversation.pointed);
+        else if (action === "copyLink")
+            card.copyLinkRequested(conversation.pointed);
         else if (reading)
             conversation.act(action);
         else if (action === "nextResult" || action === "previousResult") {
@@ -167,11 +214,23 @@ FocusScope {
         onCloseClicked: card.endSearch()
     }
 
+    ProblemLine {
+        id: problemLine
+
+        anchors {
+            top: header.bottom
+            left: header.left
+            right: parent.right
+        }
+        row: card.line
+        onPressed: request => card.pressed(request)
+    }
+
     Item {
         id: noteLine
 
         anchors {
-            top: header.bottom
+            top: problemLine.bottom
             left: header.left
             right: parent.right
         }
@@ -271,15 +330,14 @@ FocusScope {
     Notice {
         anchors.fill: results
         visible: card.searching && title !== ""
-        title: card.searchProblem || (field.text.trim() === "" ? "Type to search" : card.answered && !card.found.length ? "No results" : "")
+        title: card.searchProblem || (field.text.trim() === "" ? "Type to search" : card.foundAnswered && !card.found.length ? "No results" : "")
         text: !card.searchProblem && field.text.trim() === "" ? "Words, or from: to: subject: before: after: is:unread" : ""
     }
 
     Notice {
         anchors.fill: inbox
         visible: !card.searching && title !== ""
-        title: card.problem || (!card.listed || card.rows.length || card.note ? "" : card.folder !== "inbox" ? "Nothing in this folder" : card.accounts.length ? "No mail in the inbox" : "No account yet")
-        text: !card.problem && !card.accounts.length ? "Add one in a terminal: pigeon account add" : ""
+        title: card.problem || (!card.listed || card.rows.length || card.note ? "" : card.folder !== "inbox" ? "Nothing in this folder" : card.accounts.length ? "No mail in the inbox" : "")
     }
 
     Hint {
@@ -317,6 +375,35 @@ FocusScope {
             card.accountRequested(account);
         }
         onClosed: card.choosing = false
+    }
+
+    KeyHelp {
+        id: help
+
+        visible: card.helping
+        anchors {
+            top: header.bottom
+            bottom: parent.bottom
+            left: header.left
+            right: parent.right
+            bottomMargin: Theme.radius
+        }
+        view: card.reading ? "email" : "list"
+        inUse: card.keys
+        onClosed: card.helping = false
+    }
+
+    FullCard {
+        anchors.fill: parent
+        row: card.full
+    }
+
+    Question {
+        anchors.fill: parent
+        visible: card.question !== null
+        text: card.question?.text ?? ""
+        yes: card.question?.yes ?? ""
+        onAnswered: yes => card.answered(yes)
     }
 
     // The outline, over everything.

@@ -12,12 +12,14 @@ import (
 	"time"
 
 	"github.com/franckKyete/pigeon/internal/clock"
+	"github.com/franckKyete/pigeon/internal/protocol"
 	"github.com/franckKyete/pigeon/internal/signal"
 )
 
 const (
 	// tries and within: after this many ends of the process in this time, pigeon
-	// stops starting it until the user opens the panel again.
+	// stops starting it until the user opens the panel again. A second crash of
+	// an open panel in this time leaves it closed.
 	tries  = 5
 	within = time.Minute
 	// lookTime is how long Toggle waits for Quickshell to be looked for again.
@@ -57,6 +59,12 @@ type Panel struct {
 	pid      int   // of the process that may speak as the panel, or 0
 	ready    bool  // that process has connected
 	trouble  Trouble
+	// at is where the panel should open, and place where it says it is.
+	at       *protocol.Place
+	place    protocol.Place
+	number   int64       // of the last place it said
+	crashed  time.Time   // when an open panel last crashed
+	stayed   bool        // closed after crashing twice
 	ends     []time.Time // of the process
 	failures int         // how often the user should have been told
 	versions Versions
@@ -74,11 +82,12 @@ func New(session bool) *Panel {
 	return p
 }
 
-// State says whether the panel should be open, and which time it was asked to.
-func (p *Panel) State() (open bool, serial int64) {
+// State says whether the panel should be open, which time it was asked to, and
+// where to open it, if not at the inbox.
+func (p *Panel) State() (open bool, serial int64, at *protocol.Place) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.open, p.serial
+	return p.open, p.serial, p.at
 }
 
 // OnScreen says whether the panel is there for the user to see.
@@ -88,10 +97,31 @@ func (p *Panel) OnScreen() bool {
 	return p.onScreen
 }
 
+// StayedClosed says that the panel crashed twice while it was open, and has not
+// been opened since.
+func (p *Panel) StayedClosed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stayed
+}
+
 // Toggle opens the panel, or closes it if it should be open. It returns the
 // trouble that keeps it from opening, or Fine. What can have been mended since
 // is looked at again first.
 func (p *Panel) Toggle(ctx context.Context) (open bool, trouble Trouble) {
+	return p.ask(ctx, nil, func(open bool) bool { return !open })
+}
+
+// Open opens the panel at a place, also if it is open already. at is nil for the
+// inbox.
+func (p *Panel) Open(ctx context.Context, at *protocol.Place) Trouble {
+	_, trouble := p.ask(ctx, at, func(bool) bool { return true })
+	return trouble
+}
+
+// ask is the user asking for the panel. want says from whether it should be open
+// whether it now should.
+func (p *Panel) ask(ctx context.Context, at *protocol.Place, want func(open bool) bool) (open bool, trouble Trouble) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch p.trouble {
@@ -108,13 +138,12 @@ func (p *Panel) Toggle(ctx context.Context) (open bool, trouble Trouble) {
 	}
 	switch p.trouble {
 	case Fine:
-		p.open = !p.open
+		p.turn(want(p.open), at)
 		p.onScreen = p.onScreen && p.open
-		p.serial++
 	case Failing:
 		// Opening it again is the sign to try again.
-		p.trouble, p.ends, p.open = Fine, nil, true
-		p.serial++
+		p.trouble, p.ends = Fine, nil
+		p.turn(true, at)
 		p.try()
 	default:
 		// A click while it is still wrong is answered again.
@@ -124,6 +153,15 @@ func (p *Panel) Toggle(ctx context.Context) (open bool, trouble Trouble) {
 	}
 	p.Changed.Send()
 	return p.open, Fine
+}
+
+// turn opens or closes the panel. p is locked.
+func (p *Panel) turn(open bool, at *protocol.Place) {
+	p.open, p.at, p.place, p.stayed = open, nil, protocol.Place{}, false
+	if open && at != nil {
+		p.at, p.place = at, *at
+	}
+	p.serial++
 }
 
 // try wakes Run, if it waits.
@@ -150,9 +188,18 @@ func (p *Panel) Closed(serial int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if serial == p.serial && p.open {
-		p.open, p.onScreen = false, false
-		p.serial++
+		p.onScreen = false
+		p.turn(false, nil)
 		p.Changed.Send()
+	}
+}
+
+// At notes where the user is in the panel. An old serial or number is ignored.
+func (p *Panel) At(serial, number int64, place protocol.Place) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if serial == p.serial && p.open && number > p.number {
+		p.number, p.place = number, place
 	}
 }
 
@@ -183,17 +230,33 @@ func (p *Panel) Trouble() (Trouble, Versions, int) {
 func (p *Panel) ended() (again bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.pid, p.ready, p.onScreen = 0, false, false
+	p.pid, p.ready, p.onScreen, p.number = 0, false, false, 0
 	now := clock.Now()
 	p.ends = append(slices.DeleteFunc(p.ends, func(t time.Time) bool { return now.Sub(t) > within }), now)
 	defer p.Changed.Send()
 	if len(p.ends) < tries {
+		if p.open {
+			p.crashedOpen(now)
+		}
 		return true
 	}
 	p.trouble, p.open = Failing, false
 	p.serial++
 	p.failures++
 	return false
+}
+
+// crashedOpen lets an open panel come back where it was, unless it crashed a
+// moment ago as well. p is locked.
+func (p *Panel) crashedOpen(now time.Time) {
+	if !p.crashed.IsZero() && now.Sub(p.crashed) <= within {
+		p.turn(false, nil)
+		p.stayed = true
+	} else {
+		at := p.place
+		p.at = &at
+	}
+	p.crashed = now
 }
 
 // cant notes why the process wasn't started.

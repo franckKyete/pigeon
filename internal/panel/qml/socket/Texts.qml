@@ -22,6 +22,9 @@ QtObject {
         property bool busy: false
     }
 
+    // Another conversation: what was asked about the last one is dropped.
+    signal cleared
+
     property Component make: Component {
         MessageState {}
     }
@@ -48,6 +51,7 @@ QtObject {
         queue = [];
         running.clear();
         state.busy = false;
+        cleared();
     }
 
     function of(id) {
@@ -104,6 +108,13 @@ QtObject {
                 one.parts = ok.parts;
                 one.loaded = Math.min(one.loaded + 1, ok.parts);
                 one.quoted = ok.quoted ?? 0;
+                one.web = ok.web ?? 0;
+                const warnings = Object.assign({}, one.warnings);
+                for (const warning of ok.warnings ?? []) {
+                    for (const link of warning.links)
+                        warnings[link] = warning.text;
+                }
+                one.warnings = warnings;
                 one.unreadable = ok.unreadable === true;
                 one.status = "done";
             }

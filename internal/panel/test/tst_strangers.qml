@@ -119,8 +119,20 @@ Item {
             }
         }
 
-        // A link in an email does nothing yet, and nothing is loaded.
-        function test_links_do_not_open() {
+        // A click on a link sends its number and nothing else, and what is
+        // said about it is text.
+        function test_a_link_is_only_a_number() {
+            const bad = "https://evil.example/<img src=x>\"<b>";
+            daemon.links = {
+                "1": {
+                    "address": bad,
+                    "question": bad
+                }
+            };
+            daemon.warnings = [{
+                    "text": "Goes to <b>evil.example</b>, not <img src=x>",
+                    "links": [1]
+                }];
             read("c1", [MadeUp.message(1, "Ada", 1)], {
                 "m1": [[{
                             "kind": "paragraph",
@@ -133,7 +145,12 @@ Item {
             waitForRendering(harness);
             const label = all(conversation).find(i => i.textFormat === Text.StyledText);
             mouseClick(label, 20, 8);
-            compare(daemon.requests.filter(r => r.do.startsWith("link.")), []);
+            const sent = daemon.requests.filter(r => r.do === "link.open");
+            compare(sent.length, 1);
+            compare(Object.keys(sent[0]).sort(), ["do", "id", "link", "message"]);
+            compare(sent[0].link, 1);
+            for (const item of all(app).filter(i => i.textFormat !== undefined && i.visible && i.text.includes("evil.example")))
+                compare(item.textFormat, Text.PlainText, item.text);
             verify(app.open);
         }
 

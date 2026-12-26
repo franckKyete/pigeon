@@ -134,6 +134,18 @@ func (s *Screen) Key(name string) {
 	s.run("wtype", "-k", name)
 }
 
+// Ctrl types a key while Ctrl is held.
+func (s *Screen) Ctrl(name string) {
+	s.t.Helper()
+	s.run("wtype", "-M", "ctrl", "-k", name, "-m", "ctrl")
+}
+
+// Clipboard is what was last copied.
+func (s *Screen) Clipboard() string {
+	s.t.Helper()
+	return string(s.run("wl-paste", "--no-newline"))
+}
+
 // Picture saves what is on screen, for someone to look at.
 func (s *Screen) Picture(path string) {
 	s.t.Helper()

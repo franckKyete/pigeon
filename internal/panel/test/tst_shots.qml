@@ -44,6 +44,7 @@ Item {
         }
 
         function test_no_account() {
+            daemon.set("state", [MadeUp.noAccount]);
             daemon.open();
             shot("no-account");
         }
@@ -63,6 +64,7 @@ Item {
                 "list": "Unlock your keyring. Pigeon goes on by itself afterwards"
             };
             daemon.tell("list");
+            daemon.set("state", [MadeUp.locked]);
             daemon.open();
             shot("locked");
         }
@@ -86,6 +88,21 @@ Item {
             // A field that blinks would differ.
             app.card.search.leave();
             shot("search-empty");
+        }
+
+        // One picture for each problem of the line above the list.
+        function test_problem_lines() {
+            openWithMail();
+            for (const name in MadeUp.lines) {
+                daemon.set("state", [MadeUp.lines[name]]);
+                shot("line-" + name);
+            }
+        }
+
+        function test_keys() {
+            openWithMail();
+            keyClick(Qt.Key_Question, Qt.ShiftModifier);
+            shot("keys");
         }
 
         function reading(messages, texts, head) {
@@ -171,6 +188,49 @@ Item {
                 "subject": bad
             });
             shot("conversation-hostile");
+        }
+
+        function test_links_and_pictures() {
+            daemon.web = 1;
+            daemon.warnings = [{
+                    "text": "Goes to login-check.example, not harbourbooks.example",
+                    "links": [2]
+                }];
+            daemon.links = {
+                "2": {
+                    "address": "http://login-check.example/signin?who=4711",
+                    "question": "Goes to login-check.example, not harbourbooks.example"
+                }
+            };
+            reading([MadeUp.message(1, "Harbour Books", 4)], {
+                "m1": [[{
+                            "kind": "paragraph",
+                            "spans": [{
+                                    "text": "Your order is ready. See "
+                                }, {
+                                    "text": "our opening hours",
+                                    "link": 1
+                                }, {
+                                    "text": "."
+                                }]
+                        }, {
+                            "kind": "paragraph",
+                            "spans": [{
+                                    "text": "harbourbooks.example",
+                                    "link": 2
+                                }]
+                        }, {
+                            "kind": "picture",
+                            "picture": 1,
+                            "source": "web",
+                            "alt": "A shelf of blue books"
+                        }]]
+            });
+            keyClick(Qt.Key_Tab);
+            keyClick(Qt.Key_Tab);
+            shot("links");
+            keyClick(Qt.Key_L, Qt.ControlModifier);
+            shot("link-question");
         }
 
         function test_folders() {

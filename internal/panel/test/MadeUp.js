@@ -201,3 +201,35 @@ function talkTexts() {
         "m4": text("Count me in. I will bring the sandwiches.")
     };
 }
+
+// The rows of the watch "state".
+var locked = {
+    "id": "card",
+    "title": "Your keyring is locked",
+    "text": "Unlock your keyring. Pigeon goes on by itself afterwards"
+};
+var noAccount = {
+    "id": "card",
+    "title": "No account yet",
+    "text": "Add one in a terminal: pigeon account add"
+};
+
+function line(kind, text, more) {
+    return Object.assign({
+        "id": "line",
+        "kind": kind,
+        "text": text
+    }, more);
+}
+
+var lines = {
+    "sign-in": line("problem", "Harbour Club: Sign-in refused. The server didn't accept the password. Run pigeon status in a terminal to see what to do", {
+        "server": "[AUTHENTICATIONFAILED] Invalid credentials"
+    }),
+    "offline": line("problem", "Offline since 14:02"),
+    "settings": line("problem", "Settings not loaded: line 12: pigeon has no setting \"keys.list.archive\""),
+    "paused": line("pause", "Paused until 08:00", {
+        "button": "Resume",
+        "do": "resume"
+    })
+};

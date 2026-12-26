@@ -50,7 +50,7 @@ QtObject {
         if (message.watch === undefined && waiting[message.id]) {
             const done = waiting[message.id];
             delete waiting[message.id];
-            done(message.ok, message.error);
+            done(message.ok, message.error, message.confirm);
             return;
         }
         const watch = byNumber[message.watch ?? message.id];
@@ -77,7 +77,8 @@ QtObject {
             out(JSON.stringify(message));
     }
 
-    // done, if given, is called with the answer or the error.
+    // done, if given, is called with the answer, the error or the question that
+    // has to be answered first.
     function ask(request, fields, done) {
         const id = number();
         if (done && ready)

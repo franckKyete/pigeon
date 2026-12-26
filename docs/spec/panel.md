@@ -87,6 +87,7 @@ Calculated contrast is at least 5.5:1 for the text pairs checked. The font is In
 | Next, previous result | `n` `N` | | aerc |
 | Folders and account filter | `c` | `c` | aerc for the list; proposed in an email |
 | Open, save an attachment | | `o`, `S` | aerc |
+| Select the next, previous link | | `Tab`, `Shift+Tab` | Proposed. aerc asks which link |
 | Open, copy the selected link | | `Ctrl+l`, `Ctrl+y` | aerc |
 | Next unread message | | `n` | Proposed |
 | Snooze | `w`, then `1` to `4` | the same | Proposed ("wait") |

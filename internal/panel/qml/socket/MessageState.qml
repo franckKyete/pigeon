@@ -16,4 +16,14 @@ QtObject {
     property int quoted: 0
     property bool unreadable: false
     property string error
+    // Why links are suspicious, and the addresses asked for, by link numbers.
+    property var warnings: ({})
+    property var addresses: ({})
+    // How many pictures of the text come from the internet, the pictures that
+    // pigeond has answered for, by their numbers, and what has been asked.
+    property int web: 0
+    property var pictures: ({})
+    property bool insideAsked: false
+    property bool webLoading: false
+    property bool webShown: false
 }

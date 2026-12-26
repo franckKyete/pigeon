@@ -59,6 +59,42 @@ Item {
             compare(daemon.watching.conversation.folder, undefined);
         }
 
+        // Its keys can be changed like the others.
+        function test_the_keys_of_the_preferences() {
+            openWithMail();
+            daemon.set("state", [{
+                        "id": "keys",
+                        "list": {
+                            "search": ["s"],
+                            "next_result": ["m"]
+                        },
+                        "email": {}
+                    }]);
+            keyClick("/");
+            verify(!app.card.searching);
+            daemon.searches.walk = {
+                "rows": MadeUp.inbox().slice(2, 5)
+            };
+            keyClick("s");
+            verify(app.card.searching);
+            type("walk");
+            keyClick(Qt.Key_Return);
+            keyClick("n");
+            compare(results.selected, "c3");
+            keyClick("m");
+            compare(results.selected, "c4");
+        }
+
+        // A card over the whole panel hides the mail, the results too.
+        function test_a_card_ends_the_search() {
+            searchWalk();
+            daemon.set("state", [MadeUp.locked]);
+            verify(!app.card.searching);
+            compare(found(), []);
+            keyClick(Qt.Key_Escape);
+            verify(!app.open);
+        }
+
         function test_results_while_typing() {
             openWithMail();
             compare(daemon.watching.search.query, "");

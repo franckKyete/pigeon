@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/franckKyete/pigeon/internal/clock"
+	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/weak"
 )
 
@@ -84,7 +85,7 @@ func New(runtime string) *Handoff {
 		grace:   clock.Real(time.Second),
 		delete:  clock.Real(time.Minute),
 
-		memoryBacked: memoryBacked,
+		memoryBacked: paths.MemoryBacked,
 	}
 	h.Clear()
 	return h

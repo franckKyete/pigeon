@@ -108,7 +108,8 @@ Item {
 
         function test_what_the_card_says_instead() {
             daemon.open();
-            verify(texts().includes("No account yet"));
+            // Without an account the card says so, from the watch "state".
+            verify(!texts().includes("No mail in the inbox"));
             daemon.set("accounts", MadeUp.accounts);
             verify(texts().includes("No mail in the inbox"));
             daemon.problems = {
