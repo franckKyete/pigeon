@@ -250,7 +250,20 @@ func TestAttachments(t *testing.T) {
 			t.Error("the mailbox changed")
 		}
 	}
+	// Removing the account removes what was opened of its mail.
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	want(t, c.Pigeon("account", "remove", testkit.Marker("files"), "--yes"), 0)
+	if _, err := os.Stat(path); err == nil {
+		t.Error("the opened file of the removed account is still there")
+	}
 	// Opened files are gone once pigeon is.
+	m.add(t, c, "files")
+	firstSync(t, c)
+	path = filepath.Join(c.Paths.Runtime, "files", "left")
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	os.WriteFile(path, nil, 0o400)
 	d.Stop()
 	if _, err := os.Stat(path); err == nil {
 		t.Error("the opened file is still there")

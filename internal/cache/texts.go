@@ -152,8 +152,12 @@ type rower interface {
 // ends the program.
 const removedAtOnce = 100
 
-// evict removes the oldest texts until the rest fits into the limit, and says
-// whether it had to. It removes at most removedAtOnce: Prune does the rest.
+// evictedFirst is the order in which texts go when there are too many: the
+// oldest first, and those that were asked for only once no others are left.
+const evictedFirst = `asked, message`
+
+// evict removes texts until the rest fits into the limit, and says whether it had
+// to. It removes at most removedAtOnce: Prune does the rest.
 func evict(ctx context.Context, tx *sql.Tx, size int64) (bool, error) {
 	var total int64
 	if err := tx.QueryRowContext(ctx, `SELECT coalesce(sum(size), 0) FROM texts`).Scan(&total); err != nil {
@@ -162,23 +166,26 @@ func evict(ctx context.Context, tx *sql.Tx, size int64) (bool, error) {
 	if total <= size {
 		return false, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT message, size FROM texts ORDER BY message`)
+	rows, err := tx.QueryContext(ctx, `SELECT message, size FROM texts ORDER BY `+evictedFirst)
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
-	var last int64
-	for n := 0; n < removedAtOnce && total > size && rows.Next(); n++ {
-		var one int64
-		if err := rows.Scan(&last, &one); err != nil {
+	var newest int64 // of those that go
+	n := 0
+	for ; n < removedAtOnce && total > size && rows.Next(); n++ {
+		var number, one int64
+		if err := rows.Scan(&number, &one); err != nil {
 			return false, err
 		}
+		newest = max(newest, number)
 		total -= one
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM texts WHERE message <= ?`, last); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM texts WHERE message IN
+		(SELECT message FROM texts ORDER BY `+evictedFirst+` LIMIT ?)`, n); err != nil {
 		return false, err
 	}
 	// It never comes down by itself: an old text that someone asked for doesn't
@@ -187,7 +194,7 @@ func evict(ctx context.Context, tx *sql.Tx, size int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for name, value := range map[string]int64{floorFact: max(before, last), limitFact: size, highFact: total} {
+	for name, value := range map[string]int64{floorFact: max(before, newest), limitFact: size, highFact: total} {
 		if err := setFact(ctx, tx, name, value); err != nil {
 			return false, err
 		}
@@ -218,8 +225,7 @@ func makeRoom(ctx context.Context, tx *sql.Tx, size int64) error {
 	case total > high-size/10:
 		return nil
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM facts WHERE name IN (?, ?, ?)`, floorFact, limitFact, highFact)
-	return err
+	return forgetFloor(ctx, tx)
 }
 
 // Prune removes the texts that are past the limits. It takes them a few at a
@@ -270,8 +276,29 @@ func (c *Cache) prune(ctx context.Context, l Limits) (removed, done bool, err er
 }
 
 // Unask is called when pigeon starts: what was asked for before is as old as it
-// is.
+// is. Where there were such texts, newer ones may have made way for them, so
+// which fit is found out anew.
 func (c *Cache) Unask(ctx context.Context) error {
-	_, err := c.db.ExecContext(ctx, `UPDATE texts SET asked = 0 WHERE asked = 1`)
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE texts SET asked = 0 WHERE asked = 1`)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	if err := forgetFloor(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// forgetFloor makes every text wanted again that the limits allow.
+func forgetFloor(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM facts WHERE name IN (?, ?, ?)`, floorFact, limitFact, highFact)
 	return err
 }

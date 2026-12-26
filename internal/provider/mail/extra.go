@@ -244,6 +244,9 @@ func (a *Account) onExtra(ctx context.Context, cut bool, f func(*session) error)
 			// again.
 			e.failed, e.wait = err, clock.Now().Add(e.tries.next())
 			if errors.Is(err, errTooMuchTrouble) {
+				// That is about this message. Who asks while the next connection is
+				// waited for is told that the server can't be reached.
+				e.failed = errFailed
 				return err
 			}
 			if broken {

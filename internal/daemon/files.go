@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/franckKyete/pigeon/internal/accounts"
 	"github.com/franckKyete/pigeon/internal/cache"
 	"github.com/franckKyete/pigeon/internal/files"
 	"github.com/franckKyete/pigeon/internal/logs"
@@ -172,7 +173,7 @@ func (d *Daemon) withFile(ctx context.Context, f protocol.FileFields, leaving bo
 	}
 	defer d.transfers.end(k)
 
-	of := fmt.Sprintf("%d\x00%s\x00%s", m.account, m.id, a.Part)
+	of := accountFiles(m.account) + fmt.Sprintf("%s\x00%s", m.id, a.Part)
 	answer, err := use(ctx, wanted{of, files.Name(a.Name, a.Type), a.Size, func(to io.Writer) error {
 		r, err := open.engine.Attachment(ctx, m.account, m.id, a.Part)
 		if err != nil {
@@ -199,6 +200,10 @@ func (d *Daemon) withFile(ctx context.Context, f protocol.FileFields, leaving bo
 	}
 	return nil, fileError(err)
 }
+
+// accountFiles is how the names of an account's attachments start, among the
+// opened files.
+func accountFiles(id accounts.ID) string { return fmt.Sprintf("%d\x00", id) }
 
 // fileError says why a file wasn't opened or saved. Errors of the file system
 // name the file, so only their kind is logged.
