@@ -20,4 +20,6 @@ const (
 	KnownBefore Protection = "an email is recognised when it comes back"
 	OneSignIn   Protection = "a refused password is sent only once"
 	WholeText   Protection = "an empty answer isn't taken for an empty email"
+	RightEmail  Protection = "an email is only opened once aerc confirms that it is selected"
+	PlainValues Protection = "what could run code is never put into a command"
 )

@@ -85,7 +85,7 @@ attachment_words = ["attached", "attachment", "enclosed"]
 monday = "22:00-07:00"
 
 [full_client]
-terminal = ["foot"]
+terminal = ["foot"]                             # leave out for xdg-terminal-exec
 command = ["thunderbird", "mid:{message-id}"]   # leave out for aerc
 
 [tools]

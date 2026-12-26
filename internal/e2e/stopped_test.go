@@ -96,6 +96,7 @@ func TestStopsAndAsks(t *testing.T) {
 			box.Put("INBOX", testkit.Mail{Subject: subject("later")})
 			want(t, c.PigeonWithInput(testkit.Password+"\n", set...), 0)
 			eventuallyListed(t, c, subject("later"), subject("stored"))
+			connected(t, c) // which comes a moment after the mail
 			want(t, c.Pigeon("status"), 0, "Connected")
 			showsState(t, bar, tray.State{Number: 1})
 			testkit.Eventually(t, "the warning is gone", func() bool {

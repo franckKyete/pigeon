@@ -4,9 +4,13 @@ package prefs
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/franckKyete/pigeon/internal/fullclient"
 )
 
 // setting is everything pigeon knows about one name in the file. The example,
@@ -36,7 +40,57 @@ var settings = append([]setting{
 		about:   "How much text of emails stays stored in all, from 50MB to 100GB. The oldest\ngoes first. Headers stay, and a text that is gone is fetched when you open it.",
 		read:    size(50, 100_000, func(p *Prefs) *int64 { return &p.MaxSize }),
 	},
-}, quietHours()...)
+}, append(quietHours(), fullClient()...)...)
+
+// placeholder is anything in a command that looks like one.
+var placeholder = regexp.MustCompile(`\{[a-z_-]+\}`)
+
+func fullClient() []setting {
+	return []setting{
+		{
+			name:    "full_client.terminal",
+			initial: `[]`,
+			about:   "The command that starts your terminal, for example [\"foot\"], to start aerc in.\nEmpty means xdg-terminal-exec.",
+			read:    list(func(p *Prefs) *[]string { return &p.Terminal }, nil),
+		},
+		{
+			name:    "full_client.command",
+			initial: `[]`,
+			about:   "Your own mail program instead of aerc, for example\n[\"thunderbird\", \"mid:{message-id}\"]. Also {file}, {account} and {folder}. Empty\nmeans aerc.",
+			read:    list(func(p *Prefs) *[]string { return &p.Command }, fullclient.Placeholders),
+		},
+	}
+}
+
+// list reads a command: a list of texts, of which the first is the program. It
+// may only hold the placeholders that are allowed.
+func list(field func(*Prefs) *[]string, allowed []string) func(*Prefs, any) string {
+	return func(p *Prefs, value any) string {
+		const wrong = `must be a list of texts, such as ["foot"]`
+		values, ok := value.([]any)
+		if !ok {
+			return wrong
+		}
+		var all []string
+		for _, v := range values {
+			text, ok := v.(string)
+			if !ok {
+				return wrong
+			}
+			for _, found := range placeholder.FindAllString(text, -1) {
+				if len(all) == 0 || !slices.Contains(allowed, found) {
+					return "has " + found + ", which pigeon can't fill in there"
+				}
+			}
+			all = append(all, text)
+		}
+		if len(all) > 0 && all[0] == "" {
+			return "must start with a program"
+		}
+		*field(p) = all
+		return ""
+	}
+}
 
 func quietHours() []setting {
 	var week []setting

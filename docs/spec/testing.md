@@ -67,7 +67,7 @@ After every fault the same four things must hold:
 
 ## Pretend desktop
 
-Each test has a private D-Bus with its own pretend notification service ([new mail](new-mail.md)), tray, sleep signal, file dialog and keyring. The real desktop never sees a test popup. The keyring can be locked, missing, or without its key ([mail](mail.md)). A small pretend aerc answers on aerc's socket, also with the wrong email selected ([full client](full-client.md)).
+Each test has a private D-Bus with its own pretend notification service ([new mail](new-mail.md)), tray, sleep signal, file dialog and keyring. The real desktop never sees a test popup. The keyring can be locked, missing, or without its key ([mail](mail.md)). A small pretend aerc answers on aerc's socket, also with the wrong email selected ([full client](full-client.md)). Where aerc is installed, as on GitHub, the real one is tried against Dovecot too.
 
 ## The socket
 
