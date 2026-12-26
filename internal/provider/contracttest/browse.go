@@ -86,18 +86,12 @@ func (s Service) folderPages(t *testing.T, user string, box *testkit.Mailbox) {
 	}
 
 	// Opening it again shows what has happened there meanwhile.
-	newest := ids[0]
-	for id := range before {
-		newest = id
-		break
-	}
-	box.Delete("Projects", newest)
-	box.SetRead("Projects", ids[1], true)
+	box.Delete("Projects", ids[0])
 	if _, err := a.OpenFolder(t.Context(), "Projects", ""); err != nil {
 		t.Fatal(err)
 	}
 	// On Gmail it stays in All Mail, if that was looked at. Here it wasn't.
-	if _, ok := a.core.find(newest); ok {
+	if _, ok := a.core.find(ids[0]); ok {
 		t.Error("a deleted message is still there")
 	}
 
