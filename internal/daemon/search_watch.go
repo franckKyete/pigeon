@@ -40,6 +40,14 @@ func (d *Daemon) searchWatch() server.Watch {
 		head := protocol.SearchRow{ID: "search", Asked: f.Query, Note: searchNote(q.Extra, problem)}
 		changed, stop := signal.Listen(&open.cache.Changed, &open.cache.Texts)
 		return server.Live{Changed: changed, Stop: stop, Read: func(ctx context.Context) (server.Rows, error) {
+			head := head
+			filling, err := open.cache.Filling(ctx)
+			if err != nil {
+				return server.Rows{}, err
+			}
+			if filling && head.Note == "" {
+				head.Partial = "Older mail is still being indexed for search"
+			}
 			rows := server.Rows{List: []server.Row{{ID: head.ID, Value: head}}}
 			if head.Note != "" {
 				return rows, nil

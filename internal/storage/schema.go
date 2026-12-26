@@ -159,7 +159,7 @@ var cacheSchema = schema{steps: []string{
 		content='', contentless_delete=1, prefix='2 3', tokenize='unicode61 remove_diacritics 2');
 	-- Removing text isn't a reason to merge the index early. That made removing
 	-- an account with 500 MB of mail take 6 minutes instead of 40 seconds.
-	-- What was removed isn't found, and goes with the ordinary merges.
+	-- What was removed isn't found, and is merged away afterwards, in steps.
 	INSERT INTO search (search, rank) VALUES ('deletemerge', 0);
 	CREATE TRIGGER search_added AFTER INSERT ON messages BEGIN
 		INSERT INTO search (rowid, subject, sender, recipients, body) SELECT * FROM searched WHERE number = new.number;
@@ -172,6 +172,7 @@ var cacheSchema = schema{steps: []string{
 	END;
 	CREATE TRIGGER search_removed AFTER DELETE ON messages BEGIN
 		DELETE FROM search WHERE rowid = old.number;
+		INSERT OR REPLACE INTO facts VALUES ('search removed', '1');
 	END;
 	CREATE TRIGGER search_text_added AFTER INSERT ON texts BEGIN
 		DELETE FROM search WHERE rowid = new.message;
@@ -184,7 +185,9 @@ var cacheSchema = schema{steps: []string{
 	CREATE TRIGGER search_text_removed AFTER DELETE ON texts BEGIN
 		DELETE FROM search WHERE rowid = old.message;
 		INSERT INTO search (rowid, subject, sender, recipients, body) SELECT * FROM searched WHERE number = old.message;
+		INSERT OR REPLACE INTO facts VALUES ('search removed', '1');
 	END;
-	INSERT INTO search (rowid, subject, sender, recipients, body) SELECT * FROM searched ORDER BY number;
+	-- What is stored already gets into the index afterwards, a little at a time.
+	INSERT INTO facts SELECT 'search unfilled', max(number) + 1 FROM messages HAVING count(*) > 0;
 	CREATE INDEX unread_messages ON messages (number) WHERE read = 0 AND own = 0 AND draft = 0`,
 }}

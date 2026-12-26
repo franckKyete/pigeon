@@ -168,7 +168,8 @@ QtObject {
             {
                 "id": "search",
                 "asked": request.query,
-                "note": found?.note
+                "note": found?.note,
+                "partial": found?.partial
             }
         ] : [];
         say({

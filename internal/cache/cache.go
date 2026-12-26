@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/provider"
@@ -29,6 +30,8 @@ type Cache struct {
 	Texts signal.Signal
 
 	db *sql.DB
+	// merged is when the search index was last merged. Only Upkeep uses it.
+	merged time.Time
 }
 
 // New uses an open database.
@@ -64,8 +67,23 @@ func (c *Cache) Forget(ctx context.Context, account int64) error {
 			break
 		}
 	}
-	_, err := c.db.ExecContext(ctx, `DELETE FROM accounts WHERE id = ?`, account)
-	return err
+	// The account's row goes last, with the words of its mail: see startOver.
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `DELETE FROM accounts WHERE id = ?`, account)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	if err := startOver(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Accounts lists the accounts that something is stored for.

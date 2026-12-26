@@ -95,6 +95,20 @@ Item {
             verify(!app.open);
         }
 
+        function test_says_that_mail_is_missing() {
+            openWithMail();
+            daemon.searches.walk = {
+                "rows": MadeUp.inbox().slice(2, 5),
+                "partial": "Older mail is still being indexed for search"
+            };
+            keyClick("/");
+            type("walk");
+            verify(texts().includes("Older mail is still being indexed for search"));
+            compare(found(), ["c3", "c4", "c5"]);
+            keyClick(Qt.Key_Escape);
+            verify(!texts().includes("Older mail is still being indexed for search"));
+        }
+
         function test_results_while_typing() {
             openWithMail();
             compare(daemon.watching.search.query, "");

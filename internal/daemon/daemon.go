@@ -143,6 +143,12 @@ func (d *Daemon) work(ctx context.Context, p paths.Paths) {
 	defer func() { <-quiet }()
 	logs.Go(func() { wake.Watch(ctx, o.engine.Wake) })
 	logs.Go(func() { d.followBadge(ctx, o) })
+	indexing := make(chan struct{})
+	logs.Go(func() {
+		defer close(indexing)
+		o.cache.Upkeep(ctx)
+	})
+	defer func() { <-indexing }()
 	marking := make(chan struct{})
 	logs.Go(func() {
 		defer close(marking)

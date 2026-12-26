@@ -380,6 +380,7 @@ FocusScope {
         conversation.texts: texts
         found: search.found
         foundAnswered: search.answered
+        searchPartial: search.partial
         searchProblem: search.problem || search.note
         onMoreResultsWanted: search.loadMore()
         onOpenRequested: key => app.read(key)

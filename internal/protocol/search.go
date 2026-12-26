@@ -17,4 +17,6 @@ type SearchRow struct {
 	Asked string `json:"asked"`
 	// Note says why something wasn't searched.
 	Note string `json:"note,omitempty"`
+	// Partial says why not all mail on this computer was searched, if so.
+	Partial string `json:"partial,omitempty"`
 }

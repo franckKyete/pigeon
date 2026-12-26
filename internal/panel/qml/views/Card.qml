@@ -43,6 +43,8 @@ FocusScope {
     // They are what the query finds, and not of one before it.
     property bool foundAnswered: false
     property string searchProblem
+    // What is missing from the results.
+    property string searchPartial
     // The list that is shown.
     readonly property var listing: searching ? results : inbox
 
@@ -229,13 +231,15 @@ FocusScope {
     Item {
         id: noteLine
 
+        readonly property string said: card.searching ? card.searchPartial : card.note
+
         anchors {
             top: problemLine.bottom
             left: header.left
             right: parent.right
         }
         height: visible ? 26 : 0
-        visible: !card.searching && card.note !== ""
+        visible: said !== ""
 
         Rectangle {
             anchors.fill: parent
@@ -246,7 +250,7 @@ FocusScope {
             x: 14
             width: parent.width - 28
             anchors.verticalCenter: parent.verticalCenter
-            text: card.note
+            text: noteLine.said
             color: Theme.secondary
             font.pixelSize: 11
         }

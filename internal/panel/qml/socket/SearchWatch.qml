@@ -16,6 +16,7 @@ Watch {
     // of this query arrive, so that the list doesn't flicker while typing.
     property var found: []
     property string note
+    property string partial
     property bool answered: false
 
     function loadMore() {
@@ -34,6 +35,7 @@ Watch {
         limit = page;
         problem = "";
         note = "";
+        partial = "";
         answered = false;
         if (!wanted)
             found = [];
@@ -44,6 +46,7 @@ Watch {
             return;
         found = rows.filter(r => r.id !== "search").sort((a, b) => a.order < b.order ? 1 : a.order > b.order ? -1 : 0);
         note = head.note ?? "";
+        partial = head.partial ?? "";
         answered = true;
     }
     onProblemChanged: if (problem)

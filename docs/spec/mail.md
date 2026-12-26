@@ -210,7 +210,8 @@ With a Gmail-only filter, the local copy and other accounts are skipped, not sea
 ### Notes for the build
 
 - Other servers search one folder at a time, so their results arrive gradually. Gmail's can come from All Mail in one search.
-- **On this computer** the search is an FTS5 index beside the messages, kept by triggers, so that text which the limits remove, or mail which is deleted, can't be found any more. Its words are only erased from the encrypted file when SQLite merges the index later, which removals don't bring forward (`deletemerge` is off): with it, removing an account with 500 MB of mail took 6 minutes instead of 33 seconds.
+- **On this computer** the search is an FTS5 index beside the messages, kept by triggers, so that text which the limits remove, or mail which is deleted, can't be found any more. Its words leave the encrypted file afterwards, when pigeon merges the index in small steps (`deletemerge` is off: with it, removing an account with 500 MB of mail took 6 minutes). A merge writes the whole index anew, about 1 GB for 500 MB of text, so the next one starts 6 hours after the last at the earliest. Removing an account empties the index at once and fills it again with the other accounts' mail.
+- **Mail stored before there was an index** gets into it after pigeon has started, newest first, a few hundred messages at a time, and goes on after a restart where it stopped. Searches say so until then.
 - **Words** match from their beginning once two letters are there, a single letter only as a whole word. A phrase between quotes matches as it is. `after:` includes the day, `before:` doesn't, and `to:` also looks at Cc and Bcc.
 - **The order** is that of the newest message that fits, which is also the time a result shows. The index is read newest first and only as far as the list reaches.
 - A new search must cancel the previous one, and late results from the old one must be dropped.
