@@ -57,6 +57,9 @@ func TestChaos(t *testing.T) {
 	handled := map[string]bool{} // marked or moved at least once
 	known := map[string]bool{}   // what pigeon has shown, so that it may be deleted
 	look := func() {
+		if r := c.Pigeon("list"); strings.Contains(r.Out+r.Err, "still starting") {
+			return // it was started again a moment ago
+		}
 		for id := range box.State("INBOX") {
 			known[id] = known[id] || slices.ContainsFunc(listInbox(t, c), func(row listedRow) bool { return row.Subject == subject(id) })
 		}
