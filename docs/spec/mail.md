@@ -177,6 +177,17 @@ Folders are recognised by the server's marks before their names, because names a
 - Never run `VACUUM` with `temp_store = memory`: the library's memory limit ends the program.
 - For the same reason, never remove many indexed messages or texts in one statement, or drop a large table: pigeon removes 100 at a time.
 
+## Attachments
+
+- **Only on a click,** over the extra connection, 512 kB at a time, so a large file is never held in memory and a text that is wanted meanwhile waits for one piece only. The connection that brings new mail isn't used.
+- **Cancel** stops it. Leaving the conversation or closing the panel also stops an open, so that no program pops up later. A save goes on, and only Cancel stops it.
+- **The name** that the sender gave is made into one plain name in one folder: no path, no leading dot, no marks that turn it around, and the ending always in sight.
+- **Only documents, pictures, sound, video, archives, calendar entries, contacts and emails are opened,** by their ending. Everything else can only be saved, as a desktop may run it. The content is looked at too, because some desktops go by it: a program, a script, a desktop entry or an installer isn't opened whatever its name says. A binary ending needs a mark of its own family at the start, such as a picture's for `.png`. In a text ending, anything that looks like a tag or a prolog counts as a web page, whose scripts would run in the browser, and so does HTML or SVG. Only an email, a calendar entry or a contact that starts as one may hold that.
+- **Opened files** go into `$XDG_RUNTIME_DIR/pigeon/files`, readable only, and are removed when pigeon stops or starts. Opening an attachment again uses the same copy. Together they take at most 256 MB or a quarter of that folder, and the one opened longest ago goes first; a single larger file stays until the next. If that folder isn't kept in memory, pigeon says so and writes nothing.
+- **Saved files** go into the folder that `user-dirs.dirs` names for downloads, or else `~/Downloads`. A taken name gets a number. The file has no name until it is whole (`O_TMPFILE`), or a hidden temporary one where the file system can't do that.
+- **Opening closes the panel,** like opening a link.
+- **Listed:** at most 50 files of a message, and also pictures inside it that its text doesn't show.
+
 ## Search
 
 **Both.** Typing searches the mail on this computer at once. Pressing Enter also searches the servers.

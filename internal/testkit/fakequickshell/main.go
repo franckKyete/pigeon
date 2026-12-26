@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -156,6 +157,98 @@ func useLinks(asking *protocol.Client) error {
 	note("closed: %v", err)
 	note("used")
 	return nil
+}
+
+// useFiles opens the first conversation as the panel does, notes the files of
+// its newest message as they are listed, and then does what "do" says: "open 1",
+// "save 1", "cancel 1" or "leave", which ends the watch of the conversation.
+func useFiles() error {
+	dial := func() (*protocol.Client, error) {
+		c, err := protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+		if err == nil {
+			c.Patience = 2 * time.Minute
+		}
+		return c, err
+	}
+	listing, err := dial()
+	if err != nil {
+		return err
+	}
+	defer listing.Close()
+	var list []protocol.ListRow
+	if _, err := listing.Look("list", protocol.ListFields{Folder: "inbox", Limit: 10}, &list); err != nil || len(list) == 0 {
+		return err
+	}
+	watching, err := dial()
+	if err != nil {
+		return err
+	}
+	messages := make(chan string, 100)
+	seen := make(chan string, 100)
+	go watching.Follow("conversation", protocol.ConversationFields{Conversation: list[0].ID}, func(raw protocol.Raw) error {
+		var row protocol.MessageRow
+		if err := json.Unmarshal(raw, &row); err != nil {
+			return err
+		}
+		if strings.HasPrefix(row.ID, "m") {
+			select {
+			case seen <- row.ID:
+			default:
+			}
+		}
+		if len(row.Files) > 0 {
+			files, err := json.Marshal(row.Files)
+			if err != nil {
+				return err
+			}
+			note("files %s", files)
+			messages <- row.ID
+		}
+		return nil
+	})
+	asked, err := dial()
+	if err != nil {
+		return err
+	}
+	defer asked.Close()
+	var text protocol.Text
+	if err := asked.Ask("message.text", protocol.TextFields{Message: <-seen}, &text); err != nil {
+		return err
+	}
+	message := <-messages
+	go func() {
+		for range messages {
+		}
+	}()
+	for ; ; time.Sleep(10 * time.Millisecond) {
+		verb, number, _ := strings.Cut(read("do", ""), " ")
+		if verb == "" {
+			continue
+		}
+		os.Remove(filepath.Join(folder, "do"))
+		if verb == "leave" {
+			watching.Close()
+			continue
+		}
+		file, err := strconv.Atoi(number)
+		if err != nil {
+			return err
+		}
+		asking, err := dial()
+		if err != nil {
+			return err
+		}
+		go func() {
+			defer asking.Close()
+			var done protocol.FileDone
+			do := "message." + verb + "_file"
+			if err := asking.Ask(do, protocol.FileFields{Message: message, File: file}, &done); err != nil {
+				note("failed %s %d: %v", verb, file, err)
+			} else if verb != "cancel" {
+				note("done %s %d name=%q cancelled=%v", verb, file, done.Name, done.Cancelled)
+			}
+		}()
+	}
 }
 
 // readFirst opens the first conversation of the inbox as the panel does, and
@@ -510,6 +603,11 @@ func run() error {
 				}
 				if read("mode", "") == "links" {
 					if err := useLinks(asking); err != nil {
+						return err
+					}
+				}
+				if read("mode", "") == "files" {
+					if err := useFiles(); err != nil {
 						return err
 					}
 				}

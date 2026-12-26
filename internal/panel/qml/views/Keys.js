@@ -37,6 +37,8 @@ var table = [
     {"view": "email", "action": "previousLink", "name": "previous_link", "label": "Previous link", "keys": ["Shift+Tab"], "fixed": []},
     {"view": "email", "action": "openLink", "name": "open_link", "label": "Open the link", "keys": ["Ctrl+l"], "fixed": []},
     {"view": "email", "action": "copyLink", "name": "copy_link", "label": "Copy the link", "keys": ["Ctrl+y"], "fixed": []},
+    {"view": "email", "action": "openFile", "name": "open_file", "label": "Open the file", "keys": ["o"], "fixed": []},
+    {"view": "email", "action": "saveFile", "name": "save_file", "label": "Save the file", "keys": ["S"], "fixed": []},
     {"view": "email", "action": "back", "name": "back", "label": "Back to the list", "keys": ["q"], "fixed": ["Esc"]},
     {"view": "email", "action": "search", "name": "search", "label": "Search all mail", "keys": ["/"], "fixed": []},
     {"view": "email", "action": "folders", "name": "folders", "label": "Folders and accounts", "keys": ["c"], "fixed": []},

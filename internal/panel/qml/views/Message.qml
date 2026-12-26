@@ -17,6 +17,11 @@ Item {
     required property string preview
     // What the panel keeps about it, a MessageState.
     required property var textState
+    // Its attachments as JSON, the list of the row.
+    required property string files
+    readonly property var attached: JSON.parse(files)
+    // The number of the file that the keys have selected here, or 0.
+    property int selectedFile: 0
 
     readonly property bool open: textState.open
     // The blocks to draw, and a place for the button where the quoted text is.
@@ -46,6 +51,9 @@ Item {
     signal pictureWanted(int picture)
     signal insideWanted
     signal webWanted
+    signal openFileWanted(int file)
+    signal saveFileWanted(int file)
+    signal cancelFileWanted(int file)
 
     function clickLink(link) {
         linkClicked(link);
@@ -74,6 +82,21 @@ Item {
         }
         return found;
     }
+    // The files that are drawn, from the top: {file, item}.
+    function fileRows() {
+        let found = [];
+        for (let i = 0; i < attachments.count; i++) {
+            const one = attachments.itemAt(i);
+            if (one)
+                found.push({
+                    "file": one.content.file,
+                    "opens": one.content.opens === true,
+                    "item": one
+                });
+        }
+        return found;
+    }
+
     signal moreWanted
     signal quoteWanted
 
@@ -240,6 +263,23 @@ Item {
                 visible: message.textState.loaded > 0 && message.textState.loaded < message.textState.parts && message.textState.status !== "waiting"
                 text: "Show more"
                 onClicked: message.moreWanted()
+            }
+
+            Repeater {
+                id: attachments
+
+                model: message.open ? message.attached : []
+
+                delegate: Attachment {
+                    required property var modelData
+
+                    width: words.width
+                    content: modelData
+                    selected: message.selectedFile === modelData.file
+                    onOpenWanted: message.openFileWanted(modelData.file)
+                    onSaveWanted: message.saveFileWanted(modelData.file)
+                    onCancelWanted: message.cancelFileWanted(modelData.file)
+                }
             }
         }
     }

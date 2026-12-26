@@ -45,7 +45,7 @@ func (d *Daemon) conversationWatch() server.Watch {
 		}
 		reading := cache.Reading{Conversation: number, Folder: provider.FolderID(f.Folder)}
 		older := &loading{}
-		changed, stop := signal.Listen(&open.cache.Changed, &open.engine.Changed, &older.Changed)
+		changed, stop := signal.Listen(&open.cache.Changed, &open.engine.Changed, &older.Changed, &d.transfers.Changed, &open.cache.Texts)
 		view := d.pictures.View()
 		end := func() {
 			stop()
@@ -82,6 +82,7 @@ func (d *Daemon) conversationWatch() server.Watch {
 			view.Show(numbers)
 			for _, m := range thread.Messages {
 				row := messageRow(m)
+				row.Files = d.transfers.rows(m)
 				rows.List = append(rows.List, server.Row{ID: row.ID, Value: row})
 			}
 			return rows, nil
