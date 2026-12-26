@@ -8,6 +8,9 @@ Watch {
 
     signal asked(bool wanted, real serial)
 
+    // What pigeond calls the full client.
+    readonly property string client: rows.length ? rows[0].client ?? "aerc" : "aerc"
+
     function opened(serial) {
         session.ask("panel.opened", {
             "serial": serial

@@ -138,5 +138,8 @@ func (p *FakePanel) Signal(s syscall.Signal) {
 	}
 }
 
+// HandOver is the user asking for the newest conversation in the full client.
+func (p *FakePanel) HandOver() { p.Signal(syscall.SIGUSR2) }
+
 // Press is the user closing the panel with a key or a click.
 func (p *FakePanel) Press() { p.Signal(syscall.SIGUSR1) }

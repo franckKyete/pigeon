@@ -22,7 +22,7 @@ jobs:
       - name: Install packages
         run: |
           pacman -Syu --noconfirm --needed git go dbus dovecot \
-            quickshell qt6-declarative qt6-wayland inter-font sway wtype grim procps-ng
+            quickshell qt6-declarative qt6-wayland inter-font sway wtype grim procps-ng aerc
           useradd --create-home tester
           # Arch lets sway raise its own priority. A container may not give that, and
           # then sway doesn't start at all.

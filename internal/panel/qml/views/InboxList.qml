@@ -19,6 +19,11 @@ Rectangle {
     readonly property int count: entries.count
     property alias view: view
 
+    // The conversation of the row that is marked.
+    function selection() {
+        return current < entries.count ? entries.get(current).key : "";
+    }
+
     signal moreWanted
     // The user wants to read a conversation.
     signal opened(string key)

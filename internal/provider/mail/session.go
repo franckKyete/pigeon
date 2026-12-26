@@ -182,7 +182,7 @@ func readAnswer(answer *imapclient.FetchMessageData) (one fetched, err error) {
 				one.header = []byte{} // it has none
 				continue
 			}
-			one.header, err = readLiteral(item.Literal)
+			one.header, err = readLiteral(item.Literal, maxEncoded)
 			if err != nil {
 				return one, err
 			}
@@ -193,8 +193,8 @@ func readAnswer(answer *imapclient.FetchMessageData) (one fetched, err error) {
 
 // readLiteral reads a text of a message. A server that sends more than was asked
 // for only has the start of it kept.
-func readLiteral(l imap.LiteralReader) ([]byte, error) {
-	text, err := io.ReadAll(io.LimitReader(l, maxEncoded))
+func readLiteral(l imap.LiteralReader, limit int64) ([]byte, error) {
+	text, err := io.ReadAll(io.LimitReader(l, limit))
 	var rest int64
 	if err == nil {
 		rest, err = io.Copy(io.Discard, l)

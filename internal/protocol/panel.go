@@ -7,6 +7,7 @@ type PanelRow struct {
 	ID     string `json:"id"` // always "panel"
 	Open   bool   `json:"open"`
 	Serial int64  `json:"serial"` // grows each time the panel is asked to open or close
+	Client string `json:"client"` // what the full client is called, only to show
 }
 
 // PanelSerial are the fields of the requests "panel.opened" and "panel.closed":

@@ -360,7 +360,7 @@ func (m *Manager) Set(ctx context.Context, id ID, change provider.Settings, ask 
 
 func onlyNames(s provider.Settings) bool {
 	for name := range s {
-		if name != provider.SettingName && name != provider.SettingSender {
+		if name != provider.SettingName && name != provider.SettingSender && name != provider.SettingClientName {
 			return false
 		}
 	}

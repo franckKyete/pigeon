@@ -15,6 +15,11 @@ type Prefs struct {
 	MaxSize int64
 	// QuietHours has one span for each time.Weekday.
 	QuietHours [7]Span
+	// Terminal is the command that starts a terminal, for the full client. Empty
+	// means xdg-terminal-exec.
+	Terminal []string
+	// Command is the user's own full client. Empty means aerc.
+	Command []string
 }
 
 // Span is a time of the day, in minutes after midnight, that belongs to the day
