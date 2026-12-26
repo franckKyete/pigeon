@@ -28,6 +28,15 @@ QtObject {
     property var texts: ({})
     property int quoted: 0
     property var held: []
+    // The links by their number: {address, question, error}. An address alone is
+    // a link that opens.
+    property var links: ({})
+    // The warnings of every text, and how many of its pictures are on the web.
+    property var warnings: []
+    property int web: 0
+    // The answers to "message.show_pictures" by where the pictures are from: a
+    // list of them. The web is asked about first.
+    property var pictures: ({})
     // The answer to "conversation.open_full_client": {result, reason}, {error}
     // or "hold".
     property var handOff: ({
@@ -75,6 +84,10 @@ QtObject {
                 return answerText(message);
             if (message.do === "conversation.open_full_client")
                 return answerHandOff(message);
+            if (message.do === "link.address" || message.do === "link.open")
+                return answerLink(message);
+            if (message.do === "message.show_pictures")
+                return answerPictures(message);
             say({
                 "id": message.id,
                 "ok": {}
@@ -164,7 +177,56 @@ QtObject {
                 "parts": text?.length ?? 0,
                 "blocks": text?.[message.part] ?? [],
                 "quoted": quoted,
+                "warnings": warnings,
+                "web": web,
                 "unreadable": text?.unreadable === true
+            }
+        });
+    }
+
+    function confirm(message, text, yes) {
+        say({
+            "id": message.id,
+            "confirm": {
+                "key": "key-" + message.id,
+                "text": text,
+                "yes": yes
+            }
+        });
+    }
+
+    function answerLink(message) {
+        const link = links[message.link] ?? {};
+        const address = link.address ?? "https://link" + message.link + ".example/";
+        if (message.do === "link.address")
+            say({
+                "id": message.id,
+                "ok": {
+                    "address": address
+                }
+            });
+        else if (link.error)
+            say({
+                "id": message.id,
+                "error": link.error
+            });
+        else if (link.question && !message.confirm)
+            confirm(message, link.question + "\n\n" + address, "Open anyway");
+        else
+            say({
+                "id": message.id,
+                "ok": {}
+            });
+    }
+
+    function answerPictures(message) {
+        if (message.from === "web" && !message.confirm)
+            return confirm(message, "The sender learns that you opened this email.", "Show pictures");
+        const all = pictures[message.from] ?? [];
+        say({
+            "id": message.id,
+            "ok": {
+                "pictures": message.picture ? all.filter(p => p.picture === message.picture).map(p => Object.assign({}, p, p.asked)) : all
             }
         });
     }

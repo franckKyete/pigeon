@@ -25,21 +25,23 @@ function plain(spans) {
     return spans.map(s => String(s.text)).join("");
 }
 
-function markup(spans) {
+// markup is the styled text of spans. The words of the selected link are in
+// pigeon's red.
+function markup(spans, selected) {
     let out = "";
     for (let i = 0; i < spans.length; i++) {
         const span = spans[i];
         let text = escape(span.text);
         if (i === 0 && text.startsWith(" "))
             text = "&nbsp;" + text.slice(1);
-        const colour = number(span.colour, 0xffffff);
+        const link = number(span.link, 1000000);
+        const colour = link && link === selected ? 0xec5a60 : number(span.colour, 0xffffff);
         if (colour)
             text = "<font color=\"#" + colour.toString(16).padStart(6, "0") + "\">" + text + "</font>";
         if (span.italic)
             text = "<i>" + text + "</i>";
         if (span.bold)
             text = "<b>" + text + "</b>";
-        const link = number(span.link, 1000000);
         if (link)
             text = "<a href=\"" + link + "\">" + text + "</a>";
         out += text;

@@ -57,7 +57,7 @@ Hue, lightness and "grey" (chroma below 0.04) are measured in [Oklab](https://bo
 
 ### Links
 
-- **The real address** shows when you point at a link or select it. `Ctrl+l` opens a link and `Ctrl+y` copies it, as in aerc.
+- **The real address** shows when you point at a link or select it. `Tab` and `Shift+Tab` select the next and the previous link. `Ctrl+l` opens a link and `Ctrl+y` copies it, as in aerc.
 - **Suspicious** links have an amber row below the paragraph, such as "Goes to login-check.example, not harbourbooks.example". Opening one asks first and shows the full address.
 
 A link is suspicious if:
@@ -146,7 +146,9 @@ The button appears if the email offers a way to unsubscribe, and never in Spam, 
 - **Check the address in the dialer,** after the name is resolved. Read a picture's size before decoding it: a 34 kB test file claimed 144 million pixels.
 - **The signature check** needs the original email and a DNS lookup, so do it only when the button is pressed.
 - **Stored text** carries the converter's version. After a change, a text is fetched again when it is opened ([running](running.md)).
-- **Opening the browser** goes through the one way of starting programs ([running](running.md)), with a fixed description such as "pigeon: open link", so the address stays out of the system log. Pass it as one argument, never through a shell.
+- **Opening the browser** goes through the one way of starting programs ([running](running.md)), which runs `xdg-open`. From M5 on, when pigeon is a service, it gets a fixed description such as "pigeon: open link", so the address stays out of the system log. Pass it as one argument, never through a shell.
+- **Pictures** are asked for with `message.show_pictures` ([socket](socket.md)). Each is saved as a JPEG or PNG of at most 1600 x 4000 points, turned as its Exif data says. They stay while a conversation with their message is watched.
+- **"Private and local"** is everything that isn't an ordinary address on the internet, and also every network that this computer is on, because with IPv6 the computers at home have public addresses. A proxy from the environment isn't used, as the address couldn't be checked through it.
 
 ## Long conversations
 

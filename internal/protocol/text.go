@@ -18,6 +18,10 @@ type Text struct {
 	Quoted int `json:"quoted,omitempty"`
 	// Unreadable means that there is a text, but none of it can be shown.
 	Unreadable bool `json:"unreadable,omitempty"`
+	// Warnings are about the suspicious links of this part.
+	Warnings []LinkWarning `json:"warnings,omitempty"`
+	// Web is how many pictures of the whole text would come from the internet.
+	Web int `json:"web,omitempty"`
 }
 
 // Block is one paragraph, heading, list item, table, picture or dividing line.
@@ -32,6 +36,14 @@ type Block struct {
 	Header bool       `json:"header,omitempty"` // the first row is one
 	Alt    string     `json:"alt,omitempty"`    // describes a picture
 	Link   int        `json:"link,omitempty"`   // of a picture
+	// Picture numbers the pictures of the whole text from 1, for
+	// "message.show_pictures". Source is PictureInEmail or PictureOnWeb, and
+	// empty for a picture that can't be loaded.
+	Picture int    `json:"picture,omitempty"`
+	Source  string `json:"source,omitempty"`
+	// Width and Height are what the sender says the picture's size is, if at all.
+	Width  int `json:"width,omitempty"`
+	Height int `json:"height,omitempty"`
 }
 
 // Span is a piece of text in one style.

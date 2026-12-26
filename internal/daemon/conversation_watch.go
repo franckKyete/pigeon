@@ -44,7 +44,12 @@ func (d *Daemon) conversationWatch() server.Watch {
 		}
 		reading := cache.Reading{Conversation: number}
 		changed, stop := signal.Listen(&open.cache.Changed, &open.engine.Changed)
-		return server.Live{Changed: changed, Stop: stop, Read: func(ctx context.Context) (server.Rows, error) {
+		view := d.pictures.View()
+		end := func() {
+			stop()
+			view.Close()
+		}
+		return server.Live{Changed: changed, Stop: end, Read: func(ctx context.Context) (server.Rows, error) {
 			thread, err := open.cache.Read(ctx, reading)
 			if errors.Is(err, cache.ErrNoMessage) {
 				return server.Rows{}, errNoConversation
@@ -64,6 +69,12 @@ func (d *Daemon) conversationWatch() server.Watch {
 			}
 			// The newest first: if they don't all fit, the oldest are left out.
 			rows := server.Rows{List: []server.Row{{ID: head.ID, Value: head}}}
+			numbers := make([]int64, len(thread.Messages))
+			for i, m := range thread.Messages {
+				numbers[i] = m.Number
+			}
+			// Their pictures can be loaded from now on.
+			view.Show(numbers)
 			for _, m := range thread.Messages {
 				row := messageRow(m)
 				rows.List = append(rows.List, server.Row{ID: row.ID, Value: row})

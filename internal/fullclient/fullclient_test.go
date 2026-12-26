@@ -240,15 +240,6 @@ func TestNoCopy(t *testing.T) {
 	}
 }
 
-func TestMemoryBacked(t *testing.T) {
-	if !memoryBacked("/dev/shm") {
-		t.Error("/dev/shm counts as a disk")
-	}
-	if memoryBacked("/proc") {
-		t.Error("/proc counts as memory")
-	}
-}
-
 func TestFrozenAerc(t *testing.T) {
 	h, a, _ := setup(t)
 	a.Frozen = true

@@ -10,6 +10,7 @@ Item {
 
     property var rows: []
     property bool header: false
+    property var links: null
     readonly property int gap: 16
     // What each column needs so that no cell wraps.
     readonly property var columns: {
@@ -87,6 +88,7 @@ Item {
 
                             width: table.columns[index] ?? 0
                             spans: line.head ? table.bold(modelData) : modelData
+                            links: table.links
                         }
                     }
                 }
@@ -99,6 +101,7 @@ Item {
 
                         width: line.width
                         spans: modelData
+                        links: table.links
                     }
                 }
 

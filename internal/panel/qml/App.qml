@@ -46,6 +46,12 @@ FocusScope {
         list.reset();
     }
 
+    // Says something of pigeon's own for a while.
+    function tell(words) {
+        card.hint = words;
+        forget.restart();
+    }
+
     // Hands the newest email of the open or the selected conversation to the full
     // client. Once it is open there, the panel makes room for it.
     function handOver() {
@@ -67,8 +73,7 @@ FocusScope {
                 close();
                 return;
             }
-            card.hint = "Couldn't open this email. " + (error ? error.text : ok.reason);
-            forget.restart();
+            app.tell("Couldn't open this email. " + (error ? error.text : ok.reason));
         });
     }
 
@@ -76,12 +81,14 @@ FocusScope {
         handing = false;
         forget.stop();
         card.hint = "";
+        links.drop();
     }
 
     // Shows a conversation left of the list, or another one there.
     function read(key) {
         if (key === thread.wanted || key === thread.last)
             return;
+        links.drop();
         card.conversation.clear();
         thread.wanted = key;
     }
@@ -89,6 +96,7 @@ FocusScope {
     // Back to the list alone.
     function fold() {
         thread.wanted = "";
+        links.drop();
         card.conversation.clear();
     }
 
@@ -158,6 +166,39 @@ FocusScope {
         session: session
     }
 
+    Links {
+        id: links
+
+        session: session
+        texts: texts
+        onSaid: words => app.tell(words)
+        // The panel would cover the browser.
+        onOpened: app.close()
+        onCopied: address => {
+            clipboard.text = address;
+            clipboard.selectAll();
+            clipboard.copy();
+            app.tell("Address copied");
+        }
+    }
+
+    Pictures {
+        id: pictures
+
+        session: session
+        texts: texts
+        onAsked: (question, again) => links.ask(question, again)
+        onSaid: words => app.tell(words)
+    }
+
+    // Only to copy an address.
+    TextEdit {
+        id: clipboard
+
+        visible: false
+        textFormat: TextEdit.PlainText
+    }
+
     // A reason stays long enough to be read.
     Timer {
         id: forget
@@ -204,5 +245,16 @@ FocusScope {
         onFullClientRequested: app.handOver()
         onCloseRequested: app.close()
         onMoreWanted: list.loadMore()
+        question: links.question
+        onAnswered: yes => links.answer(yes)
+        onOpenLinkRequested: link => link ? links.open(link.key, link.link) : app.tell("Select a link with Tab first")
+        onCopyLinkRequested: link => link ? links.copy(link.key, link.link) : app.tell("Select a link with Tab first")
+        conversation.onLinkClicked: (key, link) => links.open(key, link)
+        conversation.onPointedChanged: if (card.conversation.pointed)
+            links.look(card.conversation.pointed.key, card.conversation.pointed.link)
+        conversation.onInsideWanted: key => pictures.inside(key)
+        conversation.onPictureWanted: (key, picture) => pictures.one(key, picture)
+        conversation.onWebWanted: key => pictures.web(key)
+        conversation.onBackOnline: pictures.retry()
     }
 }

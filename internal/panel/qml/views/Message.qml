@@ -34,7 +34,46 @@ Item {
         ], all.slice(first).filter(b => !b.folded));
     }
 
+    // The number of the link that the keys have selected here, or 0.
+    property int selected: 0
+    // It shows pictures that are parts of the email, which appear by themselves.
+    readonly property bool inside: open && textState.blocks.some(b => b.source === "email")
+
     signal toggled
+    signal linkClicked(int link)
+    // 0 means that none is pointed at any more.
+    signal linkHovered(int link)
+    signal pictureWanted(int picture)
+    signal insideWanted
+    signal webWanted
+
+    function clickLink(link) {
+        linkClicked(link);
+    }
+
+    function hoverLink(link) {
+        linkHovered(link);
+    }
+
+    onInsideChanged: if (inside)
+        insideWanted()
+    Component.onCompleted: if (inside)
+        insideWanted()
+
+    // The links that are drawn, from the top: {link, item, at}.
+    function links() {
+        let found = [];
+        for (let i = 0; i < blocks.count; i++) {
+            const one = blocks.itemAt(i)?.item;
+            for (const link of one?.linkNumbers ?? [])
+                found.push({
+                    "link": link,
+                    "item": one,
+                    "at": one.where(link)
+                });
+        }
+        return found;
+    }
     signal moreWanted
     signal quoteWanted
 
@@ -130,7 +169,17 @@ Item {
             width: parent.width
             spacing: 9
 
+            // pigeond says what the sender learns before anything is loaded.
+            TextButton {
+                visible: message.textState.web > 0 && !message.textState.webShown
+                text: message.textState.webLoading ? "Loading pictures…" : "Show pictures"
+                onClicked: if (!message.textState.webLoading)
+                    message.webWanted()
+            }
+
             Repeater {
+                id: blocks
+
                 model: message.open ? message.entries : []
 
                 delegate: Loader {
@@ -147,6 +196,8 @@ Item {
                         Block {
                             width: entry.width
                             content: entry.modelData
+                            mail: message
+                            kept: message.textState
                         }
                     }
 

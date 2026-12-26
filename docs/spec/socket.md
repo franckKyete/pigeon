@@ -58,7 +58,7 @@
 - **"ok" means the daemon has stored it,** not that the mail server has done it. Whatever comes later arrives through what you watch.
 - **Errors** have a kind for programs and a text for people: `not_allowed`, `not_found`, `not_supported`, `changed`, `offline`, `locked`, `too_large`, `bad_request`, `unknown_request`, `sign_in`, `failed`. The server's own words are in a separate field.
 - **The panel's `opened` and `closed`** carry the number from the watch `panel`, so that a late answer about an earlier opening is ignored.
-- **Questions are asked by the daemon,** so neither a panel mistake nor a tool can skip one. They cover suspicious links, a forgotten attachment, a different organizer, unsubscribing, certificates, removing an account and quitting. A key works once, only for exactly that request, and only while nothing about it has changed.
+- **Questions are asked by the daemon,** so neither a panel mistake nor a tool can skip one. They cover suspicious links, pictures from the internet, a forgotten attachment, a different organizer, unsubscribing, certificates, removing an account and quitting. A key works once, only for exactly that request, and only while nothing about it has changed.
 - **After a lost connection** a client connects and watches again. It gets the whole state, so nothing has to be replayed.
 - **Repeating a request is safe.** A draft can be sent only once: a second `draft.send` returns the outbox entry of the first.
 
@@ -101,6 +101,8 @@ A watch with the `id` of a running one takes its place, which is how a client as
 
 - **`draft.new`** names the kind: new, reply, reply to all, forward, or forward as a file, with or without the quote. The daemon returns the finished draft, so quoting and choosing the sender exist in one place.
 - **`message.text`** gives one part of a message's text as blocks, and fetches it first if it isn't stored. It isn't part of the watch, because all rows of a watch have to fit on one line, and the texts of a few long emails wouldn't.
+- **`link.open`** and **`link.address`** name a link by its message and its number, as in the blocks of `message.text`. Only web links open.
+- **`message.show_pictures`** loads the pictures that are parts of an email (`"from": "email"`, or one large one by its number) or those from the internet (`"from": "web"`, asked about every time). It answers with the paths of pigeon's own copies. The message's conversation has to be watched, because the copies are removed when it no longer is.
 - **`message.seen`** carries the IDs of messages on screen ([reading](reading.md)).
 - **`open_full_client`** takes the conversation, and the message if it isn't the newest. It answers with one of [full client](full-client.md)'s four results.
 

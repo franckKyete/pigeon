@@ -9,31 +9,22 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"syscall"
 	"time"
 
-	"github.com/franckKyete/pigeon/internal/dumps"
-	"github.com/franckKyete/pigeon/internal/logs"
+	"github.com/franckKyete/pigeon/internal/programs"
 )
 
 // window is what a terminal that pigeon starts is called, so that it can be
 // found again.
 const window = "pigeon-aerc"
 
-// run starts a program, without a shell, which lives on without pigeon. How it
-// ended comes on the channel.
+// run starts a program, which lives on without pigeon. How it ended comes on
+// the channel.
 func run(args []string) (<-chan error, error) {
-	cant := fmt.Errorf("%s can't be started", args[0])
-	path, err := exec.LookPath(args[0])
+	exited, err := programs.Start(args)
 	if err != nil {
-		return nil, cant
+		return nil, fmt.Errorf("%s can't be started", args[0])
 	}
-	cmd, err := dumps.Start(path, args[1:], &syscall.SysProcAttr{Setsid: true})
-	if err != nil {
-		return nil, cant
-	}
-	exited := make(chan error, 1)
-	logs.Go(func() { exited <- cmd.Wait() })
 	return exited, nil
 }
 

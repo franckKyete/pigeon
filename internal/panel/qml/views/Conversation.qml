@@ -31,6 +31,28 @@ Item {
     // How many messages unfold by themselves at most. Thousands of unread ones,
     // each asking for its text, would keep the panel busy for seconds.
     readonly property int most: 20
+    // The link that the keys have selected and the one that is pointed at:
+    // {key, link}, or null.
+    property var selected: null
+    property var hovered: null
+    // The one whose address is shown.
+    readonly property var pointed: hovered ?? selected
+
+    signal linkClicked(string key, int link)
+    signal pictureWanted(string key, int picture)
+    signal insideWanted(string key)
+    signal webWanted(string key)
+    // The server can be reached again.
+    signal backOnline
+
+    property bool wasOffline: false
+    onHeadChanged: if (head?.online === false) {
+        wasOffline = true;
+    } else if (head && wasOffline) {
+        wasOffline = false;
+        backOnline();
+    }
+
     // Where each row is, by its ID.
     property var positions: new Map()
     // Unread messages further down than what is being read.
@@ -41,6 +63,9 @@ Item {
 
     // Another conversation is about to be shown.
     function clear() {
+        selected = null;
+        hovered = null;
+        wasOffline = false;
         anchor = "";
         passed = "";
         offset = 0;
@@ -99,8 +124,46 @@ Item {
         restore();
     }
 
+    // Selects the next link, or with -1 the one before, and brings it into view.
+    function stepLink(by) {
+        let all = [];
+        for (let i = 0; i < repeater.count; i++) {
+            const message = repeater.itemAt(i);
+            if (!message.open)
+                continue;
+            for (const one of message.links()) {
+                if (!all.some(a => a.key === message.key && a.link === one.link))
+                    all.push({
+                        "key": message.key,
+                        "link": one.link,
+                        "y": one.item.mapToItem(flick.contentItem, 0, 0).y + one.at * one.item.height
+                    });
+            }
+        }
+        if (!all.length)
+            return;
+        let at = all.findIndex(a => a.key === selected?.key && a.link === selected?.link);
+        if (at >= 0)
+            at = (at + by + all.length) % all.length;
+        else if (by > 0)
+            at = Math.max(0, all.findIndex(a => a.y >= flick.contentY));
+        else
+            at = all.reduce((last, a, i) => a.y < flick.contentY + flick.height ? i : last, all.length - 1);
+        const next = all[at];
+        selected = {
+            "key": next.key,
+            "link": next.link
+        };
+        if (next.y < flick.contentY || next.y > flick.contentY + flick.height - 60)
+            scroll(next.y - flick.height / 3 - flick.contentY);
+    }
+
     function act(action) {
         switch (action) {
+        case "nextLink":
+            return stepLink(1);
+        case "previousLink":
+            return stepLink(-1);
         case "down":
             return scroll(step);
         case "up":
@@ -234,6 +297,11 @@ Item {
         }
         column.forceLayout();
         restore();
+        // Pictures inside the emails are asked for again after a lost connection.
+        for (let i = 0; i < repeater.count; i++) {
+            if (repeater.itemAt(i).inside)
+                insideWanted(repeater.itemAt(i).key);
+        }
     }
 
     onRowsChanged: sync()
@@ -330,6 +398,15 @@ Item {
                 delegate: Message {
                     width: column.width
                     textState: view.texts.of(key)
+                    selected: view.selected?.key === key ? view.selected.link : 0
+                    onLinkClicked: link => view.linkClicked(key, link)
+                    onLinkHovered: link => view.hovered = link ? {
+                        "key": key,
+                        "link": link
+                    } : null
+                    onPictureWanted: picture => view.pictureWanted(key, picture)
+                    onInsideWanted: view.insideWanted(key)
+                    onWebWanted: view.webWanted(key)
                     onToggled: {
                         view.capture();
                         view.toggle(key);
@@ -344,6 +421,35 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    // The real address of a link. Nothing here takes the pointer, so it can't
+    // take the link from under it.
+    Rectangle {
+        visible: address.text !== ""
+        anchors {
+            left: parent.left
+            right: parent.right
+            bottom: parent.bottom
+            margins: 8
+        }
+        height: address.implicitHeight + 12
+        radius: 6
+        color: Theme.selected
+        border.color: "#3a3737"
+
+        Label {
+            id: address
+
+            x: 8
+            y: 6
+            width: parent.width - 16
+            text: view.pointed ? view.texts.of(view.pointed.key).addresses[view.pointed.link] ?? "" : ""
+            color: Theme.secondary
+            font.pixelSize: 11
+            wrapMode: Text.WrapAnywhere
+            maximumLineCount: 4
         }
     }
 

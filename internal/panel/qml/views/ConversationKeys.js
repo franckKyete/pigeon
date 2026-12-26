@@ -8,8 +8,17 @@ function action(event) {
     if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier))
         return "";
     if (event.modifiers & Qt.ControlModifier)
-        return event.key === Qt.Key_D ? "halfDown" : event.key === Qt.Key_U ? "halfUp" : "";
+        return {
+            [Qt.Key_D]: "halfDown",
+            [Qt.Key_U]: "halfUp",
+            [Qt.Key_L]: "openLink",
+            [Qt.Key_Y]: "copyLink"
+        }[event.key] ?? "";
     switch (event.key) {
+    case Qt.Key_Tab:
+        return "nextLink";
+    case Qt.Key_Backtab:
+        return "previousLink";
     case Qt.Key_Escape:
         return "back";
     case Qt.Key_Down:

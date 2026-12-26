@@ -5,7 +5,6 @@ package mail
 import (
 	"context"
 	"errors"
-	"io"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -393,10 +392,6 @@ func (a *Account) OpenFolder(context.Context, provider.FolderID, provider.Cursor
 }
 
 func (a *Account) Complete(context.Context, provider.ConversationKey) ([]provider.Message, error) {
-	return nil, provider.ErrNotSupported
-}
-
-func (a *Account) Attachment(context.Context, provider.MessageID, string) (io.ReadCloser, error) {
 	return nil, provider.ErrNotSupported
 }
 
