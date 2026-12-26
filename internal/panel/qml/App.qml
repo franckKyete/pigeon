@@ -64,10 +64,27 @@ FocusScope {
             show(at.folder, at.account ?? "", at.name ?? "");
         else
             show("inbox", "", "Inbox");
+        dropRemoved();
         if (at.conversation) {
             card.inbox.follow(at.conversation);
             read(at.conversation);
         }
+    }
+
+    // Neither filters by an account that is gone, nor lists a folder of one.
+    function dropRemoved() {
+        if (!accounts.loaded)
+            return;
+        const gone = id => id !== "" && !accounts.rows.some(a => a.id === id);
+        const folderGone = place.folder !== "inbox" && gone(place.account);
+        if (gone(filter))
+            filter = "";
+        else if (!folderGone)
+            return;
+        if (folderGone)
+            show("inbox", "", "Inbox");
+        else
+            show(place.folder, place.account, place.name);
     }
 
     function show(folder, account, name) {
@@ -224,6 +241,7 @@ FocusScope {
         id: accounts
 
         session: session
+        onUpdated: app.dropRemoved()
     }
 
     FoldersWatch {

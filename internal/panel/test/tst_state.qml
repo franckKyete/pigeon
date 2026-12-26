@@ -182,6 +182,56 @@ Item {
             compare(asked("panel.opened").length, 1);
         }
 
+        function test_drops_a_removed_account_data() {
+            return [
+                {
+                    "tag": "filter",
+                    "at": {
+                        "filter": "2"
+                    }
+                },
+                {
+                    "tag": "folder",
+                    "at": {
+                        "folder": "Committee",
+                        "account": "2",
+                        "name": "Committee"
+                    }
+                }
+            ];
+        }
+
+        // An account that is gone is neither filtered by nor listed, whether it
+        // goes while the panel is open or was gone when the panel comes back.
+        function test_drops_a_removed_account(data) {
+            const left = [MadeUp.accounts[0]];
+            function usual() {
+                compare(app.filter, "");
+                compare(daemon.watching.list.folder, "inbox");
+                compare(daemon.watching.list.account, undefined);
+            }
+            daemon.set("accounts", MadeUp.accounts);
+            daemon.setOpen(true, data.at);
+            app.onScreen();
+            compare(app.filter || app.place.account, "2");
+            daemon.set("accounts", left);
+            usual();
+            // Gone before the panel is told where it was.
+            daemon.setOpen(true, data.at);
+            usual();
+            // And the accounts arrive after that.
+            harness.destroy();
+            init();
+            daemon.problems = {
+                "accounts": "Pigeon is still starting"
+            };
+            daemon.tell("accounts");
+            daemon.setOpen(true, data.at);
+            daemon.problems = {};
+            daemon.set("accounts", left);
+            usual();
+        }
+
         function test_opens_at_a_conversation_of_the_inbox() {
             openWithMail();
             keyClick(Qt.Key_Escape);

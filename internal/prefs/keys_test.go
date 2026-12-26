@@ -81,6 +81,8 @@ func TestKeyMistakes(t *testing.T) {
 		"[keys.list]\nnext = [\"n\"]\nlast=[\"n\"]": `line 3: "keys.list.last" has "n", which "keys.list.next" has too`,
 		"[keys.list]\narchive = [\"e\"]":            `pigeon has no setting "keys.list.archive"`,
 		"[keys.writing]\nsend = [\"e\"]":            `pigeon has no setting "keys.writing"`,
+		"[keys.list]\nhelp = [\"?\"]":               `has ?, which can't be changed`,
+		"[keys.email]\nup = [\"?\"]":                `has ?, which can't be changed`,
 	} {
 		p, mistakes := Parse([]byte(text))
 		if len(mistakes) != 1 || !strings.Contains(mistakes[0].String(), want) {
@@ -89,5 +91,18 @@ func TestKeyMistakes(t *testing.T) {
 		if !slices.Equal(p.Keys[ListView]["next"], []string{"j"}) {
 			t.Errorf("%q: a file with a mistake changed the keys", text)
 		}
+	}
+}
+
+// "config check" names every mistake, also a key given twice beside another one.
+func TestEveryKeyMistake(t *testing.T) {
+	_, mistakes := Parse([]byte("[storage]\nmax_age = 5\n[keys.list]\nfirst = [\"c\"]\nnext = \"j\"\nlast = [\"j\"]"))
+	var got []int
+	for _, m := range mistakes {
+		got = append(got, m.Line)
+	}
+	// The wrong value of next says nothing about which keys it has.
+	if !slices.Equal(got, []int{2, 4, 5}) {
+		t.Errorf("mistakes: %v", mistakes)
 	}
 }

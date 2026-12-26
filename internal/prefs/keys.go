@@ -41,7 +41,7 @@ var actions = []action{
 	{ListView, "back", []string{"q"}},
 	{ListView, "folders", []string{"c"}},
 	{ListView, "full_client", []string{"x"}},
-	{ListView, "help", []string{"?"}},
+	{ListView, "help", nil},
 	{EmailView, "down", []string{"j"}},
 	{EmailView, "up", []string{"k"}},
 	{EmailView, "half_down", []string{"Ctrl+d"}},
@@ -54,14 +54,14 @@ var actions = []action{
 	{EmailView, "back", []string{"q"}},
 	{EmailView, "folders", []string{"c"}},
 	{EmailView, "full_client", []string{"x"}},
-	{EmailView, "help", []string{"?"}},
+	{EmailView, "help", nil},
 }
 
 // named are the keys that are written as a word.
 var named = []string{"PgUp", "PgDn", "Home", "End", "Space", "Tab", "Backspace", "Delete"}
 
 // fixed are the keys that always do the same.
-var fixed = []string{"Esc", "Enter", "Up", "Down", "Left", "Right"}
+var fixed = []string{"Esc", "Enter", "Up", "Down", "Left", "Right", "?"}
 
 // Keys are the keys of every action that can have some, by view and action.
 type Keys map[string]map[string][]string
@@ -90,7 +90,7 @@ func keySettings() []setting {
 		}
 		switch {
 		case a.view == ListView && a.name == "next":
-			s.about = "The keys of the list. A list replaces the default keys of an action, and []\nremoves them. Esc, Enter and the arrows always do what they do."
+			s.about = "The keys of the list. A list replaces the default keys of an action, and []\nremoves them. Esc, Enter, the arrows and ? always do what they do."
 		case a.view == EmailView && a.name == "down":
 			s.about = "The keys of an open email."
 		}
@@ -132,7 +132,8 @@ func keyList(view, name string) func(*Prefs, any) string {
 }
 
 // keysTwice refuses a key that does two things in one view. It names the action
-// that the file gave the key to.
+// that the file gave the key to. An action whose value is wrong in itself says
+// nothing about its keys, so it is left out.
 func (r *reader) keysTwice(file map[string]any) {
 	keys, _ := file["keys"].(map[string]any)
 	for view, byName := range r.prefs.Keys {
@@ -141,7 +142,8 @@ func (r *reader) keysTwice(file map[string]any) {
 		// Those of the file come last, so that they are the ones named.
 		for _, ofFile := range []bool{false, true} {
 			for _, a := range actions {
-				if _, ok := written[a.name]; a.view != view || ok != ofFile {
+				_, ok := written[a.name]
+				if a.view != view || ok != ofFile || r.wrong["keys."+view+"."+a.name] {
 					continue
 				}
 				for _, k := range byName[a.name] {

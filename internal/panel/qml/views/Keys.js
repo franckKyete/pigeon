@@ -20,7 +20,7 @@ var table = [
     {"view": "list", "action": "back", "name": "back", "label": "Close", "keys": ["q"], "fixed": ["Esc"]},
     {"view": "list", "action": "folders", "name": "folders", "label": "Folders and accounts", "keys": ["c"], "fixed": []},
     {"view": "list", "action": "fullClient", "name": "full_client", "label": "Open in the full client", "keys": ["x"], "fixed": []},
-    {"view": "list", "action": "help", "name": "help", "label": "Show the keys", "keys": ["?"], "fixed": []},
+    {"view": "list", "action": "help", "name": "help", "label": "Show the keys", "keys": [], "fixed": ["?"]},
     {"view": "email", "action": "down", "name": "down", "label": "Scroll down", "keys": ["j"], "fixed": ["Down"]},
     {"view": "email", "action": "up", "name": "up", "label": "Scroll up", "keys": ["k"], "fixed": ["Up"]},
     {"view": "email", "action": "halfDown", "name": "half_down", "label": "Half a page down", "keys": ["Ctrl+d"], "fixed": []},
@@ -33,7 +33,7 @@ var table = [
     {"view": "email", "action": "back", "name": "back", "label": "Back to the list", "keys": ["q"], "fixed": ["Esc"]},
     {"view": "email", "action": "folders", "name": "folders", "label": "Folders and accounts", "keys": ["c"], "fixed": []},
     {"view": "email", "action": "fullClient", "name": "full_client", "label": "Open in the full client", "keys": ["x"], "fixed": []},
-    {"view": "email", "action": "help", "name": "help", "label": "Show the keys", "keys": ["?"], "fixed": []}
+    {"view": "email", "action": "help", "name": "help", "label": "Show the keys", "keys": [], "fixed": ["?"]}
 ];
 
 var words = ({})
