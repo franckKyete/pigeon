@@ -18,7 +18,8 @@ type File struct {
 
 // FileFields are the fields of the requests "message.open_file",
 // "message.save_file" and "message.cancel_file". The first two are answered once
-// the file is there, or isn't going to be.
+// the file is there, or isn't going to be. Ending the watch of the conversation
+// stops an open, and not a save.
 type FileFields struct {
 	Message string `json:"message"`
 	File    int    `json:"file"`

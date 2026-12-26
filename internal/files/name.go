@@ -53,14 +53,20 @@ func Name(said, mediaType string) string {
 		return name
 	}
 	ending := filepath.Ext(name)
-	if len(ending) > maxEnding {
+	kept := len(ending) <= maxEnding
+	if !kept {
 		ending = ""
 	}
 	at := maxName - len(ending)
 	for !utf8.RuneStart(name[at]) {
 		at--
 	}
-	return trim(name[:at]) + ending
+	cut := trim(name[:at])
+	if !kept {
+		// What a dot now comes before was never the ending of the file.
+		cut = strings.ReplaceAll(cut, ".", "_")
+	}
+	return cut + ending
 }
 
 // trim removes what would hide a file, or an ending.

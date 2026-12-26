@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -31,6 +32,9 @@ func TestNames(t *testing.T) {
 		{"", "application/PDF", "attachment.pdf"},
 		{" . ", "application/x-thing", "attachment"},
 		{long + ".exe", "", long[:196] + ".exe"},
+		// A cut never leaves an ending that the name didn't have.
+		{long[:196] + ".pdf." + strings.Repeat("x", 30), "", long[:196] + "_pdf"},
+		{"a.pdf." + long, "", "a_pdf_" + long[:194]},
 		{strings.Repeat("é", 300) + ".txt", "", strings.Repeat("é", 98) + ".txt"},
 	} {
 		if got := Name(c.said, c.mediaType); got != c.want {
@@ -80,7 +84,7 @@ func TestPrograms(t *testing.T) {
 		opens         bool
 	}{
 		{"a.pdf", "%PDF-1.7 made up", true},
-		{"a.PNG", "\x89PNG made up", true},
+		{"a.PNG", "\x89PNG\r\n\x1a\n made up", true},
 		{"a.txt", "Hello", true},
 		{"a.docx", string(zipWith("word/document.xml")), true},
 		{"a.odt", string(zipWith("META-INF/manifest.xml")), true},
@@ -104,9 +108,47 @@ func TestPrograms(t *testing.T) {
 		{"a.pdf", "\xef\xbb\xbf\n <!DOCTYPE html><p>", false},
 		{"a.zip", string(zipWith("META-INF/MANIFEST.MF")), false},
 		{"a.xls", installer, false},
+		// Pages that hide from a look at the first bytes.
+		{"x.pdf", "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>", false},
+		{"t.pdf", "<title>made up</title>", false},
+		{"p.pdf", "\n\n\n<p><script>x()</script>", false},
+		{"f.pdf", "\f<html>", false},
+		{"x.png", "<?xml version=\"1.0\"?>\n<html xmlns=\"http://www.w3.org/1999/xhtml\"/>", false},
+		{"t.txt", "<title>made up</title>", false},
+		{"p.txt", "\n\n\n<p><script>x()</script>", false},
+		{"f.txt", "\f<html>", false},
+		{"x.md", "<?xml version=\"1.0\"?><svg/>", false},
+		{"s.csv", "a,b\n<svg:svg xmlns:svg=\"x\">", false},
+		{"u.log", "\xff\xfe<\x00h\x00t\x00m\x00l\x00>\x00", false},
+		{"b.txt", "From: a@x.example\nSubject: x\n\n<html>", false},
+		{"s.eml", "Subject: x\n\n<html><script>x()</script>", false},
+		// A binary ending has its own mark, or it isn't opened.
+		{"w.pdf", "just words", false},
+		{"w.jpg", "just words", false},
+		{"w.zip", "just words", false},
+		{"w.mp3", "\xff\xfe<\x00a\x00>\x00", false},
+		{"w.mp4", "<!--ftyp--> made up", false},
+		// What these say at their start is taken for mail, events and contacts,
+		// also with a page inside.
+		{"m.eml", "From: a@x.example\nSubject: x\n\n<html><body>Hi</body></html>", true},
+		{"m.ics", "BEGIN:VCALENDAR\nX-ALT-DESC:<html></html>\n", true},
+		{"m.vcf", "BEGIN:VCARD\nNOTE:<p>x</p>\n", true},
+		{"a.txt", "Ada <ada@x.example> wrote: 1 < 2, see <https://x.example/>", true},
+		{"a.jpg", "\xff\xd8\xff\xe0 made up", true},
+		{"b.jpg", "\x89PNG\r\n\x1a\n a picture of another kind", true},
+		{"a.gif", "GIF89a made up", true},
+		{"a.webp", "RIFF\x00\x00\x00\x00WEBP", true},
+		{"a.mp4", "\x00\x00\x00\x18ftypisom", true},
+		{"a.mp3", "ID3\x04 made up", true},
+		{"a.mkv", "\x1a\x45\xdf\xa3 made up", true},
+		{"a.ogg", "OggS made up", true},
+		{"a.gz", "\x1f\x8b made up", true},
+		{"a.tar", strings.Repeat("a", 257) + "ustar", true},
+		{"a.rtf", "{\\rtf1 made up}", true},
+		{"b.doc", "{\\rtf1 made up}", true},
 	} {
 		s := memoryStore(t)
-		path, err := s.Put(c.name, bytesOf(c.content))
+		path, err := s.Put("x", c.name, 0, bytesOf(c.content))
 		if c.opens && (err != nil || len(all(s.folder)) != 1) {
 			t.Errorf("%s %.12q isn't opened: %v", c.name, c.content, err)
 		}
@@ -118,7 +160,7 @@ func TestPrograms(t *testing.T) {
 
 func TestOpenedFiles(t *testing.T) {
 	s := memoryStore(t)
-	path, err := s.Put("a.txt", bytesOf("Hello"))
+	path, err := s.Put("x", "a.txt", 0, bytesOf("Hello"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +177,53 @@ func TestOpenedFiles(t *testing.T) {
 	if left := all(s.folder); len(left) != 0 {
 		t.Errorf("a new start keeps %v", left)
 	}
+}
+
+// openedAs puts a file of four bytes and says whether it had to be written.
+func openedAs(t *testing.T, s *Store, of string) (path string, written bool) {
+	t.Helper()
+	path, err := s.Put(of, of+".txt", 4, func(w io.Writer) error {
+		written = true
+		_, err := io.WriteString(w, "four")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path, written
+}
+
+// Opened files share a small folder with every program of the user.
+func TestOpenedFilesDontPileUp(t *testing.T) {
+	s := memoryStore(t)
+	s.most = 10
+	first, _ := openedAs(t, s, "a")
+	openedAs(t, s, "b")
+	if path, written := openedAs(t, s, "a"); written || path != first {
+		t.Error("the same attachment was written again")
+	}
+	// There is room for two: the one opened longest ago goes.
+	openedAs(t, s, "c")
+	if left := all(s.folder); !slices.Equal(sorted(left), []string{"a.txt", "c.txt"}) {
+		t.Errorf("left: %v", left)
+	}
+	// One that is larger than all the room is still opened, alone.
+	s.most = 1
+	openedAs(t, s, "d")
+	if left := all(s.folder); !slices.Equal(left, []string{"d.txt"}) {
+		t.Errorf("left: %v", left)
+	}
+	// One that something else removed is written again.
+	path, _ := openedAs(t, s, "d")
+	os.Remove(path)
+	if _, written := openedAs(t, s, "d"); !written {
+		t.Error("a removed copy counts as there")
+	}
+}
+
+func sorted(s []string) []string {
+	slices.Sort(s)
+	return s
 }
 
 var errCut = errors.New("cut off")

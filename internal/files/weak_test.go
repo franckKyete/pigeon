@@ -35,8 +35,8 @@ func TestNamesWithout(t *testing.T) {
 
 func TestProgramsWithout(t *testing.T) {
 	without(t, weak.NoPrograms, func(t *testing.T) bool {
-		_, byName := memoryStore(t).Put("a.sh", bytesOf("echo"))
-		_, byContent := memoryStore(t).Put("a.pdf", bytesOf("#!/bin/sh"))
+		_, byName := memoryStore(t).Put("x", "a.sh", 0, bytesOf("echo"))
+		_, byContent := memoryStore(t).Put("x", "a.pdf", 0, bytesOf("#!/bin/sh"))
 		return byName != nil && byContent != nil
 	})
 }
@@ -45,7 +45,7 @@ func TestOpenedFilesWithout(t *testing.T) {
 	without(t, weak.OnlyInMemory, func(t *testing.T) bool {
 		disk := memoryStore(t)
 		disk.memory = func(string) bool { return false }
-		_, err := disk.Put("a.txt", bytesOf("Hello"))
+		_, err := disk.Put("x", "a.txt", 0, bytesOf("Hello"))
 		return errors.Is(err, ErrNotMemory) && len(all(disk.folder)) == 0
 	})
 }
@@ -89,7 +89,7 @@ func TestSavingLeavesNoHalfFile(t *testing.T) {
 	}
 	without(t, weak.OnlyWhole, func(t *testing.T) bool {
 		s := memoryStore(t)
-		_, err := s.Put("a.txt", half)
+		_, err := s.Put("x", "a.txt", 0, half)
 		return errors.Is(err, errCut) && len(all(s.folder)) == 0
 	})
 }

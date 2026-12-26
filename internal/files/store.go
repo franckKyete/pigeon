@@ -7,6 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/weak"
@@ -25,7 +29,22 @@ type Store struct {
 	runtime, folder string
 	// memory is replaced in tests.
 	memory func(string) bool
+
+	mu sync.Mutex
+	// copies are the files that are there, the one opened longest ago first.
+	copies []fileCopy
+	// most is how much they may take together. Tests set it.
+	most int64
 }
+
+type fileCopy struct {
+	of, path string
+	size     int64
+}
+
+// maxStored is how much opened files may take of the runtime folder, which every
+// program of the user shares and which is small: at most a quarter of it.
+const maxStored = 256 << 20
 
 // NewStore uses pigeon's private folder, and removes what an earlier run left
 // there.
@@ -36,14 +55,70 @@ func NewStore(runtime string) *Store {
 }
 
 // Clear removes every file.
-func (s *Store) Clear() { os.RemoveAll(s.folder) }
+func (s *Store) Clear() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.copies = nil
+	os.RemoveAll(s.folder)
+}
+
+// limit is how much the opened files may take together.
+func (s *Store) limit() int64 {
+	if s.most != 0 {
+		return s.most
+	}
+	var f unix.Statfs_t
+	if unix.Statfs(s.folder, &f) != nil {
+		return maxStored
+	}
+	return min(maxStored, int64(f.Blocks)*f.Bsize/4)
+}
+
+// room removes the files opened longest ago until those that are left, and more
+// bytes beside them, are within the limit. The newest keep of them stay. s is
+// locked.
+func (s *Store) room(more int64, keep int) {
+	total := more
+	for _, c := range s.copies {
+		total += c.size
+	}
+	for limit := s.limit(); total > limit && len(s.copies) > keep; s.copies = s.copies[1:] {
+		total -= s.copies[0].size
+		os.RemoveAll(filepath.Dir(s.copies[0].path))
+	}
+}
+
+// again returns the copy that an earlier opening left, if it is still there.
+func (s *Store) again(of, name string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, c := range s.copies {
+		if c.of != of {
+			continue
+		}
+		s.copies = slices.Delete(s.copies, i, i+1)
+		if _, err := os.Stat(c.path); err != nil || filepath.Base(c.path) != name {
+			os.RemoveAll(filepath.Dir(c.path))
+			return "", false
+		}
+		s.copies = append(s.copies, c)
+		return c.path, true
+	}
+	return "", false
+}
 
 // Put writes a file under a name that Name has made, in a folder of its own, for
 // opening. It can only be read, so that no program takes it for the user's own
 // copy. A file that isn't written whole, or would run, is removed again.
-func (s *Store) Put(name string, fill func(io.Writer) error) (path string, err error) {
+//
+// of names the attachment: one that is here already isn't written again. size is
+// about how large it is, so that room is made first.
+func (s *Store) Put(of, name string, size int64, fill func(io.Writer) error) (path string, err error) {
 	if !Opens(name) {
 		return "", ErrProgram
+	}
+	if path, ok := s.again(of, name); ok {
+		return path, nil
 	}
 	for _, dir := range []string{s.runtime, s.folder} {
 		if err := paths.Private(dir); err != nil {
@@ -53,6 +128,9 @@ func (s *Store) Put(name string, fill func(io.Writer) error) (path string, err e
 	if !s.memory(s.folder) && !weak.Without(weak.OnlyInMemory) {
 		return "", ErrNotMemory
 	}
+	s.mu.Lock()
+	s.room(size, 0)
+	s.mu.Unlock()
 	dir, err := os.MkdirTemp(s.folder, "*")
 	if err != nil {
 		return "", err
@@ -78,5 +156,14 @@ func (s *Store) Put(name string, fill func(io.Writer) error) (path string, err e
 	if err != nil {
 		return "", err
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.copies = append(s.copies, fileCopy{of, path, info.Size()})
+	// The one that is about to be opened stays, however large it is.
+	s.room(0, 1)
 	return path, nil
 }

@@ -4,7 +4,6 @@ package daemon
 
 import (
 	"context"
-	"io"
 	"os"
 
 	"github.com/franckKyete/pigeon/internal/files"
@@ -17,12 +16,12 @@ import (
 // there.
 func (d *Daemon) saveFileRequest() server.Request {
 	return server.Define("message.save_file", server.All, func(ctx context.Context, f protocol.FileFields) (any, error) {
-		return d.withFile(ctx, f, func(_ context.Context, name string, fill func(io.Writer) error) (protocol.FileDone, error) {
+		return d.withFile(ctx, f, false, func(_ context.Context, w wanted) (protocol.FileDone, error) {
 			home, err := os.UserHomeDir()
 			if err != nil {
 				return protocol.FileDone{}, err
 			}
-			saved, err := files.Saver{}.Save(files.Downloads(home), name, fill)
+			saved, err := files.Saver{}.Save(files.Downloads(home), w.name, w.fill)
 			if err != nil {
 				return protocol.FileDone{}, err
 			}

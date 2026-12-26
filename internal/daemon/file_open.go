@@ -4,7 +4,6 @@ package daemon
 
 import (
 	"context"
-	"io"
 
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/protocol"
@@ -15,8 +14,8 @@ import (
 // program. What would run as a program isn't even fetched.
 func (d *Daemon) openFileRequest() server.Request {
 	return server.Define("message.open_file", server.All, func(ctx context.Context, f protocol.FileFields) (any, error) {
-		return d.withFile(ctx, f, func(ctx context.Context, name string, fill func(io.Writer) error) (protocol.FileDone, error) {
-			path, err := d.files.Put(name, fill)
+		return d.withFile(ctx, f, true, func(ctx context.Context, w wanted) (protocol.FileDone, error) {
+			path, err := d.files.Put(w.of, w.name, w.size, w.fill)
 			if err != nil {
 				return protocol.FileDone{}, err
 			}

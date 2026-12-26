@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -256,38 +257,55 @@ func TestAttachments(t *testing.T) {
 	}
 }
 
-// Leaving the conversation cancels what is being fetched for it.
+// Leaving the conversation cancels an open, as nothing should pop up later, and
+// never a save, which only the user's own cancel stops.
 func TestAttachmentLeft(t *testing.T) {
-	c := testkit.NewComputer(t)
-	c.RuntimeInMemory()
-	authority := testkit.NewAuthority(t)
-	c.Setenv("SSL_CERT_FILE", authority.File)
-	cert := authority.Issue()
-	dovecot := testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: cert})
-	faults := testkit.StartFaults(t, cert, dovecot.Plain)
-	m := mailServers{&testkit.Dovecot{TLS: faults.Address}, testkit.StartSendingServer(t, &cert), cert}
-	box := dovecot.Mailbox(t, "left")
-	p := c.FakePanel()
-	p.Set("mode", "files")
-	programs := filepath.Join(c.Dir, "programs")
-	p.Install(programs)
-	c.Setenv("PATH", programs+":"+os.Getenv("PATH"))
-	box.Put("INBOX", withFiles(manyPieces()))
-	c.Start()
-	ready(t, c)
-	m.add(t, c, "left")
-	firstSync(t, c)
-	want(t, c.Pigeon("toggle"), 0)
-	p.Wait("files ", 1)
+	for _, verb := range []string{"save", "open"} {
+		t.Run(verb, func(t *testing.T) {
+			c := testkit.NewComputer(t)
+			c.RuntimeInMemory()
+			authority := testkit.NewAuthority(t)
+			c.Setenv("SSL_CERT_FILE", authority.File)
+			cert := authority.Issue()
+			dovecot := testkit.StartDovecot(t, testkit.DovecotOptions{Certificate: cert})
+			faults := testkit.StartFaults(t, cert, dovecot.Plain)
+			m := mailServers{&testkit.Dovecot{TLS: faults.Address}, testkit.StartSendingServer(t, &cert), cert}
+			box := dovecot.Mailbox(t, "left")
+			p := c.FakePanel()
+			p.Set("mode", "files")
+			programs := filepath.Join(c.Dir, "programs")
+			p.Install(programs)
+			c.Setenv("PATH", programs+":"+os.Getenv("PATH"))
+			writeProgram(t, programs, "xdg-open", "true")
+			box.Put("INBOX", withFiles(manyPieces()))
+			c.Start()
+			ready(t, c)
+			m.add(t, c, "left")
+			firstSync(t, c)
+			want(t, c.Pigeon("toggle"), 0)
+			p.Wait("files ", 1)
 
-	reached, free := make(chan struct{}), make(chan struct{})
-	defer close(free)
-	faults.Before("<524288.524288>", func() {
-		close(reached)
-		<-free
-	})
-	p.Set("do", "save 1")
-	<-reached
-	p.Set("do", "leave")
-	p.Wait(`done save 1 name="" cancelled=true`, 1)
+			reached, free := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(free) })
+			defer release()
+			faults.Before("<524288.524288>", func() {
+				close(reached)
+				<-free
+			})
+			p.Set("do", verb+" 1")
+			<-reached
+			p.Set("do", "leave")
+			if verb == "open" {
+				p.Wait(`done open 1 name="" cancelled=true`, 1)
+				return
+			}
+			// The daemon has ended the watch long before this, and the save goes on.
+			time.Sleep(time.Second)
+			if n := p.Count("done save"); n != 0 {
+				t.Error("leaving cancelled the save:", p.Notes()[len(p.Notes())-1])
+			}
+			release()
+			p.Wait(`done save 1 name="report.pdf" cancelled=false`, 1)
+		})
+	}
 }

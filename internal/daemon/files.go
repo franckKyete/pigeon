@@ -8,6 +8,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -130,10 +131,20 @@ func (c *counted) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// withFile fetches the file that was named for use, which writes it somewhere
-// with fill. It ends early when the user cancels it, or leaves the conversation.
-func (d *Daemon) withFile(ctx context.Context, f protocol.FileFields,
-	use func(ctx context.Context, name string, fill func(io.Writer) error) (protocol.FileDone, error)) (any, error) {
+// wanted is the file that a request names.
+type wanted struct {
+	// of tells it from every other attachment, whatever its name.
+	of   string
+	name string
+	size int64
+	fill func(io.Writer) error // fetches it into a writer
+}
+
+// withFile gives use the file that was named, to write it somewhere. The user
+// can cancel it. If leaving is set, leaving the conversation does too: what is
+// to be opened must not pop up later, but what is being saved goes on.
+func (d *Daemon) withFile(ctx context.Context, f protocol.FileFields, leaving bool,
+	use func(ctx context.Context, w wanted) (protocol.FileDone, error)) (any, error) {
 	open, err := d.data.get()
 	if err != nil {
 		return nil, err
@@ -147,8 +158,8 @@ func (d *Daemon) withFile(ctx context.Context, f protocol.FileFields,
 	}
 	a := m.body.Attachments[f.File-1]
 
-	// While its conversation is watched, leaving it cancels.
-	if held, err := d.pictures.Of(m.number); err == nil {
+	// The pictures' views say which conversations are watched.
+	if held, err := d.pictures.Of(m.number); err == nil && leaving {
 		var done context.CancelFunc
 		ctx, done = held.While(ctx)
 		defer done()
@@ -161,7 +172,8 @@ func (d *Daemon) withFile(ctx context.Context, f protocol.FileFields,
 	}
 	defer d.transfers.end(k)
 
-	answer, err := use(ctx, files.Name(a.Name, a.Type), func(to io.Writer) error {
+	of := fmt.Sprintf("%d\x00%s\x00%s", m.account, m.id, a.Part)
+	answer, err := use(ctx, wanted{of, files.Name(a.Name, a.Type), a.Size, func(to io.Writer) error {
 		r, err := open.engine.Attachment(ctx, m.account, m.id, a.Part)
 		if err != nil {
 			return err
@@ -173,7 +185,7 @@ func (d *Daemon) withFile(ctx context.Context, f protocol.FileFields,
 			err = ctx.Err()
 		}
 		return err
-	})
+	}})
 	switch {
 	case err == nil:
 		return answer, nil
