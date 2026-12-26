@@ -12,8 +12,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/franckKyete/pigeon/internal/protocol"
 )
@@ -208,6 +210,31 @@ func handOver(asking *protocol.Client) error {
 	return nil
 }
 
+// followState notes the rows of the watch "state" but the keys, each time they
+// are different.
+func followState() {
+	last := ""
+	for ; ; time.Sleep(100 * time.Millisecond) {
+		c, err := protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+		if err != nil {
+			return
+		}
+		var rows []map[string]any
+		_, err = c.Look("state", nil, &rows)
+		c.Close()
+		if err != nil {
+			note("state error %v", err)
+			return
+		}
+		rows = slices.DeleteFunc(rows, func(row map[string]any) bool { return row["id"] == "keys" })
+		now, err := json.Marshal(rows)
+		if err == nil && string(now) != last {
+			last = string(now)
+			note("state %s", last)
+		}
+	}
+}
+
 func run() error {
 	// SIGUSR2 is the user pressing "x".
 	hand := make(chan os.Signal, 1)
@@ -225,6 +252,9 @@ func run() error {
 		return err
 	}
 	note("access %s", watching.Daemon.Access)
+	if read("mode", "") == "state" {
+		go followState()
+	}
 	rows := make(chan protocol.PanelRow)
 	ended := make(chan error)
 	go func() {
@@ -244,11 +274,29 @@ func run() error {
 			return err
 		case last = <-rows:
 			note("row open=%v", last.Open)
+			if last.At != nil {
+				at, err := json.Marshal(last.At)
+				if err != nil {
+					return err
+				}
+				note("at %s", at)
+			}
 			if last.Open {
 				if err := asking.Ask("panel.opened", protocol.PanelSerial{Serial: last.Serial}, nil); err != nil {
 					return err
 				}
 				note("opened")
+				// "place" holds where the user goes then.
+				if place := read("place", ""); place != "" {
+					said := protocol.PanelPlace{Serial: last.Serial, Number: 1}
+					if err := json.Unmarshal([]byte(place), &said.Place); err != nil {
+						return err
+					}
+					if err := asking.Ask("panel.place", said, nil); err != nil {
+						return err
+					}
+					note("placed")
+				}
 				if read("mode", "") == "read" {
 					if err := readFirst(asking); err != nil {
 						return err

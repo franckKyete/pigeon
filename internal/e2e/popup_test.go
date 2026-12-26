@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func TestPopups(t *testing.T) {
 	box.Put("INBOX", testkit.Mail{Subject: subject("own"), From: box.Address})
 	a := box.Put("INBOX", testkit.Mail{Subject: subject("a")})
 	one := popup(t, p, 1, friend, subject("a"))
-	if len(one.Actions) != 0 || one.Urgency != 1 || one.Category != "email.arrived" || one.Stays {
+	if !slices.Equal(one.Actions, []string{"default", "Open"}) || one.Urgency != 1 || one.Category != "email.arrived" || one.Stays {
 		t.Errorf("the popup is %+v", one)
 	}
 	shows(t, bar, 1, false)

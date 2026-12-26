@@ -74,6 +74,9 @@ func (d *Daemon) badge(ctx context.Context) (protocol.Badge, error) {
 	if t, _, _ := d.panel.Trouble(); t != panel.Fine && t != panel.NoSession {
 		b.Tooltip += "\nThe panel doesn't start: pigeon status"
 	}
+	if d.panel.StayedClosed() {
+		b.Tooltip += "\nThe panel crashed twice and stays closed"
+	}
 	if stopped > 0 {
 		b.States = append(b.States, stateNeedsYou)
 		who := "The account has stopped"

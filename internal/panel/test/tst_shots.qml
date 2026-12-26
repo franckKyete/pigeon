@@ -44,6 +44,7 @@ Item {
         }
 
         function test_no_account() {
+            daemon.set("state", [MadeUp.noAccount]);
             daemon.open();
             shot("no-account");
         }
@@ -63,8 +64,24 @@ Item {
                 "list": "Unlock your keyring. Pigeon goes on by itself afterwards"
             };
             daemon.tell("list");
+            daemon.set("state", [MadeUp.locked]);
             daemon.open();
             shot("locked");
+        }
+
+        // One picture for each problem of the line above the list.
+        function test_problem_lines() {
+            openWithMail();
+            for (const name in MadeUp.lines) {
+                daemon.set("state", [MadeUp.lines[name]]);
+                shot("line-" + name);
+            }
+        }
+
+        function test_keys() {
+            openWithMail();
+            keyClick(Qt.Key_Question, Qt.ShiftModifier);
+            shot("keys");
         }
 
         function reading(messages, texts, head) {

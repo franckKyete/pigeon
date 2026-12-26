@@ -3,8 +3,7 @@
 
 import QtQuick
 import "Theme.js" as Theme
-import "ListKeys.js" as ListKeys
-import "ConversationKeys.js" as ConversationKeys
+import "Keys.js" as Bindings
 
 FocusScope {
     id: card
@@ -34,6 +33,17 @@ FocusScope {
     property bool reading: false
     property alias conversation: conversation
 
+    // The keys that pigeond says are in use, or null.
+    property var keys: null
+    // The row "card" and the row "line" of the watch "state", or null.
+    property var full: null
+    property var line: null
+    // The keys are shown over the list.
+    property bool helping: false
+    property alias help: help
+
+    signal pressed(string request)
+
     signal closeRequested
     signal moreWanted
     signal openRequested(string key)
@@ -42,7 +52,15 @@ FocusScope {
     signal folderRequested(string folder, string account, string name)
     signal accountRequested(string account)
 
+    function showKeys(on) {
+        choosing = false;
+        helping = on;
+        if (on)
+            help.reset();
+    }
+
     function choose(on) {
+        helping = false;
         choosing = on;
         if (on)
             menu.reset();
@@ -55,6 +73,7 @@ FocusScope {
 
     function reset() {
         choosing = false;
+        helping = false;
         inbox.reset();
     }
 
@@ -70,21 +89,29 @@ FocusScope {
     implicitHeight: 624
 
     Keys.onPressed: event => {
-        // The folders are a list, also beside an open conversation.
-        const action = (reading && !choosing ? ConversationKeys : ListKeys).action(event);
+        // The folders and the keys are lists, also beside an open conversation.
+        // The keys shown are still those of the view below.
+        const view = reading && !choosing ? "email" : "list";
+        const action = Bindings.action(view, event, card.keys);
         if (!action)
             return;
         event.accepted = true;
         if (action === "fullClient" && event.isAutoRepeat)
             return;
-        if (choosing)
+        if (card.full) {
+            // There is nothing to do but to leave.
+            if (action === "back")
+                card.closeRequested();
+        } else if (helping)
+            help.act(action);
+        else if (action === "help")
+            card.showKeys(true);
+        else if (choosing)
             menu.act(action);
         else if (action === "folders")
             card.choose(true);
-        else if (action === "close")
-            card.closeRequested();
         else if (action === "back")
-            card.backRequested();
+            reading ? card.backRequested() : card.closeRequested();
         else if (action === "nextConversation")
             card.step(1);
         else if (action === "previousConversation")
@@ -122,11 +149,23 @@ FocusScope {
         onClicked: card.choose(!card.choosing)
     }
 
+    ProblemLine {
+        id: problemLine
+
+        anchors {
+            top: header.bottom
+            left: header.left
+            right: parent.right
+        }
+        row: card.line
+        onPressed: request => card.pressed(request)
+    }
+
     Item {
         id: noteLine
 
         anchors {
-            top: header.bottom
+            top: problemLine.bottom
             left: header.left
             right: parent.right
         }
@@ -192,8 +231,7 @@ FocusScope {
     Notice {
         anchors.fill: inbox
         visible: title !== ""
-        title: card.problem || (!card.listed || card.rows.length || card.note ? "" : card.folder !== "inbox" ? "Nothing in this folder" : card.accounts.length ? "No mail in the inbox" : "No account yet")
-        text: !card.problem && !card.accounts.length ? "Add one in a terminal: pigeon account add" : ""
+        title: card.problem || (!card.listed || card.rows.length || card.note ? "" : card.folder !== "inbox" ? "Nothing in this folder" : card.accounts.length ? "No mail in the inbox" : "")
     }
 
     Hint {
@@ -231,6 +269,27 @@ FocusScope {
             card.accountRequested(account);
         }
         onClosed: card.choosing = false
+    }
+
+    KeyHelp {
+        id: help
+
+        visible: card.helping
+        anchors {
+            top: header.bottom
+            bottom: parent.bottom
+            left: header.left
+            right: parent.right
+            bottomMargin: Theme.radius
+        }
+        view: card.reading ? "email" : "list"
+        inUse: card.keys
+        onClosed: card.helping = false
+    }
+
+    FullCard {
+        anchors.fill: parent
+        row: card.full
     }
 
     // The outline, over everything.

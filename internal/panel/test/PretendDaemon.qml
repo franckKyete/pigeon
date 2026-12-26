@@ -17,7 +17,8 @@ QtObject {
             "panel": [],
             "list": [],
             "folders": [],
-            "accounts": []
+            "accounts": [],
+            "state": []
         })
     // A watch that answers with an error, and its words.
     property var problems: ({})
@@ -202,12 +203,13 @@ QtObject {
         });
     }
 
-    function setOpen(open) {
+    function setOpen(open, at) {
         set("panel", [
             {
                 "id": "panel",
                 "open": open,
-                "serial": ++serial
+                "serial": ++serial,
+                "at": at
             }
         ]);
     }

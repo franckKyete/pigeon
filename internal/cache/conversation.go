@@ -125,3 +125,14 @@ func (c *Cache) MessageAt(ctx context.Context, number int64) (account int64, id 
 	}
 	return account, id, err
 }
+
+// InboxConversation returns the conversation of a message, if that is still in
+// the inbox.
+func (c *Cache) InboxConversation(ctx context.Context, r Ref) (conversation int64, err error) {
+	err = c.db.QueryRowContext(ctx, `SELECT c.id FROM messages m JOIN conversations c ON c.id = m.conversation
+		WHERE m.account = ? AND m.id = ? AND c.inbox > 0`, r.Account, r.Message).Scan(&conversation)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNoMessage
+	}
+	return conversation, err
+}
