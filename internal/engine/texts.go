@@ -24,6 +24,9 @@ const (
 	// textsAgain is how long after a look there is another one, even if nothing
 	// changed. The limits move on with time.
 	textsAgain = time.Minute
+	// textsSoon is how long after the server couldn't be reached for a text there
+	// is another try. The provider itself spaces out its connections.
+	textsSoon = 5 * time.Second
 	// failedAgain is how long a text that couldn't be fetched is left alone.
 	failedAgain = 10 * time.Minute
 )
@@ -101,12 +104,18 @@ func (e *Engine) fetchTexts(ctx context.Context, id accounts.ID, open provider.A
 		if more && err == nil {
 			continue
 		}
+		// The connection for texts can fail while the account stays online, and
+		// nothing else would say when to try again.
+		wait := textsAgain
+		if errors.Is(err, provider.ErrOffline) {
+			wait = textsSoon
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-stored:
 		case <-status:
-		case <-clock.After(textsAgain):
+		case <-clock.After(wait):
 		case <-forget:
 			clear(failed)
 			forget = clock.After(failedAgain)

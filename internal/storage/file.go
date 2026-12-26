@@ -12,6 +12,7 @@ import (
 
 	"github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/driver"
+	"github.com/ncruces/go-sqlite3/ext/fts5"       // the search index
 	_ "github.com/ncruces/go-sqlite3/vfs/adiantum" // registers the encryption
 
 	"github.com/franckKyete/pigeon/internal/crashstep"
@@ -48,6 +49,9 @@ func openFile(ctx context.Context, path string, key []byte, s schema) (*sql.DB, 
 			return err
 		}
 		if err := setKey(c, key); err != nil {
+			return err
+		}
+		if err := fts5.Register(c); err != nil {
 			return err
 		}
 		return c.Exec(`

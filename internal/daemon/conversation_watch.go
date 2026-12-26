@@ -45,7 +45,7 @@ func (d *Daemon) conversationWatch() server.Watch {
 		}
 		reading := cache.Reading{Conversation: number, Folder: provider.FolderID(f.Folder)}
 		older := &loading{}
-		changed, stop := signal.Listen(&open.cache.Changed, &open.engine.Changed, &older.Changed, &d.transfers.Changed, &open.cache.FilesStored)
+		changed, stop := signal.Listen(&open.cache.Changed, &open.engine.Changed, &older.Changed, &d.transfers.Changed, &open.cache.Texts)
 		view := d.pictures.View()
 		end := func() {
 			stop()

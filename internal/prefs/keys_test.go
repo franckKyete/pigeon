@@ -43,7 +43,7 @@ func TestSameKeysAsThePanel(t *testing.T) {
 }
 
 func TestOwnKeys(t *testing.T) {
-	p, mistakes := Parse([]byte("[keys.list]\nnext = [\"n\", \"Ctrl+n\", \"n\"]\nback = []\n[keys.email]\nnext_unread = [\"N\"]\ndown = [\"n\", \"Space\"]"))
+	p, mistakes := Parse([]byte("[keys.list]\nnext = [\"o\", \"Ctrl+n\", \"o\"]\nback = []\n[keys.email]\nnext_unread = [\"N\"]\ndown = [\"n\", \"Space\"]"))
 	if len(mistakes) > 0 {
 		t.Fatal(mistakes)
 	}
@@ -51,7 +51,7 @@ func TestOwnKeys(t *testing.T) {
 		view, name string
 		want       []string
 	}{
-		{ListView, "next", []string{"n", "Ctrl+n"}},
+		{ListView, "next", []string{"o", "Ctrl+n"}},
 		{ListView, "back", []string{}},
 		{ListView, "previous", []string{"k"}},
 		{EmailView, "down", []string{"n", "Space"}},
@@ -78,7 +78,7 @@ func TestKeyMistakes(t *testing.T) {
 		"[keys.email]\nup = [\"Up\"]":               `has Up, which can't be changed`,
 		"[keys.list]\n\nnext = [\"c\"]":             `line 3: "keys.list.next" has "c", which "keys.list.folders" has too`,
 		"[keys.list]\nfolders = [\"j\"]":            `line 2: "keys.list.folders" has "j", which "keys.list.next" has too`,
-		"[keys.list]\nnext = [\"n\"]\nlast=[\"n\"]": `line 3: "keys.list.last" has "n", which "keys.list.next" has too`,
+		"[keys.list]\nnext = [\"o\"]\nlast=[\"o\"]": `line 3: "keys.list.last" has "o", which "keys.list.next" has too`,
 		"[keys.list]\narchive = [\"e\"]":            `pigeon has no setting "keys.list.archive"`,
 		"[keys.writing]\nsend = [\"e\"]":            `pigeon has no setting "keys.writing"`,
 		"[keys.list]\nhelp = [\"?\"]":               `has ?, which can't be changed`,

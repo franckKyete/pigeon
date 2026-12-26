@@ -27,7 +27,7 @@ func (p *places) load(stored []provider.Stored) {
 	p.of = of
 }
 
-// apply takes in a batch that the core has stored.
+// apply takes in a batch for the core.
 func (p *places) apply(b provider.Batch) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

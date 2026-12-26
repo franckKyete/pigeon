@@ -49,6 +49,10 @@ FocusScope {
     property string said
     onHereChanged: Qt.callLater(sayPlace)
 
+    function endSearch() {
+        card.endSearch();
+    }
+
     function sayPlace() {
         if (!open || here === said || !session.ready)
             return;
@@ -94,7 +98,6 @@ FocusScope {
             "account": account,
             "name": name
         };
-        thread.folder = folder === "inbox" ? "" : folder;
         card.inbox.reset();
         list.show(folder, folder === "inbox" ? filter : account);
     }
@@ -133,6 +136,7 @@ FocusScope {
         unhand();
         fold();
         list.reset();
+        card.endSearch();
     }
 
     // Says something of pigeon's own for a while.
@@ -144,7 +148,7 @@ FocusScope {
     // Hands the newest email of the open or the selected conversation to the full
     // client. Once it is open there, the panel makes room for it.
     function handOver() {
-        const key = thread.wanted ? thread.last || thread.wanted : card.inbox.selection();
+        const key = thread.wanted ? thread.last || thread.wanted : card.listing.selection();
         if (!key || handing || !session.ready)
             return;
         handing = true;
@@ -179,6 +183,8 @@ FocusScope {
             return;
         links.drop();
         card.conversation.clear();
+        // What a search found is read as from the inbox, whatever is listed.
+        thread.folder = card.searching || place.folder === "inbox" ? "" : place.folder;
         thread.wanted = key;
     }
 
@@ -216,6 +222,7 @@ FocusScope {
             unreported = false;
             startOver();
             list.reset();
+            card.endSearch();
         }
     }
 
@@ -241,8 +248,10 @@ FocusScope {
 
         session: session
         // The mail is gone from view, so nothing stays open beside it.
-        onCardChanged: if (card)
-            app.fold()
+        onCardChanged: if (card) {
+            app.fold();
+            app.endSearch();
+        }
     }
 
     AccountsWatch {
@@ -264,7 +273,15 @@ FocusScope {
         session: session
         // Joined with another one: the list's row is that one now.
         onLastChanged: if (last && last !== wanted)
-            card.inbox.follow(last)
+            card.listing.follow(last)
+    }
+
+    SearchWatch {
+        id: search
+
+        session: session
+        wanted: card.searching ? card.query.trim() : ""
+        onWantedChanged: card.results.reset()
     }
 
     Texts {
@@ -379,6 +396,11 @@ FocusScope {
         conversation.cut: thread.head !== null && thread.more
         conversation.problem: thread.problem
         conversation.texts: texts
+        found: search.found
+        foundAnswered: search.answered
+        searchPartial: search.partial
+        searchProblem: search.problem || search.note
+        onMoreResultsWanted: search.loadMore()
         onOpenRequested: key => app.read(key)
         onBackRequested: app.fold()
         onFullClientRequested: app.handOver()

@@ -30,6 +30,9 @@ QtObject {
     property var texts: ({})
     property int quoted: 0
     property var held: []
+    // What a search finds, by the query: {rows, note}, or "hold" for an answer
+    // that never comes.
+    property var searches: ({})
     // The links by their number: {address, question, error}. An address alone is
     // a link that opens.
     property var links: ({})
@@ -112,6 +115,8 @@ QtObject {
             return;
         if (name === "conversation" && !problems[name])
             return tellConversation(request);
+        if (name === "search" && !problems[name])
+            return tellSearch(request);
         if (problems[name]) {
             say({
                 "id": request.id,
@@ -158,6 +163,33 @@ QtObject {
                 }, one.head)].concat(one.messages),
             "more": one?.more === true
         });
+    }
+
+    function tellSearch(request) {
+        const found = searches[request.query];
+        if (found === "hold")
+            return;
+        const rows = found?.rows ?? [];
+        const head = request.query ? [
+            {
+                "id": "search",
+                "asked": request.query,
+                "note": found?.note,
+                "partial": found?.partial
+            }
+        ] : [];
+        say({
+            "watch": request.id,
+            "all": head.concat(rows.slice(0, request.limit)),
+            "more": rows.length > request.limit
+        });
+    }
+
+    // Changes what one query finds, and tells the panel if it searches for it.
+    function setSearch(query, found) {
+        searches[query] = found;
+        if (watching.search?.query === query)
+            tell("search");
     }
 
     // Changes one conversation, and tells the panel if it is the one it reads.

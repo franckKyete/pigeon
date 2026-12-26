@@ -144,4 +144,50 @@ var cacheSchema = schema{steps: []string{
 	CREATE INDEX text_sizes ON texts (size)`,
 
 	`CREATE INDEX places_in_folder ON places (folder, message)`,
+
+	// The search index. It keeps no copy of what it indexes, and its rows have
+	// the numbers of the messages, which sort by date. Triggers keep it equal to
+	// messages and texts, also where rows go by a cascade. The prefix index is
+	// for searching while typing.
+	`CREATE VIEW searched AS
+		SELECT m.number, m.subject, m.sender_name || ' ' || m.sender_address AS sender,
+			coalesce((SELECT group_concat(concat_ws(' ', p.value ->> 'Name', p.value ->> 'Address'), ' ')
+				FROM json_each(json_array(m.details -> 'to', m.details -> 'cc', m.details -> 'bcc')) f, json_each(f.value) p), '') AS recipients,
+			coalesce(t.plain, '') AS body
+		FROM messages m LEFT JOIN texts t ON t.message = m.number;
+	CREATE VIRTUAL TABLE search USING fts5 (subject, sender, recipients, body,
+		content='', contentless_delete=1, prefix='2 3', tokenize='unicode61 remove_diacritics 2');
+	-- Removing text isn't a reason to merge the index early. That made removing
+	-- an account with 500 MB of mail take 6 minutes instead of 40 seconds.
+	-- What was removed isn't found, and is merged away afterwards, in steps.
+	INSERT INTO search (search, rank) VALUES ('deletemerge', 0);
+	CREATE TRIGGER search_added AFTER INSERT ON messages BEGIN
+		INSERT INTO search (rowid, subject, sender, recipients, body) SELECT * FROM searched WHERE number = new.number;
+	END;
+	CREATE TRIGGER search_changed AFTER UPDATE OF subject, sender_name, sender_address, details ON messages
+	WHEN old.subject IS NOT new.subject OR old.sender_name IS NOT new.sender_name
+		OR old.sender_address IS NOT new.sender_address OR old.details IS NOT new.details BEGIN
+		DELETE FROM search WHERE rowid = old.number;
+		INSERT INTO search (rowid, subject, sender, recipients, body) SELECT * FROM searched WHERE number = new.number;
+	END;
+	CREATE TRIGGER search_removed AFTER DELETE ON messages BEGIN
+		DELETE FROM search WHERE rowid = old.number;
+		INSERT OR REPLACE INTO facts VALUES ('search removed', '1');
+	END;
+	CREATE TRIGGER search_text_added AFTER INSERT ON texts BEGIN
+		DELETE FROM search WHERE rowid = new.message;
+		INSERT INTO search (rowid, subject, sender, recipients, body) SELECT * FROM searched WHERE number = new.message;
+	END;
+	CREATE TRIGGER search_text_changed AFTER UPDATE OF plain ON texts WHEN old.plain IS NOT new.plain BEGIN
+		DELETE FROM search WHERE rowid = new.message;
+		INSERT INTO search (rowid, subject, sender, recipients, body) SELECT * FROM searched WHERE number = new.message;
+	END;
+	CREATE TRIGGER search_text_removed AFTER DELETE ON texts BEGIN
+		DELETE FROM search WHERE rowid = old.message;
+		INSERT INTO search (rowid, subject, sender, recipients, body) SELECT * FROM searched WHERE number = old.message;
+		INSERT OR REPLACE INTO facts VALUES ('search removed', '1');
+	END;
+	-- What is stored already gets into the index afterwards, a little at a time.
+	INSERT INTO facts SELECT 'search unfilled', max(number) + 1 FROM messages HAVING count(*) > 0;
+	CREATE INDEX unread_messages ON messages (number) WHERE read = 0 AND own = 0 AND draft = 0`,
 }}

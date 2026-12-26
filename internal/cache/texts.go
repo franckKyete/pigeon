@@ -52,9 +52,7 @@ func (c *Cache) PutText(ctx context.Context, account int64, id provider.MessageI
 		return false, err
 	}
 	crashstep.At(crashstep.TextStored)
-	if len(body.Attachments) > 0 {
-		c.FilesStored.Send()
-	}
+	c.Texts.Send()
 	return full, nil
 }
 
@@ -148,8 +146,14 @@ type rower interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// removedAtOnce is how many texts, or conversations, go in one statement or
+// transaction. Each text is also taken out of the search index, and SQLite holds
+// in memory all that one statement changes. There is only so much of it, and more
+// ends the program.
+const removedAtOnce = 100
+
 // evict removes the oldest texts until the rest fits into the limit, and says
-// whether it had to.
+// whether it had to. It removes at most removedAtOnce: Prune does the rest.
 func evict(ctx context.Context, tx *sql.Tx, size int64) (bool, error) {
 	var total int64
 	if err := tx.QueryRowContext(ctx, `SELECT coalesce(sum(size), 0) FROM texts`).Scan(&total); err != nil {
@@ -164,7 +168,7 @@ func evict(ctx context.Context, tx *sql.Tx, size int64) (bool, error) {
 	}
 	defer rows.Close()
 	var last int64
-	for total > size && rows.Next() {
+	for n := 0; n < removedAtOnce && total > size && rows.Next(); n++ {
 		var one int64
 		if err := rows.Scan(&last, &one); err != nil {
 			return false, err
@@ -218,23 +222,51 @@ func makeRoom(ctx context.Context, tx *sql.Tx, size int64) error {
 	return err
 }
 
-// Prune removes the texts that are past the limits.
+// Prune removes the texts that are past the limits. It takes them a few at a
+// time, so that others can store mail meanwhile.
 func (c *Cache) Prune(ctx context.Context, l Limits) error {
+	for {
+		removed, done, err := c.prune(ctx, l)
+		if removed {
+			c.Texts.Send()
+		}
+		if err != nil || done {
+			return err
+		}
+	}
+}
+
+// prune removes some of them, and says whether that was all.
+func (c *Cache) prune(ctx context.Context, l Limits) (removed, done bool, err error) {
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, false, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM texts WHERE message < ? AND asked = 0`, firstNumber(l.Since)); err != nil {
-		return err
+	old, err := tx.ExecContext(ctx, `DELETE FROM texts WHERE message IN
+		(SELECT message FROM texts WHERE message < ? AND asked = 0 ORDER BY message LIMIT ?)`, firstNumber(l.Since), removedAtOnce)
+	if err != nil {
+		return false, false, err
 	}
-	if _, err := evict(ctx, tx, l.Size); err != nil {
-		return err
+	n, err := old.RowsAffected()
+	if err != nil {
+		return false, false, err
 	}
-	if err := makeRoom(ctx, tx, l.Size); err != nil {
-		return err
+	full, err := evict(ctx, tx, l.Size)
+	if err != nil {
+		return false, false, err
 	}
-	return tx.Commit()
+	// evict removes nothing once the rest fits.
+	done = n < removedAtOnce && !full
+	if done {
+		if err := makeRoom(ctx, tx, l.Size); err != nil {
+			return false, false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, false, err
+	}
+	return n > 0 || full, done, nil
 }
 
 // Unask is called when pigeon starts: what was asked for before is as old as it

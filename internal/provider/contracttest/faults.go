@@ -65,12 +65,19 @@ func (s Service) faults(t *testing.T, all []fault) {
 	for _, f := range all {
 		t.Run(f.name, func(t *testing.T) {
 			clock.Speed(f.speed)
-			if !s.live(t, f.name, f.run) {
+			if !s.live(t, f.name, "", f.run) {
 				t.Error("pigeon didn't catch up")
 			}
 			for _, p := range f.without {
-				weak.Switch(p)
-				if s.live(t, f.name+" without", f.run) {
+				// Without retries a first sync can't get over one slow reply, so
+				// that protection goes only once the account is up.
+				var later weak.Protection
+				if p == weak.Again {
+					later = p
+				} else {
+					weak.Switch(p)
+				}
+				if s.live(t, f.name+" without", later, f.run) {
 					t.Errorf("the test passes although %q is switched off", p)
 				}
 				weak.Switch("")
@@ -87,7 +94,9 @@ type live struct {
 	faults  *testkit.Faults
 }
 
-func (s Service) live(t *testing.T, user string, f func(*testing.T, live) bool) bool {
+// live syncs an account and runs f. later is a protection to switch off once
+// the account waits for mail, or "".
+func (s Service) live(t *testing.T, user string, later weak.Protection, f func(*testing.T, live) bool) bool {
 	t.Helper()
 	user = testUser(user + time.Now().Format("150405.000"))
 	box := s.Dovecot.Mailbox(t, user)
@@ -121,6 +130,9 @@ func (s Service) live(t *testing.T, user string, f func(*testing.T, live) bool) 
 		// Longer than the second look after a check.
 		return faults.Connections() >= connections && faults.Idle(max(clock.Real(6*time.Second), 300*time.Millisecond))
 	})
+	if later != "" {
+		weak.Switch(later)
+	}
 	ok := f(t, live{c, account, box, faults})
 	t.Logf("%d connections, caught up: %v", faults.Connections(), ok)
 	return ok && noneTwice(t, c)
@@ -281,7 +293,9 @@ func drippingServer(t *testing.T, l live) bool {
 	l.box.Put("INBOX", testkit.Mail{})
 	time.Sleep(clock.Real(10 * time.Second))
 	l.faults.Heal() // for new connections
-	return l.within(t, 3*time.Minute)
+	// The drip may have started under a list, which may take 5 minutes and is
+	// only given up on then.
+	return l.within(t, 6*time.Minute)
 }
 
 func refusedForAWhile(t *testing.T, l live) bool {
