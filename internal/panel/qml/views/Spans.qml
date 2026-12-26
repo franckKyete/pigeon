@@ -9,10 +9,15 @@ Text {
     id: text
 
     property var spans: []
+    // What knows about links: {selected, clickLink, hoverLink}, or nothing.
+    property var links: null
     readonly property bool styled: Markup.styled(spans)
 
     textFormat: styled ? Text.StyledText : Text.PlainText
-    text: styled ? Markup.markup(spans) : Markup.plain(spans)
+    text: styled ? Markup.markup(spans, links ? links.selected : 0) : Markup.plain(spans)
+    // Only the number that pigeon has written comes back.
+    onLinkActivated: link => links?.clickLink(Number(link))
+    onLinkHovered: link => links?.hoverLink(Number(link))
     color: Theme.text
     linkColor: Theme.text
     horizontalAlignment: Text.AlignLeft
@@ -20,4 +25,8 @@ Text {
     font.family: Theme.font
     font.pixelSize: 13
     lineHeight: 1.15
+
+    HoverHandler {
+        cursorShape: text.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor
+    }
 }

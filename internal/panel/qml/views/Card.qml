@@ -70,6 +70,12 @@ FocusScope {
     signal fullClientRequested
     // Pigeon's own short message at the bottom, or "".
     property string hint
+    // What has to be answered first: {text, yes}, or null.
+    property var question: null
+
+    signal answered(bool yes)
+    signal openLinkRequested(var link)
+    signal copyLinkRequested(var link)
 
     function reset() {
         choosing = false;
@@ -89,6 +95,17 @@ FocusScope {
     implicitHeight: 624
 
     Keys.onPressed: event => {
+        // While a question is open, the keys only answer it.
+        if (question) {
+            event.accepted = true;
+            if (event.isAutoRepeat)
+                return;
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                card.answered(true);
+            else if (event.key === Qt.Key_Escape || event.text === "q")
+                card.answered(false);
+            return;
+        }
         // The folders and the keys are lists, also beside an open conversation.
         // The keys shown are still those of the view below.
         const view = reading && !choosing ? "email" : "list";
@@ -96,7 +113,7 @@ FocusScope {
         if (!action)
             return;
         event.accepted = true;
-        if (action === "fullClient" && event.isAutoRepeat)
+        if (["fullClient", "openLink", "copyLink"].includes(action) && event.isAutoRepeat)
             return;
         if (card.full) {
             // There is nothing to do but to leave.
@@ -118,6 +135,10 @@ FocusScope {
             card.step(-1);
         else if (action === "fullClient")
             card.fullClientRequested();
+        else if (action === "openLink")
+            card.openLinkRequested(conversation.pointed);
+        else if (action === "copyLink")
+            card.copyLinkRequested(conversation.pointed);
         else if (reading)
             conversation.act(action);
         else
@@ -290,6 +311,14 @@ FocusScope {
     FullCard {
         anchors.fill: parent
         row: card.full
+    }
+
+    Question {
+        anchors.fill: parent
+        visible: card.question !== null
+        text: card.question?.text ?? ""
+        yes: card.question?.yes ?? ""
+        onAnswered: yes => card.answered(yes)
     }
 
     // The outline, over everything.

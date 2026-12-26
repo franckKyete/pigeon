@@ -51,6 +51,10 @@ var actions = []action{
 	{EmailView, "next_conversation", []string{"J"}},
 	{EmailView, "previous_conversation", []string{"K"}},
 	{EmailView, "next_unread", []string{"n"}},
+	{EmailView, "next_link", []string{"Tab"}},
+	{EmailView, "previous_link", []string{"Shift+Tab"}},
+	{EmailView, "open_link", []string{"Ctrl+l"}},
+	{EmailView, "copy_link", []string{"Ctrl+y"}},
 	{EmailView, "back", []string{"q"}},
 	{EmailView, "folders", []string{"c"}},
 	{EmailView, "full_client", []string{"x"}},
@@ -58,7 +62,7 @@ var actions = []action{
 }
 
 // named are the keys that are written as a word.
-var named = []string{"PgUp", "PgDn", "Home", "End", "Space", "Tab", "Backspace", "Delete"}
+var named = []string{"PgUp", "PgDn", "Home", "End", "Space", "Tab", "Shift+Tab", "Backspace", "Delete"}
 
 // fixed are the keys that always do the same.
 var fixed = []string{"Esc", "Enter", "Up", "Down", "Left", "Right", "?"}

@@ -118,6 +118,7 @@ func subject(header []byte) string {
 type reply struct {
 	structure imap.BodyStructure
 	header    []byte
+	mime      []byte            // the header of one part
 	parts     map[string][]byte // by part number, such as "1.2"
 }
 
@@ -138,7 +139,7 @@ func (s *session) message(uid imap.UID, options *imap.FetchOptions) (r reply, er
 				r.structure = one.structure
 			}
 			if one.header != nil {
-				r.header, r.parts = one.header, one.parts
+				r.header, r.mime, r.parts = one.header, one.mime, one.parts
 			}
 		}
 		return answers.Close()
@@ -167,9 +168,12 @@ func readParts(answer *imapclient.FetchMessageData, limit int64) (r reply, uid i
 					return r, uid, err
 				}
 			}
-			if item.Section.Specifier == imap.PartSpecifierHeader {
+			switch item.Section.Specifier {
+			case imap.PartSpecifierHeader:
 				r.header = text
-			} else {
+			case imap.PartSpecifierMIME:
+				r.mime = text
+			default:
 				r.parts[number(item.Section.Part)] = text
 			}
 		}

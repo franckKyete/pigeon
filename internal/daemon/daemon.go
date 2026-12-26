@@ -13,6 +13,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/panel"
 	"github.com/franckKyete/pigeon/internal/paths"
+	"github.com/franckKyete/pigeon/internal/pictures"
 	"github.com/franckKyete/pigeon/internal/popup"
 	"github.com/franckKyete/pigeon/internal/prefs"
 	"github.com/franckKyete/pigeon/internal/provider"
@@ -39,6 +40,10 @@ type Daemon struct {
 	folders folders
 	// handoff opens emails in the full client.
 	handoff *fullclient.Handoff
+	// pictures are those of the open conversations, and fetcher loads those from
+	// the internet.
+	pictures *pictures.Store
+	fetcher  *pictures.Fetcher
 
 	badgeChanged signal.Signal
 }
@@ -60,6 +65,8 @@ func Run(ctx context.Context, p paths.Paths) error {
 	d := &Daemon{started: time.Now(), prefs: newPreferences(), panel: panel.New(panel.HasSession())}
 	d.handoff = fullclient.New(p.Runtime)
 	defer d.handoff.Clear()
+	d.pictures, d.fetcher = pictures.NewStore(p.Runtime), pictures.NewFetcher()
+	defer d.pictures.Clear()
 	d.data.panelOpen = d.panel.OnScreen
 	d.data.maxAge = func() time.Duration {
 		now, _ := d.prefs.get()
@@ -172,6 +179,9 @@ func (d *Daemon) requests() []server.Request {
 		d.panelPlaceRequest(),
 		d.messageTextRequest(),
 		d.openFullClientRequest(),
+		d.showPicturesRequest(),
+		d.linkOpenRequest(),
+		d.linkAddressRequest(),
 	}
 }
 

@@ -8,11 +8,60 @@ Item {
     id: block
 
     required property var content
+    // The Message it belongs to, for its links and pictures, and its state.
+    required property var mail
+    required property var kept
     readonly property string kind: content.kind
     readonly property int quote: Math.max(0, Math.min(content.quote ?? 0, 4))
     readonly property int indent: quote * 12 + (kind === "item" ? Math.max(0, Math.min((content.level ?? 1) - 1, 5)) * 18 : 0)
 
-    implicitHeight: loader.implicitHeight
+    // The numbers of its links, in the order they are read.
+    readonly property var linkNumbers: {
+        const cells = (content.rows ?? []).reduce((all, row) => all.concat(row), []);
+        const spans = [content.spans ?? []].concat(cells).reduce((all, one) => all.concat(one), []);
+        const found = spans.map(s => s.link).concat([content.link]);
+        return found.filter((n, i) => n && found.indexOf(n) === i);
+    }
+    // Why they are suspicious, each reason once.
+    readonly property var warnings: {
+        const found = linkNumbers.map(n => kept.warnings[n]).filter((w, i, all) => w && all.indexOf(w) === i);
+        return found.length > 3 ? found.slice(0, 3).concat(["And more suspicious links"]) : found;
+    }
+
+    implicitHeight: loader.implicitHeight + (warnings.length ? below.implicitHeight + 6 : 0)
+
+    // How far down its text the link starts, from 0 to 1.
+    function where(link) {
+        let before = 0;
+        let found = -1;
+        for (const span of content.spans ?? []) {
+            if (span.link === link && found < 0)
+                found = before;
+            before += String(span.text).length;
+        }
+        return found < 0 || !before ? 0 : found / before;
+    }
+
+    // pigeon's own rows, outside everything the sender wrote.
+    Column {
+        id: below
+
+        x: block.indent
+        y: loader.implicitHeight + 6
+        width: block.width - x
+        spacing: 4
+
+        Repeater {
+            model: block.warnings
+
+            delegate: Warning {
+                required property string modelData
+
+                width: below.width
+                text: modelData
+            }
+        }
+    }
 
     // A bar for each level of quoting.
     Repeater {
@@ -42,6 +91,7 @@ Item {
         Spans {
             width: loader.width
             spans: block.content.spans ?? []
+            links: block.mail
             color: block.quote ? Theme.secondary : Theme.text
         }
     }
@@ -52,6 +102,7 @@ Item {
         Spans {
             width: loader.width
             spans: block.content.spans ?? []
+            links: block.mail
             color: block.quote ? Theme.secondary : Theme.text
             font.pixelSize: block.content.level === 1 ? 19 : block.content.level === 2 ? 16 : 14
             font.weight: Font.DemiBold
@@ -78,6 +129,7 @@ Item {
                 x: mark.width + 6
                 width: parent.width - x
                 spans: block.content.spans ?? []
+                links: block.mail
                 color: block.quote ? Theme.secondary : Theme.text
             }
         }
@@ -90,37 +142,18 @@ Item {
             width: loader.width
             rows: block.content.rows ?? []
             header: block.content.header === true
+            links: block.mail
         }
     }
 
-    // Nothing is loaded: only what describes the picture, in its frame.
     Component {
         id: picture
 
-        Item {
-            implicitHeight: frame.height
-
-            Rectangle {
-                id: frame
-
-                width: Math.min(parent.width, Math.max(160, alt.implicitWidth + 24))
-                height: alt.height + 20
-                color: "transparent"
-                border.color: "#3c3838"
-                radius: 4
-
-                Label {
-                    id: alt
-
-                    x: 12
-                    y: 10
-                    width: parent.width - 24
-                    text: block.content.alt ? "Picture: " + block.content.alt : "Picture"
-                    color: Theme.secondary
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 3
-                }
-            }
+        Picture {
+            width: loader.width
+            content: block.content
+            loaded: block.kept.pictures[block.content.picture] ?? null
+            mail: block.mail
         }
     }
 

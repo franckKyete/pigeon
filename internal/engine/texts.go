@@ -67,6 +67,18 @@ func (e *Engine) Original(ctx context.Context, id accounts.ID, m provider.Messag
 	return open.Original(ctx, m)
 }
 
+// Attachment returns one part of a message, which is never stored in the cache.
+// It returns provider.ErrOffline if it can't be fetched.
+func (e *Engine) Attachment(ctx context.Context, id accounts.ID, m provider.MessageID, part string) (io.ReadCloser, error) {
+	e.mu.Lock()
+	open := e.open[id]
+	e.mu.Unlock()
+	if open == nil {
+		return nil, provider.ErrOffline
+	}
+	return open.Attachment(ctx, m, part)
+}
+
 // fetchTexts downloads the texts that should be stored, the newest first, while
 // the account is connected, until ctx ends.
 func (e *Engine) fetchTexts(ctx context.Context, id accounts.ID, open provider.Account) {

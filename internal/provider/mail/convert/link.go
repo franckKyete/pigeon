@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"iter"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -51,7 +52,7 @@ func makeLink(raw string) (link, bool) {
 	switch strings.ToLower(scheme) {
 	case "mailto":
 		// The recipients are read from the address as it is kept.
-		l.URL = visible(s)
+		l.URL = mailDomain.ReplaceAllStringFunc(visible(s), technicalDomain)
 		_, kept, _ := strings.Cut(l.URL, ":")
 		sites, ok := recipientSites(kept)
 		if !ok {
@@ -77,14 +78,33 @@ func makeLink(raw string) (link, bool) {
 			authority = authority[at+1:]
 		}
 		var ok bool
-		if l.Site, ok = siteName(withoutPort(authority)); !ok {
+		host := withoutPort(authority)
+		if l.Site, ok = siteName(host); !ok {
 			return link{}, false
+		}
+		// A name that mixes alphabets is kept, shown and opened in its technical
+		// form, whatever else is suspicious about the link.
+		if mixesAlphabets(l.Site) {
+			end := strings.IndexByte(path+"/", '/')
+			start := end - len(authority)
+			path = path[:start] + l.Site + path[start+len(host):]
 		}
 		l.URL = visible(scheme + "://" + path + rest[query:])
 	default:
 		return link{}, false
 	}
 	return l, true
+}
+
+// mailDomain finds what stands behind an "@" in a mailto address.
+var mailDomain = regexp.MustCompile(`(?i)(@|%40)((?:[^@,&?#= >%]|%(?:[013-9a-f][0-9a-f]|2[^0c]))+)`)
+
+func technicalDomain(found string) string {
+	m := mailDomain.FindStringSubmatch(found)
+	if site, ok := siteName(m[2]); ok && mixesAlphabets(site) {
+		return m[1] + site
+	}
+	return found
 }
 
 // maxRecipients is far more than a link to write an email has.

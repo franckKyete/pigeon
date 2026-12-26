@@ -5,7 +5,6 @@ package mail
 import (
 	"context"
 	"errors"
-	"io"
 	"sync"
 	"time"
 
@@ -441,10 +440,6 @@ func (a *Account) Supports() []provider.Feature { return []provider.Feature{prov
 func (a *Account) Limits() provider.Limits { return provider.Limits{} }
 
 // The rest of the contract comes with reading in M2 and sending in M4.
-
-func (a *Account) Attachment(context.Context, provider.MessageID, string) (io.ReadCloser, error) {
-	return nil, provider.ErrNotSupported
-}
 
 func (a *Account) SetRead(context.Context, []provider.MessageID, bool) error {
 	return provider.ErrNotSupported

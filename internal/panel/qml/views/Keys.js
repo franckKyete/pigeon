@@ -30,6 +30,10 @@ var table = [
     {"view": "email", "action": "nextConversation", "name": "next_conversation", "label": "Next conversation", "keys": ["J"], "fixed": []},
     {"view": "email", "action": "previousConversation", "name": "previous_conversation", "label": "Previous conversation", "keys": ["K"], "fixed": []},
     {"view": "email", "action": "nextUnread", "name": "next_unread", "label": "Next unread message", "keys": ["n"], "fixed": []},
+    {"view": "email", "action": "nextLink", "name": "next_link", "label": "Next link", "keys": ["Tab"], "fixed": []},
+    {"view": "email", "action": "previousLink", "name": "previous_link", "label": "Previous link", "keys": ["Shift+Tab"], "fixed": []},
+    {"view": "email", "action": "openLink", "name": "open_link", "label": "Open the link", "keys": ["Ctrl+l"], "fixed": []},
+    {"view": "email", "action": "copyLink", "name": "copy_link", "label": "Copy the link", "keys": ["Ctrl+y"], "fixed": []},
     {"view": "email", "action": "back", "name": "back", "label": "Back to the list", "keys": ["q"], "fixed": ["Esc"]},
     {"view": "email", "action": "folders", "name": "folders", "label": "Folders and accounts", "keys": ["c"], "fixed": []},
     {"view": "email", "action": "fullClient", "name": "full_client", "label": "Open in the full client", "keys": ["x"], "fixed": []},
@@ -50,6 +54,7 @@ words[Qt.Key_Home] = "Home";
 words[Qt.Key_End] = "End";
 words[Qt.Key_Space] = "Space";
 words[Qt.Key_Tab] = "Tab";
+words[Qt.Key_Backtab] = "Shift+Tab";
 words[Qt.Key_Backspace] = "Backspace";
 words[Qt.Key_Delete] = "Delete";
 

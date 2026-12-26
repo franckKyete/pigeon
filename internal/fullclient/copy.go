@@ -9,8 +9,6 @@ import (
 	"os"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/franckKyete/pigeon/internal/paths"
 )
 
@@ -58,12 +56,4 @@ func (h *Handoff) copyOf(ctx context.Context, e Email) (string, error) {
 // removeLater deletes a copy once the client has had time to read it.
 func (h *Handoff) removeLater(path string) {
 	time.AfterFunc(h.delete, func() { os.Remove(path) })
-}
-
-func memoryBacked(path string) bool {
-	var s unix.Statfs_t
-	if unix.Statfs(path, &s) != nil {
-		return false
-	}
-	return int64(s.Type) == unix.TMPFS_MAGIC || int64(s.Type) == unix.RAMFS_MAGIC
 }
