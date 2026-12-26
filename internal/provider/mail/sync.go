@@ -207,10 +207,13 @@ func (y *syncer) store(ctx context.Context, last bool) error {
 	if b.Position, err = json.Marshal(next); err != nil {
 		return err
 	}
+	// Before the core has them: it asks for the texts of new messages as soon as
+	// it has stored them. If it can't, this Sync ends, and the next one loads the
+	// places anew.
+	y.places.apply(b)
 	if err := y.sink.Apply(ctx, b); err != nil {
 		return &storeError{err}
 	}
-	y.places.apply(b)
 	crashstep.At(crashstep.BatchStored)
 	if b.Initial {
 		// The first sync can take long. Later ones only count once they are

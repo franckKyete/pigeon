@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/provider"
@@ -24,8 +25,13 @@ var ErrGone = logs.Known(errors.New("account isn't cached"))
 type Cache struct {
 	// Changed is sent after every change.
 	Changed signal.Signal
+	// Texts is sent after texts were stored or removed, which changes what a
+	// search finds. It is apart from Changed, as texts come one by one.
+	Texts signal.Signal
 
 	db *sql.DB
+	// merged is when the search index was last merged. Only Upkeep uses it.
+	merged time.Time
 }
 
 // New uses an open database.
@@ -44,9 +50,40 @@ func (c *Cache) Begin(ctx context.Context, account int64) (provider.Position, er
 
 // Forget deletes everything about an account.
 func (c *Cache) Forget(ctx context.Context, account int64) error {
-	_, err := c.db.ExecContext(ctx, `DELETE FROM accounts WHERE id = ?`, account)
-	c.Changed.Send()
-	return err
+	defer c.Changed.Send()
+	// A few conversations at a time, and their messages with them: see
+	// removedAtOnce. If this is interrupted, it is done again at the next start.
+	for {
+		result, err := c.db.ExecContext(ctx, `DELETE FROM conversations WHERE id IN
+			(SELECT id FROM conversations WHERE account = ? LIMIT ?)`, account, removedAtOnce)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n < removedAtOnce {
+			break
+		}
+	}
+	// The account's row goes last, with the words of its mail: see startOver.
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `DELETE FROM accounts WHERE id = ?`, account)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	if err := startOver(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Accounts lists the accounts that something is stored for.

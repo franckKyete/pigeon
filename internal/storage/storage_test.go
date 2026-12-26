@@ -6,14 +6,17 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/franckKyete/pigeon/internal/cache"
 	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/testkit"
@@ -343,5 +346,77 @@ func TestOldArrivalsAreOver(t *testing.T) {
 	var all, isNew, over int
 	if err := db.QueryRow(`SELECT count(*), sum(new), sum(over) FROM arrivals`).Scan(&all, &isNew, &over); err != nil || all != 2 || isNew != 1 || over != 2 {
 		t.Errorf("%d arrivals, %d new, %d over, %v", all, isNew, over, err)
+	}
+}
+
+// Mail that was stored before there was a search index gets into it after the
+// file has opened, a little at a time, and goes on where it stopped.
+func TestOldMailGetsIntoTheSearch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	key := make([]byte, keySize)
+	old := cacheSchema
+	old.steps = old.steps[:slices.IndexFunc(old.steps, func(s string) bool { return strings.Contains(s, "TABLE search") })]
+	db, err := openFile(t.Context(), path, key, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const messages = 450
+	for _, q := range []string{
+		`INSERT INTO accounts (id, position) VALUES (1, x'')`,
+		`INSERT INTO conversations (id, account, key) VALUES (1, 1, 'c')`,
+		`WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < ` + strconv.Itoa(messages) + `)
+			INSERT INTO messages (number, account, id, global, conversation, inbox, own, read, draft, sent, sender_name, sender_address, subject, details)
+			SELECT i, 1, i, '', 1, 1, 0, 0, 0, 0, '', '', 'walk', '{}' FROM n`,
+		`INSERT INTO texts SELECT number, 1, 5, 0, 'boots', '{}' FROM messages`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+
+	indexed := func(db *sql.DB) (n int) {
+		if err := db.QueryRow(`SELECT count(*) FROM search WHERE search MATCH 'walk AND boots'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// upkeep runs until enough is indexed, and ends.
+	upkeep := func(db *sql.DB, enough int) {
+		c := cache.New(db)
+		ctx, stop := context.WithCancel(t.Context())
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			c.Upkeep(ctx)
+		}()
+		testkit.Eventually(t, "mail is indexed", func() bool {
+			filling, err := c.Filling(ctx)
+			return err == nil && (indexed(db) >= enough && (enough < messages || !filling))
+		})
+		stop()
+		<-ended
+	}
+
+	if db, err = openFile(t.Context(), path, key, cacheSchema); err != nil {
+		t.Fatal(err)
+	}
+	if n := indexed(db); n != 0 {
+		t.Errorf("opening indexed %d messages", n)
+	}
+	upkeep(db, 1)
+	if n := indexed(db); n >= messages {
+		t.Errorf("all %d messages were indexed in one go", n)
+	}
+	db.Close()
+
+	if db, err = openFile(t.Context(), path, key, cacheSchema); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	upkeep(db, messages)
+	var entries int
+	if err := db.QueryRow(`SELECT count(*) FROM search_docsize`).Scan(&entries); err != nil || entries != messages {
+		t.Errorf("%d entries for %d messages, %v", entries, messages, err)
 	}
 }

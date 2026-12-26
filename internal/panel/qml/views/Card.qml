@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The card: the header and the inbox, and left of them the open conversation.
+// The card: the header and the inbox or what a search found, and left of them
+// the open conversation.
 
 import QtQuick
 import "Theme.js" as Theme
@@ -32,6 +33,20 @@ FocusScope {
     // A conversation is open. The list keeps its width.
     property bool reading: false
     property alias conversation: conversation
+    // The search is open, and its results are where the inbox was.
+    property bool searching: false
+    property alias search: field
+    property alias query: field.text
+    property alias results: results
+    // The conversations found, newest first.
+    property var found: []
+    // They are what the query finds, and not of one before it.
+    property bool foundAnswered: false
+    property string searchProblem
+    // What is missing from the results.
+    property string searchPartial
+    // The list that is shown.
+    readonly property var listing: searching ? results : inbox
 
     // The keys that pigeond says are in use, or null.
     property var keys: null
@@ -48,6 +63,7 @@ FocusScope {
     signal moreWanted
     signal openRequested(string key)
     signal backRequested
+    signal moreResultsWanted
     signal earlierWanted
     signal folderRequested(string folder, string account, string name)
     signal accountRequested(string account)
@@ -62,8 +78,10 @@ FocusScope {
     function choose(on) {
         helping = false;
         choosing = on;
-        if (on)
+        if (on) {
+            endSearch();
             menu.reset();
+        }
     }
     // The user wants the full client. With the list alone, that is the selected
     // conversation.
@@ -81,14 +99,31 @@ FocusScope {
         choosing = false;
         helping = false;
         inbox.reset();
+        endSearch();
+    }
+
+    function startSearch() {
+        choosing = false;
+        helping = false;
+        if (reading)
+            backRequested();
+        searching = true;
+        field.edit();
+    }
+
+    function endSearch() {
+        field.leave();
+        field.text = "";
+        results.reset();
+        searching = false;
     }
 
     // The next or the previous conversation of the list.
     function step(by) {
-        const before = inbox.selected;
-        inbox.select(inbox.current + by);
-        if (inbox.selected !== before)
-            openRequested(inbox.selected);
+        const before = listing.selected;
+        listing.select(listing.current + by);
+        if (listing.selected !== before)
+            openRequested(listing.selected);
     }
 
     implicitWidth: 388
@@ -106,6 +141,9 @@ FocusScope {
                 card.answered(false);
             return;
         }
+        // Letters never act while a text field has the keyboard.
+        if (field.typing)
+            return;
         // The folders and the keys are lists, also beside an open conversation.
         // The keys shown are still those of the view below.
         const view = reading && !choosing ? "email" : "list";
@@ -128,11 +166,13 @@ FocusScope {
         else if (action === "folders")
             card.choose(true);
         else if (action === "back")
-            reading ? card.backRequested() : card.closeRequested();
+            reading ? card.backRequested() : card.searching ? card.endSearch() : card.closeRequested();
         else if (action === "nextConversation")
             card.step(1);
         else if (action === "previousConversation")
             card.step(-1);
+        else if (action === "search")
+            card.startSearch();
         else if (action === "fullClient")
             card.fullClientRequested();
         else if (action === "openLink")
@@ -141,8 +181,11 @@ FocusScope {
             card.copyLinkRequested(conversation.pointed);
         else if (reading)
             conversation.act(action);
-        else
-            inbox.act(action);
+        else if (action === "nextResult" || action === "previousResult") {
+            if (card.searching)
+                results.act(action === "nextResult" ? "next" : "previous");
+        } else
+            listing.act(action);
     }
 
     // Clicks on the card stay on it.
@@ -168,6 +211,9 @@ FocusScope {
             return account ? name + " · " + account : name;
         }
         onClicked: card.choose(!card.choosing)
+        searching: card.searching
+        onSearchClicked: card.startSearch()
+        onCloseClicked: card.endSearch()
     }
 
     ProblemLine {
@@ -185,13 +231,15 @@ FocusScope {
     Item {
         id: noteLine
 
+        readonly property string said: card.searching ? card.searchPartial : card.note
+
         anchors {
             top: problemLine.bottom
             left: header.left
             right: parent.right
         }
         height: visible ? 26 : 0
-        visible: card.note !== ""
+        visible: said !== ""
 
         Rectangle {
             anchors.fill: parent
@@ -202,10 +250,28 @@ FocusScope {
             x: 14
             width: parent.width - 28
             anchors.verticalCenter: parent.verticalCenter
-            text: card.note
+            text: noteLine.said
             color: Theme.secondary
             font.pixelSize: 11
         }
+    }
+
+    SearchField {
+        id: field
+
+        visible: card.searching
+        anchors {
+            left: header.left
+            right: header.right
+            verticalCenter: header.verticalCenter
+            leftMargin: 12
+            rightMargin: 48
+        }
+        onTypingChanged: if (typing && card.reading)
+            card.backRequested()
+        onSubmitted: results.select(results.current)
+        onCancelled: card.endSearch()
+        onMoved: action => results.act(action)
     }
 
     Conversation {
@@ -232,6 +298,7 @@ FocusScope {
     InboxList {
         id: inbox
 
+        visible: !card.searching
         anchors {
             top: noteLine.bottom
             bottom: parent.bottom
@@ -249,9 +316,31 @@ FocusScope {
         onOpened: key => card.openRequested(key)
     }
 
+    InboxList {
+        id: results
+
+        visible: card.searching
+        anchors.fill: inbox
+        rows: card.found
+        accounts: card.accounts
+        now: card.now
+        onMoreWanted: card.moreResultsWanted()
+        onOpened: key => {
+            field.leave();
+            card.openRequested(key);
+        }
+    }
+
+    Notice {
+        anchors.fill: results
+        visible: card.searching && title !== ""
+        title: card.searchProblem || (field.text.trim() === "" ? "Type to search" : card.foundAnswered && !card.found.length ? "No results" : "")
+        text: !card.searchProblem && field.text.trim() === "" ? "Words, or from: to: subject: before: after: is:unread" : ""
+    }
+
     Notice {
         anchors.fill: inbox
-        visible: title !== ""
+        visible: !card.searching && title !== ""
         title: card.problem || (!card.listed || card.rows.length || card.note ? "" : card.folder !== "inbox" ? "Nothing in this folder" : card.accounts.length ? "No mail in the inbox" : "")
     }
 

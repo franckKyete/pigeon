@@ -18,6 +18,9 @@ var table = [
     {"view": "list", "action": "last", "name": "last", "label": "Last", "keys": ["G"], "fixed": []},
     {"view": "list", "action": "open", "name": "open", "label": "Open", "keys": [], "fixed": ["Enter"]},
     {"view": "list", "action": "back", "name": "back", "label": "Close", "keys": ["q"], "fixed": ["Esc"]},
+    {"view": "list", "action": "search", "name": "search", "label": "Search all mail", "keys": ["/"], "fixed": []},
+    {"view": "list", "action": "nextResult", "name": "next_result", "label": "Next search result", "keys": ["n"], "fixed": []},
+    {"view": "list", "action": "previousResult", "name": "previous_result", "label": "Previous search result", "keys": ["N"], "fixed": []},
     {"view": "list", "action": "folders", "name": "folders", "label": "Folders and accounts", "keys": ["c"], "fixed": []},
     {"view": "list", "action": "fullClient", "name": "full_client", "label": "Open in the full client", "keys": ["x"], "fixed": []},
     {"view": "list", "action": "help", "name": "help", "label": "Show the keys", "keys": [], "fixed": ["?"]},
@@ -35,6 +38,7 @@ var table = [
     {"view": "email", "action": "openLink", "name": "open_link", "label": "Open the link", "keys": ["Ctrl+l"], "fixed": []},
     {"view": "email", "action": "copyLink", "name": "copy_link", "label": "Copy the link", "keys": ["Ctrl+y"], "fixed": []},
     {"view": "email", "action": "back", "name": "back", "label": "Back to the list", "keys": ["q"], "fixed": ["Esc"]},
+    {"view": "email", "action": "search", "name": "search", "label": "Search all mail", "keys": ["/"], "fixed": []},
     {"view": "email", "action": "folders", "name": "folders", "label": "Folders and accounts", "keys": ["c"], "fixed": []},
     {"view": "email", "action": "fullClient", "name": "full_client", "label": "Open in the full client", "keys": ["x"], "fixed": []},
     {"view": "email", "action": "help", "name": "help", "label": "Show the keys", "keys": [], "fixed": ["?"]}

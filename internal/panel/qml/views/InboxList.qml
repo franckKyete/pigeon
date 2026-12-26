@@ -105,6 +105,8 @@ Rectangle {
     // Changes the model row by row, so that the view doesn't jump.
     function sync() {
         const top = view.atYBeginning;
+        const before = current;
+        const seen = visible && inView(current);
         const wanted = rows.map((row, i) => entry(row, i > 0 && !row.new && rows[i - 1].new === true));
         const keep = new Set(wanted.map(w => w.key));
         for (let i = entries.count - 1; i >= 0; i--) {
@@ -131,6 +133,14 @@ Rectangle {
         // Not where the rows before have just arrived: the view stays.
         if (top && !skipped)
             view.positionViewAtBeginning();
+        // A selected row that was in view stays there, whatever arrives above it.
+        if (seen && at > before && !inView(current))
+            view.positionViewAtIndex(current, ListView.Contain);
+    }
+
+    function inView(index) {
+        const row = view.itemAtIndex(index);
+        return row !== null && row.y >= view.contentY && row.y + row.height <= view.contentY + view.height + 0.5;
     }
 
     onRowsChanged: sync()

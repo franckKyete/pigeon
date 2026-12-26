@@ -128,6 +128,24 @@ func TestPanelOnScreen(t *testing.T) {
 	screen.Key("Escape")
 	closed()
 
+	t.Log("/ searches, letters are typed, and a result opens")
+	open()
+	screen.Key("slash")
+	// "q" would close the panel if the field didn't have the keyboard.
+	for _, key := range []string{"q", "u", "e", "t"} { // as every marker word starts
+		screen.Key(key)
+	}
+	time.Sleep(time.Second)
+	opened()
+	screen.Key("Return")
+	screen.Key("Return")
+	testkit.Eventually(t, "the result is open", left(1280-10-976))
+	for range 3 { // the email, the search, the panel
+		screen.Key("Escape")
+		time.Sleep(200 * time.Millisecond)
+	}
+	closed()
+
 	open()
 	screen.Key("j")
 	screen.Click(1000, 300) // on the card

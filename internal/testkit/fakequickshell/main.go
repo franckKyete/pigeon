@@ -199,6 +199,31 @@ func readFirst(asking *protocol.Client) error {
 	return nil
 }
 
+// search watches what the file "query" finds, as the panel does while someone
+// searches, and notes each row.
+func search() error {
+	watching, err := protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+	if err != nil {
+		return err
+	}
+	go func() {
+		defer watching.Close()
+		err := watching.Follow("search", protocol.SearchFields{Query: read("query", ""), Limit: 50}, func(raw protocol.Raw) error {
+			// Only IDs, so that no mail is written down.
+			var row struct{ ID, Note string }
+			err := json.Unmarshal(raw, &row)
+			if row.ID == "search" {
+				note("searched %s", row.Note)
+			} else {
+				note("found %s", row.ID)
+			}
+			return err
+		})
+		note("search ended %v", err)
+	}()
+	return nil
+}
+
 // seen ends a watch once what was waited for is there.
 var seen = errors.New("seen")
 
@@ -383,6 +408,11 @@ func run() error {
 					return err
 				}
 				note("opened")
+				if read("mode", "") == "search" {
+					if err := search(); err != nil {
+						return err
+					}
+				}
 				// "place" holds where the user goes then.
 				if place := read("place", ""); place != "" {
 					said := protocol.PanelPlace{Serial: last.Serial, Number: 1}

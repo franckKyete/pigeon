@@ -36,7 +36,7 @@ const (
 	acct = 1
 )
 
-func open(t *testing.T) *Cache {
+func open(t testing.TB) *Cache {
 	t.Helper()
 	dir := t.TempDir()
 	s, err := storage.Open(t.Context(), paths.Paths{State: filepath.Join(dir, "state"), Cache: filepath.Join(dir, "cache")}, secrets{})
@@ -49,7 +49,7 @@ func open(t *testing.T) *Cache {
 	return c
 }
 
-func begin(t *testing.T, c *Cache, account int64) provider.Position {
+func begin(t testing.TB, c *Cache, account int64) provider.Position {
 	t.Helper()
 	p, err := c.Begin(t.Context(), account)
 	if err != nil {
