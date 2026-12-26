@@ -39,4 +39,6 @@ type MessageRow struct {
 	Time    int64    `json:"time"`
 	Unread  bool     `json:"unread,omitempty"`
 	Preview string   `json:"preview,omitempty"` // the start of the stored text
+	// Files are its attachments, known once its text is stored.
+	Files []File `json:"files,omitempty"`
 }

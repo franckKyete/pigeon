@@ -69,7 +69,7 @@
 | `badge` | One row with number, states and tooltip ([new mail](new-mail.md)). Also available while the stored data isn't open |
 | `state` | Connection and problem of each account, pause, settings errors, keys in use, a failed update, locked keyring, how many wait in the outbox, and what can be undone until when |
 | `folders`, `list` | Folders of each account. Rows of a folder, Snoozed or Drafts, filtered by account if wanted |
-| `conversation` | Its messages, without their texts, and files, pictures, invitation and conflicts. If it is joined with another one, the new ID. Watching the conversation `""` in its place ends it. If the messages don't fit on one line, the oldest are left out and `more` is set |
+| `conversation` | Its messages, without their texts, and files (known once a text is stored, with how far one is that is being fetched), pictures, invitation and conflicts. If it is joined with another one, the new ID. Watching the conversation `""` in its place ends it. If the messages don't fit on one line, the oldest are left out and `more` is set |
 | `search` | Results as they arrive, which accounts are done, and what was not searched and why. A new search ends the old one |
 | `draft` | Text, sender, recipients, files with progress, limits, notes such as "Sending from Club" |
 | `outbox` | Entries with state, words and buttons |
@@ -91,7 +91,7 @@ A watch with the `id` of a running one takes its place, which is how a client as
 | `account.` | `form`, `check`, `add`, `set`, `main`, `remove`, `sign_in`, `alias_yes`, `alias_no`, `alias_test` | Command |
 | `calendar.` | `form`, `check`, `add`, `set`, `main`, `remove`, `open_web` | Command |
 | `conversation.` | `archive`, `move`, `delete`, `snooze`, `unsnooze`, `mark_read`, `mark_unread`, `open_full_client` | All |
-| `message.` | `seen`, `text`, `show_pictures`, `open_file`, `save_file`, `unsubscribe` | All |
+| `message.` | `seen`, `text`, `show_pictures`, `open_file`, `save_file`, `cancel_file`, `unsubscribe` | All |
 | `link.` | `open`, `address` for copying | All |
 | `invitation.` | `answer`, `update`, `remove`, `retry` | All |
 | `draft.` | `new`, `save`, `sender`, `add_file`, `remove_file`, `add_pictures`, `close`, `discard`, `restore`, `send` | All |
@@ -103,6 +103,7 @@ A watch with the `id` of a running one takes its place, which is how a client as
 
 - **`draft.new`** names the kind: new, reply, reply to all, forward, or forward as a file, with or without the quote. The daemon returns the finished draft, so quoting and choosing the sender exist in one place.
 - **`message.text`** gives one part of a message's text as blocks, and fetches it first if it isn't stored. It isn't part of the watch, because all rows of a watch have to fit on one line, and the texts of a few long emails wouldn't.
+- **`message.open_file`** and **`message.save_file`** name a file by its message and its number. They are answered once the file is opened or saved, with the name it was saved under. `message.cancel_file`, or ending the watch of the conversation, stops one, and it then answers `cancelled`.
 - **`link.open`** and **`link.address`** name a link by its message and its number, as in the blocks of `message.text`. Only web links open.
 - **`message.show_pictures`** loads the pictures that are parts of an email (`"from": "email"`, or one large one by its number) or those from the internet (`"from": "web"`, asked about every time). It answers with the paths of pigeon's own copies. The message's conversation has to be watched, because the copies are removed when it no longer is.
 - **`message.seen`** carries the IDs of messages on screen ([reading](reading.md)).

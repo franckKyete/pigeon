@@ -52,6 +52,9 @@ func (c *Cache) PutText(ctx context.Context, account int64, id provider.MessageI
 		return false, err
 	}
 	crashstep.At(crashstep.TextStored)
+	if len(body.Attachments) > 0 {
+		c.FilesStored.Send()
+	}
 	return full, nil
 }
 

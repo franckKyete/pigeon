@@ -14,7 +14,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/weak"
 )
 
-// opener opens an address in the user's browser.
+// opener opens an address or a file with the desktop's program for it.
 const opener = "xdg-open"
 
 // openerFails is how long the opener is watched for a failure. It can go on for
@@ -46,24 +46,28 @@ func (d *Daemon) linkOpenRequest() server.Request {
 	})
 }
 
-// openAddress starts the browser. The address is one argument, never read by a
-// shell.
+// openAddress starts the browser.
 func openAddress(ctx context.Context, address string) error {
-	failed := &protocol.Error{Kind: protocol.Failed, Text: "Pigeon couldn't open your browser with " + opener}
-	exited, err := programs.Start([]string{opener, address})
-	if err != nil {
+	if err := launch(ctx, address); err != nil {
 		logs.Warn("the browser couldn't be started", logs.Err(err))
-		return failed
+		return &protocol.Error{Kind: protocol.Failed, Text: "Pigeon couldn't open your browser with " + opener}
+	}
+	logs.Info("a link was opened")
+	return nil
+}
+
+// launch hands an address or a file to the desktop's program for it. It is one
+// argument, never read by a shell.
+func launch(ctx context.Context, target string) error {
+	exited, err := programs.Start([]string{opener, target})
+	if err != nil {
+		return err
 	}
 	select {
 	case err := <-exited:
-		if err != nil {
-			logs.Warn("the browser couldn't be started", logs.Err(err))
-			return failed
-		}
+		return err
 	case <-time.After(openerFails):
 	case <-ctx.Done():
 	}
-	logs.Info("a link was opened")
 	return nil
 }

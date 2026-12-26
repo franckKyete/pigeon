@@ -24,6 +24,9 @@ var ErrGone = logs.Known(errors.New("account isn't cached"))
 type Cache struct {
 	// Changed is sent after every change.
 	Changed signal.Signal
+	// FilesStored is sent when a text with attachments was stored. Only who
+	// lists them has to look again.
+	FilesStored signal.Signal
 
 	db *sql.DB
 }

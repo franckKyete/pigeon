@@ -417,7 +417,7 @@ func (l *layout) body(parts map[string][]byte, subject string) provider.Body {
 		email.Plain = append(email.Plain, decode(p, parts[number(p.path)])...)
 	}
 	body := convert.Body(email)
-	body.Attachments = l.attachments
+	body.Attachments = asFiles(l.attachments, body.Blocks)
 	if l.calendar != nil {
 		text := decode(*l.calendar, parts[number(l.calendar.path)])
 		if len(text) <= maxCalendar {
@@ -426,6 +426,22 @@ func (l *layout) body(parts map[string][]byte, subject string) provider.Body {
 	}
 	body.Unreadable = body.Unreadable || l.encrypted && body.Text == ""
 	return body
+}
+
+// asFiles lets a picture that no block shows be a file like any other, so that
+// it can still be opened and saved.
+func asFiles(all []provider.Attachment, blocks []provider.Block) []provider.Attachment {
+	shown := map[string]bool{}
+	for _, b := range blocks {
+		if b.Picture != nil {
+			shown[b.Picture.Part] = true
+		}
+	}
+	all = slices.Clone(all)
+	for i := range all {
+		all[i].Inline = all[i].Inline && shown[all[i].Part]
+	}
+	return all
 }
 
 var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")

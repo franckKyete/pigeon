@@ -49,6 +49,33 @@ Item {
             shot("no-account");
         }
 
+        function test_attachments() {
+            const files = [{
+                    "file": 1,
+                    "name": "Minutes of the spring meeting of the harbour club, with everything that was decided.pdf",
+                    "size": 1400000,
+                    "opens": true
+                }, {
+                    "file": 2,
+                    "name": "boat-plan.png",
+                    "size": 84000,
+                    "opens": true,
+                    "fetching": true,
+                    "percent": 42
+                }, {
+                    "file": 3,
+                    "name": "tide-tables.pdf .exe",
+                    "size": 512
+                }];
+            read("c1", [MadeUp.message(1, "Mara Lind", 4, {
+                        "files": files
+                    })], {
+                "m1": [[MadeUp.paragraph("Here are the files.")]]
+            });
+            keyClick(Qt.Key_Tab);
+            shot("attachments");
+        }
+
         function test_could_not_open() {
             daemon.handOff = {
                 "result": "not_opened",

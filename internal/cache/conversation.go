@@ -36,6 +36,8 @@ type Message struct {
 	To      []provider.Person // and Cc
 	Subject string
 	Start   string // the beginning of the stored text
+	// Files are those of the stored text.
+	Files []provider.Attachment
 }
 
 // Thread is what a conversation holds now.
@@ -50,7 +52,7 @@ const previewText = 400
 // readMessages finds the messages in two ways, each by an index of its own, so
 // that the time doesn't grow with the rest of the mail.
 var readMessages = `SELECT m.number, m.id, m.own, m.read, m.sent, m.sender_name, m.sender_address, m.subject, m.details,
-		coalesce(substr(t.plain, 1, ?1), '')
+		coalesce(substr(t.plain, 1, ?1), ''), json_extract(t.body, '$.Attachments')
 	FROM messages m LEFT JOIN texts t ON t.message = m.number
 	WHERE m.number IN (
 		SELECT number FROM messages WHERE account = ?2 AND draft = 0 AND id IN (SELECT value FROM json_each(?4))
@@ -88,13 +90,18 @@ func (c *Cache) Read(ctx context.Context, r Reading) (t Thread, err error) {
 	}
 	r.Account = account
 	t.Messages, err = collect(ctx, tx, func(rows *sql.Rows) (m Message, err error) {
-		var rest []byte
-		if err := rows.Scan(&m.Number, &m.ID, &m.Own, &m.Read, &m.Sent, &m.From.Name, &m.From.Address, &m.Subject, &rest, &m.Start); err != nil {
+		var rest, files []byte
+		if err := rows.Scan(&m.Number, &m.ID, &m.Own, &m.Read, &m.Sent, &m.From.Name, &m.From.Address, &m.Subject, &rest, &m.Start, &files); err != nil {
 			return m, err
 		}
 		var d details
-		err = json.Unmarshal(rest, &d)
+		if err := json.Unmarshal(rest, &d); err != nil {
+			return m, err
+		}
 		m.To = append(d.To, d.Cc...)
+		if files != nil {
+			err = json.Unmarshal(files, &m.Files)
+		}
 		return m, err
 	}, readMessages, previewText, account, r.Conversation, string(shown), r.Folder)
 	if err != nil {

@@ -45,6 +45,10 @@ QtObject {
             "result": "real"
         })
 
+    // The answers to "message.open_file" and "message.save_file" by the file's
+    // number: {ok}, {error} or "hold". Without one the file is there at once.
+    property var files: ({})
+
     property Connections lines: Connections {
         target: daemon.app.session
 
@@ -88,6 +92,8 @@ QtObject {
                 return answerHandOff(message);
             if (message.do === "link.address" || message.do === "link.open")
                 return answerLink(message);
+            if (message.do === "message.open_file" || message.do === "message.save_file")
+                return answerFile(message);
             if (message.do === "message.show_pictures")
                 return answerPictures(message);
             say({
@@ -221,6 +227,23 @@ QtObject {
                 "id": message.id,
                 "ok": {}
             });
+    }
+
+    function answerFile(message) {
+        const answer = files[message.file] ?? {};
+        if (answer === "hold") {
+            held.push(message);
+            return;
+        }
+        say(answer.error ? {
+            "id": message.id,
+            "error": answer.error
+        } : {
+            "id": message.id,
+            "ok": answer.ok ?? (message.do === "message.save_file" ? {
+                    "name": "report (2).pdf"
+                } : {})
+        });
     }
 
     function answerPictures(message) {

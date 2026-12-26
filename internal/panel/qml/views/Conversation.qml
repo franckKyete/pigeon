@@ -35,6 +35,9 @@ Item {
     // {key, link}, or null.
     property var selected: null
     property var hovered: null
+    // The file that the keys have selected: {key, file}, or null. A link or a
+    // file is selected, never both.
+    property var selectedFile: null
     // The one whose address is shown.
     readonly property var pointed: hovered ?? selected
 
@@ -42,6 +45,9 @@ Item {
     signal pictureWanted(string key, int picture)
     signal insideWanted(string key)
     signal webWanted(string key)
+    signal openFileWanted(string key, int file)
+    signal saveFileWanted(string key, int file)
+    signal cancelFileWanted(string key, int file)
     // The server can be reached again.
     signal backOnline
 
@@ -64,6 +70,7 @@ Item {
     // Another conversation is about to be shown.
     function clear() {
         selected = null;
+        selectedFile = null;
         hovered = null;
         wasOffline = false;
         anchor = "";
@@ -124,9 +131,10 @@ Item {
         restore();
     }
 
-    // Selects the next link, or with -1 the one before, and brings it into view.
-    function stepLink(by) {
+    // The links and files of the open messages, from the top.
+    function targets() {
         let all = [];
+        const place = item => item.mapToItem(flick.contentItem, 0, 0).y;
         for (let i = 0; i < repeater.count; i++) {
             const message = repeater.itemAt(i);
             if (!message.open)
@@ -136,13 +144,27 @@ Item {
                     all.push({
                         "key": message.key,
                         "link": one.link,
-                        "y": one.item.mapToItem(flick.contentItem, 0, 0).y + one.at * one.item.height
+                        "y": place(one.item) + one.at * one.item.height
                     });
             }
+            for (const one of message.fileRows())
+                all.push({
+                    "key": message.key,
+                    "file": one.file,
+                    "opens": one.opens,
+                    "y": place(one.item)
+                });
         }
+        return all;
+    }
+
+    // Selects the next link or file, or with -1 the one before, and brings it
+    // into view.
+    function stepTarget(by) {
+        const all = targets();
         if (!all.length)
             return;
-        let at = all.findIndex(a => a.key === selected?.key && a.link === selected?.link);
+        let at = all.findIndex(a => selected ? a.key === selected.key && a.link === selected.link : a.key === selectedFile?.key && a.file === selectedFile?.file);
         if (at >= 0)
             at = (at + by + all.length) % all.length;
         else if (by > 0)
@@ -150,20 +172,31 @@ Item {
         else
             at = all.reduce((last, a, i) => a.y < flick.contentY + flick.height ? i : last, all.length - 1);
         const next = all[at];
-        selected = {
+        selected = next.link ? {
             "key": next.key,
             "link": next.link
-        };
+        } : null;
+        selectedFile = next.file ? {
+            "key": next.key,
+            "file": next.file
+        } : null;
         if (next.y < flick.contentY || next.y > flick.contentY + flick.height - 60)
             scroll(next.y - flick.height / 3 - flick.contentY);
+    }
+
+    // The file that a key is for: the selected one, or else the first one in
+    // view. {key, file, opens}, or null.
+    function file() {
+        const files = targets().filter(a => a.file);
+        return files.find(a => a.key === selectedFile?.key && a.file === selectedFile?.file) ?? files.find(a => a.y >= flick.contentY && a.y < flick.contentY + flick.height) ?? null;
     }
 
     function act(action) {
         switch (action) {
         case "nextLink":
-            return stepLink(1);
+            return stepTarget(1);
         case "previousLink":
-            return stepLink(-1);
+            return stepTarget(-1);
         case "down":
             return scroll(step);
         case "up":
@@ -207,7 +240,9 @@ Item {
             "to": (row.to ?? []).join(", "),
             "time": Format.time(row.time, now),
             "unread": row.unread === true,
-            "preview": row.preview ?? ""
+            "preview": row.preview ?? "",
+            // As JSON, because a list in a ListModel becomes a model of its own.
+            "files": JSON.stringify(row.files ?? [])
         };
     }
 
@@ -402,6 +437,10 @@ Item {
                     width: column.width
                     textState: view.texts.of(key)
                     selected: view.selected?.key === key ? view.selected.link : 0
+                    selectedFile: view.selectedFile?.key === key ? view.selectedFile.file : 0
+                    onOpenFileWanted: file => view.openFileWanted(key, file)
+                    onSaveFileWanted: file => view.saveFileWanted(key, file)
+                    onCancelFileWanted: file => view.cancelFileWanted(key, file)
                     onLinkClicked: link => view.linkClicked(key, link)
                     onLinkHovered: link => view.hovered = link ? {
                         "key": key,
