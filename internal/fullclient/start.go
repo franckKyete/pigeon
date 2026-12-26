@@ -20,19 +20,26 @@ import (
 // found again.
 const window = "pigeon-aerc"
 
-// run starts a program, without a shell, which lives on without pigeon.
-func run(args []string) error {
+// run starts a program, without a shell, which lives on without pigeon. How it
+// ended comes on the channel.
+func run(args []string) (<-chan error, error) {
+	cant := fmt.Errorf("%s can't be started", args[0])
 	path, err := exec.LookPath(args[0])
 	if err != nil {
-		return fmt.Errorf("%s can't be started", args[0])
+		return nil, cant
 	}
-	cmd := dumps.Command(path, args[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("%s can't be started", args[0])
+	cmd, err := dumps.Start(path, args[1:], &syscall.SysProcAttr{Setsid: true})
+	if err != nil {
+		return nil, cant
 	}
-	logs.Go(func() { cmd.Wait() })
-	return nil
+	exited := make(chan error, 1)
+	logs.Go(func() { exited <- cmd.Wait() })
+	return exited, nil
+}
+
+// terminalFailed is for a terminal that ended with an error.
+func terminalFailed(args []string, err error) error {
+	return fmt.Errorf("%s ended with an error (%v), so aerc didn't start", filepath.Base(args[0]), err)
 }
 
 // inTerminal is the command that runs a program in the user's terminal.

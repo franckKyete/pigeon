@@ -84,7 +84,7 @@ func (a *aerc) open(ctx context.Context, e Email) Result {
 	// A name that can't be put into a command can still be given to an aerc of its
 	// own, as a plain argument.
 	if !safeTab(e.Account) {
-		return a.ownCopy(ctx, e, "-I")
+		return a.ownCopy(ctx, e)
 	}
 	if !running {
 		if _, err := exec.LookPath("aerc"); err != nil {
@@ -94,13 +94,18 @@ func (a *aerc) open(ctx context.Context, e Email) Result {
 			return a.ownCopy(ctx, e)
 		}
 		args, err := inTerminal(a.terminal, "aerc")
+		var exited <-chan error
 		if err == nil {
-			err = run(args)
+			exited, err = run(args)
+		}
+		var answered bool
+		if err == nil {
+			answered, err = a.answers(ctx, args, exited)
 		}
 		if err != nil {
 			return notOpened(err.Error())
 		}
-		if !a.answers(ctx) {
+		if !answered {
 			a.h.silent.Store(true)
 			return a.ownCopy(ctx, e)
 		}
@@ -110,15 +115,24 @@ func (a *aerc) open(ctx context.Context, e Email) Result {
 	return result
 }
 
-// answers waits for an aerc that was just started.
-func (a *aerc) answers(ctx context.Context) bool {
+// answers waits for an aerc that was just started. A terminal that ends without
+// an error may have handed aerc to a window of its own.
+func (a *aerc) answers(ctx context.Context, args []string, exited <-chan error) (bool, error) {
 	end := time.Now().Add(a.h.start)
 	for time.Now().Before(end) && pause(ctx) {
 		if a.send(ctx) == nil {
-			return true
+			return true, nil
+		}
+		select {
+		case err := <-exited:
+			if err != nil {
+				return false, terminalFailed(args, err)
+			}
+			exited = nil
+		default:
 		}
 	}
-	return false
+	return false, nil
 }
 
 func pause(ctx context.Context) bool {
@@ -272,7 +286,9 @@ func (a *aerc) copy(ctx context.Context, c *checks, e Email) Result {
 }
 
 // ownCopy starts an aerc with a copy, for when the running one can't be used.
-func (a *aerc) ownCopy(ctx context.Context, e Email, flags ...string) Result {
+// Without "-I" it would only pass the command on to a running one, and drop the
+// account.
+func (a *aerc) ownCopy(ctx context.Context, e Email) Result {
 	// aerc reads a comma as a list of accounts.
 	if e.Account == "" || strings.HasPrefix(e.Account, "-") || strings.Contains(e.Account, ",") {
 		return notOpened("The account's name in aerc can't be given to it. Set another one")
@@ -289,10 +305,21 @@ func (a *aerc) ownCopy(ctx context.Context, e Email, flags ...string) Result {
 		os.Remove(file)
 		return noCopy(errNoFolder)
 	}
-	program := append(append([]string{"aerc"}, flags...), "-a", e.Account, ":eml "+file)
-	args, err := inTerminal(a.terminal, program...)
+	args, err := inTerminal(a.terminal, "aerc", "-I", "-a", e.Account, ":eml "+file)
+	var exited <-chan error
 	if err == nil {
-		err = run(args)
+		exited, err = run(args)
+	}
+	if err == nil {
+		// A terminal that can't run fails at once.
+		select {
+		case failed := <-exited:
+			if failed != nil {
+				err = terminalFailed(args, failed)
+			}
+		case <-time.After(a.h.grace):
+		case <-ctx.Done():
+		}
 	}
 	if err != nil {
 		os.Remove(file)

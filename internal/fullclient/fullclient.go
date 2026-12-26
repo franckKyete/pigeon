@@ -68,8 +68,8 @@ type Handoff struct {
 	silent atomic.Bool
 
 	// Shorter in tests.
-	steps, answer, start, delete time.Duration
-	memoryBacked                 func(string) bool
+	steps, answer, start, grace, delete time.Duration
+	memoryBacked                        func(string) bool
 }
 
 // New uses pigeon's private folder, and removes what an earlier run left there.
@@ -81,6 +81,7 @@ func New(runtime string) *Handoff {
 		steps:   clock.Real(10 * time.Second),
 		answer:  clock.Real(2 * time.Second),
 		start:   clock.Real(5 * time.Second),
+		grace:   clock.Real(time.Second),
 		delete:  clock.Real(time.Minute),
 
 		memoryBacked: memoryBacked,

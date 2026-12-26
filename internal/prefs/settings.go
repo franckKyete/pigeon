@@ -43,7 +43,7 @@ var settings = append([]setting{
 }, append(quietHours(), fullClient()...)...)
 
 // placeholder is anything in a command that looks like one.
-var placeholder = regexp.MustCompile(`\{[a-z_-]+\}`)
+var placeholder = regexp.MustCompile(`\{[A-Za-z_-]+\}`)
 
 func fullClient() []setting {
 	return []setting{

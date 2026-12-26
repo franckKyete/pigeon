@@ -62,7 +62,7 @@ func (c *command) open(ctx context.Context, e Email) Result {
 	for i, a := range c.args {
 		args[i] = r.Replace(a)
 	}
-	if err := run(args); err != nil {
+	if _, err := run(args); err != nil {
 		if file != "" {
 			os.Remove(file)
 		}

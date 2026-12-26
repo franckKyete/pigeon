@@ -313,16 +313,71 @@ func TestAercWithoutSocket(t *testing.T) {
 	if got := h.Open(t.Context(), settings, email()); got.Kind != Copy {
 		t.Fatalf("%+v", got)
 	}
-	if lines := starts(2); lines[0] != "aerc" || !strings.HasPrefix(lines[1], "aerc -a Work :eml ") {
+	if lines := starts(2); lines[0] != "aerc" || !strings.HasPrefix(lines[1], "aerc -I -a Work :eml ") {
 		t.Errorf("started %q", lines)
 	}
 	// The next time it starts only the one with the copy.
 	if got := h.Open(t.Context(), settings, email()); got.Kind != Copy {
 		t.Fatalf("%+v", got)
 	}
-	if lines := starts(3); len(lines) != 3 || !strings.HasPrefix(lines[2], "aerc -a Work :eml ") {
+	if lines := starts(3); len(lines) != 3 || !strings.HasPrefix(lines[2], "aerc -I -a Work :eml ") {
 		t.Errorf("started %q", lines)
 	}
+}
+
+// A terminal that fails opened nothing. It says nothing about aerc's socket, so
+// the real email is tried again the next time.
+func TestTerminalFails(t *testing.T) {
+	h, a, dir := setup(t)
+	failing := Settings{Terminal: []string{script(t, dir, "broken", "exit 1")}}
+	for name, account := range map[string]string{"aerc": "Work", "aerc with the copy": "My Work"} {
+		e := email()
+		e.Account = account
+		got := h.Open(t.Context(), failing, e)
+		if got.Kind != NotOpened || !strings.Contains(got.Reason, "broken ended with an error") {
+			t.Errorf("%s: %+v", name, got)
+		}
+		noCopies(t, h)
+	}
+	if h.silent.Load() {
+		t.Error("aerc counts as one without a socket")
+	}
+	// The same for one that only fails to start the copy.
+	h.silent.Store(true)
+	if got := h.Open(t.Context(), failing, email()); got.Kind != NotOpened {
+		t.Errorf("%+v", got)
+	}
+	noCopies(t, h)
+	h.silent.Store(false)
+
+	started := filepath.Join(dir, "started")
+	done := make(chan Result, 1)
+	go func() {
+		done <- h.Open(context.Background(), Settings{Terminal: []string{script(t, dir, "working", "touch "+started)}}, email())
+	}()
+	testkit.Eventually(t, "the terminal ran", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
+	a.Start()
+	if got := <-done; got.Kind != Real {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The name of an account's tab can also be that of an open email, of any account.
+func TestAnotherAccountsTab(t *testing.T) {
+	h, a, _ := setup(t)
+	a.Tabs = map[string]string{"Work": "Other"}
+	a.Start()
+	got := open(t, h, email())
+	if got.Kind != NotOpened || !strings.Contains(got.Reason, "which account is selected") {
+		t.Errorf("%+v, sent %q", got, a.Commands())
+	}
+	if len(a.Copies()) != 0 || len(a.Opened()) != 0 {
+		t.Errorf("another account got %+v %v", a.Copies(), a.Opened())
+	}
+	noCopies(t, h)
 }
 
 func TestNoTerminal(t *testing.T) {

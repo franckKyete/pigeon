@@ -90,6 +90,8 @@ func TestMistakes(t *testing.T) {
 		{"[full_client]\n\ncommand = [\"mail\", 1]", `line 3: "full_client.command" must be a list of texts, such as ["foot"]`},
 		{"[full_client]\ncommand = [\"\"]", `line 2: "full_client.command" must start with a program`},
 		{"[full_client]\ncommand = [\"mail\", \"{subject}\"]", `line 2: "full_client.command" has {subject}, which pigeon can't fill in there`},
+		{"[full_client]\ncommand = [\"mail\", \"{messageId}\"]", `line 2: "full_client.command" has {messageId}, which pigeon can't fill in there`},
+		{"[full_client]\n\ncommand = [\"mail\", \"--id={Message-ID}\"]", `line 3: "full_client.command" has {Message-ID}, which pigeon can't fill in there`},
 		{"[full_client]\ncommand = [\"{file}\"]", `line 2: "full_client.command" has {file}, which pigeon can't fill in there`},
 		{"[full_client]\nterminal = [\"foot\", \"{account}\"]", `line 2: "full_client.terminal" has {account}, which pigeon can't fill in there`},
 		{"[full_client]\nwindow = \"x\"", `line 2: pigeon has no setting "full_client.window"`},

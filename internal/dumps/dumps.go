@@ -8,6 +8,8 @@
 package dumps
 
 import (
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -32,14 +34,43 @@ func Off() error {
 	return unix.Setrlimit(unix.RLIMIT_CORE, &limit)
 }
 
-// Command is exec.Command for a program that gets the limit back. path has to be
-// a full path, as exec.LookPath returns it.
-func Command(path string, args ...string) *exec.Cmd {
+// failed is the file on which the pigeond in between says that it couldn't turn
+// into the program. It closes by itself when it could.
+const failed = 3
+
+// Start starts a program that gets the limit back. path has to be a full path,
+// as exec.LookPath returns it. Like cmd.Start, it says if the program can't be
+// run, as a script without "#!" or a program for another machine.
+func Start(path string, args []string, attr *syscall.SysProcAttr) (*exec.Cmd, error) {
 	if before == 0 {
-		return exec.Command(path, args...)
+		cmd := exec.Command(path, args...)
+		cmd.SysProcAttr = attr
+		return cmd, cmd.Start()
 	}
+	read, write, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer read.Close()
+	defer write.Close()
 	own := []string{argument, strconv.FormatUint(before, 10), path}
-	return exec.Command("/proc/self/exe", append(own, args...)...)
+	cmd := exec.Command("/proc/self/exe", append(own, args...)...)
+	cmd.SysProcAttr = attr
+	cmd.ExtraFiles = []*os.File{write} // the first of these is file 3
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	write.Close()
+	why, err := io.ReadAll(read)
+	if err == nil && len(why) > 0 {
+		err = errors.New(string(why))
+	}
+	if err != nil {
+		cmd.Process.Kill()
+		cmd.Wait()
+		return nil, err
+	}
+	return cmd, nil
 }
 
 // Launch is called first of all. If pigeond was started by Command, it doesn't
@@ -58,7 +89,8 @@ func Launch() {
 		err = unix.Setrlimit(unix.RLIMIT_CORE, &limit)
 	}
 	_ = err // without its dumps the program is still wanted
-	if syscall.Exec(os.Args[3], os.Args[3:], os.Environ()) != nil {
-		os.Exit(127)
-	}
+	syscall.CloseOnExec(failed)
+	err = syscall.Exec(os.Args[3], os.Args[3:], os.Environ())
+	syscall.Write(failed, []byte(err.Error()))
+	os.Exit(127)
 }

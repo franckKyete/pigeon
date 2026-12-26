@@ -41,13 +41,15 @@ Pigeon waits for one of the two files. After about 10 seconds in total, it uses 
 - **aerc's values are never handed to a program.** aerc splits the command line again after filling in the template, which changes them: with `<tar""get@x.example>` selected, a helper given `{{.MessageId}}` received `target@x.example`, so pigeon would have confirmed, opened and marked read the wrong email (sandbox: aerc 0.21.0 and Dovecot 2.4).
 
 - **Never send these steps without the checks.** With no match, `:view` opened a different email and marked it read, while every step reported success.
+- **The check confirms account, folder and Message-ID only.** A sender who reuses another email's Message-ID in the same folder could get that one confirmed.
 - **What remains:** if you move aerc's selection in the instant between steps 5 and 6, the email you moved to opens and is marked read.
 - The check reports what is selected in the list, not what is on screen. "Success" therefore means that the right email was selected and aerc accepted `:view`.
 
 ## Handing over a copy
 
-- `:ct <account>`, then `:eml <file>`. If aerc isn't running: `<terminal> aerc -a <account> ":eml <file>"`.
-- If the account's name is unsafe to put in a command, `:ct` can't be used. Pigeon then starts an aerc of its own for the copy, `<terminal> aerc -I -a <account> ":eml <file>"`.
+- `:ct <account>`, then `:eml <file>`. If aerc isn't running: `<terminal> aerc -I -a <account> ":eml <file>"`. Without `-I`, an aerc that started meanwhile would get only the command, and could open the copy under another account.
+- If the account's name is unsafe to put in a command, `:ct` can't be used. Pigeon then starts an aerc of its own for the copy, in the same way.
+- A terminal that ends with an error opened nothing, and pigeon says so.
 - The file is in a folder in `$XDG_RUNTIME_DIR` that only the user can read, like attachments in [mail](mail.md). Pigeon chooses a random name. If that folder isn't memory-backed, no copy is made.
 - It is deleted once aerc has answered, because aerc has read it by then. After a fresh start, or with another client, it is deleted after 1 minute. Leftovers are removed when pigeon starts.
 - **Outside pigeon's control:** when you reply in aerc, aerc keeps its own unencrypted draft file on disk.

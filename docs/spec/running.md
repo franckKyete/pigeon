@@ -231,7 +231,7 @@ If the cache is downloaded again, that counts as a first sync. Mail that arrived
 - **Service:** `Type=notify`, `PartOf=`, `After=` and `WantedBy=graphical-session.target`, `Restart=on-failure`, `KillMode=mixed`, so that the panel can save before it is stopped, and `UMask=0077`. The stop time must be longer than the 15 seconds above plus 3 seconds for held changes ([sending](sending.md)), for example 30.
 - **Crash dumps** can contain mail and are saved unencrypted. Set `LimitCORE=0`.
 - **Crash messages:** log the kind of error and the stack, not the error's text, which can quote mail.
-- **Starting other programs:** `systemd-run --user --scope` with a fixed `--description`. Without one, systemd uses the whole command as the description, which would put account names, Message-IDs and links in the journal.
+- **Starting other programs:** `systemd-run --user --scope` with a fixed `--description`. Without one, systemd uses the whole command as the description, which would put account names, Message-IDs and links in the journal. The hand-off to the [full client](full-client.md) (M2) starts them directly, in a session of their own. From M5 on, when pigeon runs as a service, it has to do this, or they stop with the service.
 - **Panel output:** Quickshell keeps its own log in the runtime folder. Don't copy it to the journal, only that the panel stopped and its exit code. The panel must never print mail.
 - **Without a Wayland session** pigeon starts no panel. Without any panel, a click on the tray icon still sets the number to zero.
 - **Crash dumps:** pigeond sets the soft limit to 0 for itself, and so for everything it starts. A program that should leave dumps, such as aerc, has to get the limit back.

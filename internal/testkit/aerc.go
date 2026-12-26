@@ -30,6 +30,9 @@ type AercCopy struct {
 type Aerc struct {
 	Accounts []string
 	Mail     []AercEmail
+	// Tabs are further tabs, such as an open email named after its subject, each
+	// with the account that it belongs to.
+	Tabs map[string]string
 	// Slow is how many searches find nothing yet, as while aerc still loads.
 	Slow int
 	// Frozen never answers.
@@ -145,6 +148,10 @@ func (a *Aerc) run(args []string) string {
 	}
 	switch args[0] {
 	case ":ct":
+		if account, ok := a.Tabs[args[1]]; ok {
+			a.account, a.viewing = account, true
+			return ""
+		}
 		if !slices.Contains(a.Accounts, args[1]) {
 			return "No tab with that name"
 		}
