@@ -125,8 +125,8 @@ func TestLinksAndPictures(t *testing.T) {
 			}
 			for _, line := range []string{
 				`warning "Goes to login-check.example, not harbourbooks.example" [1]`,
-				"address https://login-check.example/x?who=4711 opens=true",
-				"address mailto:ada@fernmail.example opens=false",
+				"address https://login-check.example/x?who=4711 site=login-check.example opens=true",
+				"address mailto:ada@fernmail.example site=fernmail.example opens=false",
 				"refused Pigeon can't write emails yet, so it doesn't open email links",
 				"picture email 1 40x30 state= there=true",
 				"picture email 3 large",

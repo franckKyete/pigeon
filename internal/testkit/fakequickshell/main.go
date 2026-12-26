@@ -106,7 +106,7 @@ func useLinks(asking *protocol.Client) error {
 		if err := asking.Ask("link.address", fields, &address); err != nil {
 			return err
 		}
-		note("address %s opens=%v", address.Address, address.Opens)
+		note("address %s site=%s opens=%v", address.Address, address.Site, address.Opens)
 		if err := asking.AskUser("link.open", fields, nil, yes); err != nil {
 			note("refused %v", err)
 		}

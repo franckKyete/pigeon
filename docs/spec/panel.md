@@ -43,6 +43,7 @@ It uses the full-screen catcher described below. A click outside always closes t
 
 - **New** mail ([new mail](new-mail.md)) is above a line called "Earlier". **Unread** is a red dot.
 - **Conversations** ([reading](reading.md)) open at the first unread message, or at the newest if all are read. Read messages are folded and unread ones are open. "1 more unread" at the top jumps to the next one.
+- `J` and `K` go on from the open conversation. Where the list doesn't hold it, such as after a search, they open the marked row.
 - After archive, delete, move, snooze or "mark unread" the list shows. The next conversation never opens by itself.
 - Only allowed actions are drawn ([contracts](contracts.md)).
 

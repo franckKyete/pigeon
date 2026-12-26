@@ -246,7 +246,8 @@ QtObject {
             say({
                 "id": message.id,
                 "ok": {
-                    "address": address
+                    "address": address,
+                    "site": link.site
                 }
             });
         else if (link.error)

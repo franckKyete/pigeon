@@ -69,6 +69,10 @@ QtObject {
         session.ask("link.address", fields(key, link), (ok, error) => {
             if (asked !== links.round || error)
                 return;
+            // The site first: the address is what shows both.
+            const sites = Object.assign({}, state.sites);
+            sites[link] = ok.site ?? "";
+            state.sites = sites;
             const addresses = Object.assign({}, state.addresses);
             addresses[link] = ok.address;
             state.addresses = addresses;

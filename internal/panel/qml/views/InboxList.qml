@@ -27,6 +27,15 @@ Rectangle {
         return current < entries.count ? entries.get(current).key : "";
     }
 
+    // Where a conversation is listed, or -1.
+    function indexOf(key) {
+        for (let i = 0; i < entries.count; i++) {
+            if (entries.get(i).key === key)
+                return i;
+        }
+        return -1;
+    }
+
     signal moreWanted
     signal earlierWanted
     // The user wants to read a conversation.
@@ -64,12 +73,9 @@ Rectangle {
     // The selected conversation is this one now. Its row may arrive later.
     function follow(key) {
         selected = key;
-        for (let i = 0; i < entries.count; i++) {
-            if (entries.get(i).key === key) {
-                current = i;
-                return;
-            }
-        }
+        const at = indexOf(key);
+        if (at >= 0)
+            current = at;
     }
 
     function act(action) {

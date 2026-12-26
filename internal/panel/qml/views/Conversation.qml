@@ -38,8 +38,11 @@ Item {
     // The file that the keys have selected: {key, file}, or null. A link or a
     // file is selected, never both.
     property var selectedFile: null
-    // The one whose address is shown.
+    // The one whose address is shown, and that the keys open and copy: the one
+    // pointed at or selected last.
     readonly property var pointed: hovered ?? selected
+    // How much of the bottom the address takes.
+    readonly property real addressRoom: box.visible ? box.height + box.anchors.margins : 0
 
     signal linkClicked(string key, int link)
     signal pictureWanted(string key, int picture)
@@ -172,6 +175,8 @@ Item {
         else
             at = all.reduce((last, a, i) => a.y < flick.contentY + flick.height ? i : last, all.length - 1);
         const next = all[at];
+        // Also where the mouse rests on another link.
+        hovered = null;
         selected = next.link ? {
             "key": next.key,
             "link": next.link
@@ -226,10 +231,22 @@ Item {
 
     function toggle(key) {
         const state = texts.of(key);
-        if (state.open)
+        if (state.open) {
             state.open = false;
-        else
+            drop(key);
+        } else {
             open(key);
+        }
+    }
+
+    // What can't be seen any more can't be selected or pointed at.
+    function drop(key) {
+        if (selected?.key === key)
+            selected = null;
+        if (selectedFile?.key === key)
+            selectedFile = null;
+        if (hovered?.key === key)
+            hovered = null;
     }
 
     function entry(row) {
@@ -283,8 +300,10 @@ Item {
             }
         }
         for (let i = entries.count - 1; i >= 0; i--) {
-            if (!keep.has(entries.get(i).key))
+            if (!keep.has(entries.get(i).key)) {
+                drop(entries.get(i).key);
                 entries.remove(i);
+            }
         }
         const unread = rows.filter(row => row.unread);
         const added = [];
@@ -469,6 +488,8 @@ Item {
     // The real address of a link. Nothing here takes the pointer, so it can't
     // take the link from under it.
     Rectangle {
+        id: box
+
         visible: address.text !== ""
         anchors {
             left: parent.left
@@ -476,22 +497,39 @@ Item {
             bottom: parent.bottom
             margins: 8
         }
-        height: address.implicitHeight + 12
+        height: said.implicitHeight + 12
         radius: 6
         color: Theme.selected
         border.color: "#3a3737"
 
-        Label {
-            id: address
+        Column {
+            id: said
 
             x: 8
             y: 6
             width: parent.width - 16
-            text: view.pointed ? view.texts.of(view.pointed.key).addresses[view.pointed.link] ?? "" : ""
-            color: Theme.secondary
-            font.pixelSize: 11
-            wrapMode: Text.WrapAnywhere
-            maximumLineCount: 4
+
+            // Who would be asked, first: a long address can hide it. Its end
+            // says whose it is.
+            Label {
+                visible: text !== "" && address.lineCount > 1
+                width: parent.width
+                text: view.pointed ? view.texts.of(view.pointed.key).sites[view.pointed.link] ?? "" : ""
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+                elide: Text.ElideLeft
+            }
+
+            Label {
+                id: address
+
+                width: parent.width
+                text: view.pointed ? view.texts.of(view.pointed.key).addresses[view.pointed.link] ?? "" : ""
+                color: Theme.secondary
+                font.pixelSize: 11
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 4
+            }
         }
     }
 
