@@ -52,6 +52,9 @@ func main() {
 	case "silent":
 		select {}
 	}
+	if query := read("searching", ""); query != "" {
+		go searchAgainAndAgain(query)
+	}
 	if err := run(); err != nil {
 		note("error %v", err)
 		os.Exit(1)
@@ -208,19 +211,100 @@ func search() error {
 	}
 	go func() {
 		defer watching.Close()
-		err := watching.Follow("search", protocol.SearchFields{Query: read("query", ""), Limit: 50}, func(raw protocol.Raw) error {
-			// Only IDs, so that no mail is written down.
-			var row struct{ ID, Note string }
-			err := json.Unmarshal(raw, &row)
-			if row.ID == "search" {
-				note("searched %s", row.Note)
-			} else {
-				note("found %s", row.ID)
+		opened := false
+		fields := protocol.SearchFields{Query: read("query", ""), Limit: 50, Servers: read("servers", "") != ""}
+		err := watching.Follow("search", fields, func(raw protocol.Raw) error {
+			// Only IDs and notes, so that no mail is written down.
+			var row struct {
+				ID, Note, Working string
+				Retry             bool
 			}
-			return err
+			if err := json.Unmarshal(raw, &row); err != nil {
+				return err
+			}
+			switch {
+			case row.ID != "search":
+				note("found %s", row.ID)
+				if read("open", "") != "" && !opened {
+					opened = true
+					return openResult(row.ID)
+				}
+			case fields.Servers:
+				note("servers working=%q retry=%t note=%s", row.Working, row.Retry, row.Note)
+			default:
+				note("searched %s", row.Note)
+			}
+			return nil
 		})
 		note("search ended %v", err)
 	}()
+	return nil
+}
+
+// openResult reads a conversation that a search found, and notes how long the
+// text of its newest message is.
+func openResult(conversation string) error {
+	dial := func() (*protocol.Client, error) {
+		return protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+	}
+	watching, err := dial()
+	if err != nil {
+		return err
+	}
+	defer watching.Close()
+	var rows []protocol.MessageRow
+	if _, err := watching.Look("conversation", protocol.ConversationFields{Conversation: conversation}, &rows); err != nil {
+		return err
+	}
+	asking, err := dial()
+	if err != nil {
+		return err
+	}
+	defer asking.Close()
+	var text protocol.Text
+	if err := asking.Ask("message.text", protocol.TextFields{Message: rows[len(rows)-1].ID}, &text); err != nil {
+		return err
+	}
+	note("read %d", text.Parts)
+	return nil
+}
+
+// searchAgainAndAgain asks the servers for the same search until the panel is
+// stopped, and notes how much each one that was complete has found.
+func searchAgainAndAgain(query string) {
+	for {
+		time.Sleep(300 * time.Millisecond)
+		fields := protocol.SearchFields{Query: query, Limit: 1000, Servers: true}
+		err := searchToTheEnd(fields)
+		if err != nil {
+			time.Sleep(time.Second) // pigeond isn't there
+		}
+	}
+}
+
+func searchToTheEnd(fields protocol.SearchFields) error {
+	err := follow("search", fields, func(rows map[string]map[string]any) bool {
+		return rows["search"] != nil && rows["search"]["working"] == nil
+	})
+	if err != nil {
+		return err
+	}
+	// The results, all at once: a higher retry goes on with the same search.
+	c, err := protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	fields.Retry++
+	var rows []map[string]any
+	if _, err := c.Look("search", fields, &rows); err != nil {
+		return err
+	}
+	for _, head := range rows {
+		if head["id"] == "search" && head["working"] == nil && head["note"] == nil && head["partial"] == nil {
+			note("complete %d", len(rows)-1)
+		}
+	}
 	return nil
 }
 

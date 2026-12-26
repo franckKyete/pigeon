@@ -23,7 +23,7 @@ func search(t *testing.T, c *Cache, typed string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, _, err := c.Search(t.Context(), q, 100)
+	list, _, err := c.Search(t.Context(), q, nil, 100)
 	if err != nil {
 		t.Fatalf("%q: %v", typed, err)
 	}
@@ -100,7 +100,7 @@ func TestSearch(t *testing.T) {
 func TestSearchGivesEachConversationOnce(t *testing.T) {
 	c := mail(t)
 	q, _ := query.Parse("canal", time.UTC)
-	list, more, err := c.Search(t.Context(), q, 1)
+	list, more, err := c.Search(t.Context(), q, nil, 1)
 	if err != nil || more || len(list) != 1 {
 		t.Fatalf("%+v %v %v", list, more, err)
 	}
@@ -109,7 +109,7 @@ func TestSearchGivesEachConversationOnce(t *testing.T) {
 		t.Errorf("%+v", v)
 	}
 	q, _ = query.Parse("boots", time.UTC)
-	if list, more, _ = c.Search(t.Context(), q, 1); !more || len(list) != 1 {
+	if list, more, _ = c.Search(t.Context(), q, nil, 1); !more || len(list) != 1 {
 		t.Errorf("one of two: %+v %v", list, more)
 	}
 }
@@ -189,7 +189,7 @@ func TestSearchAndSavingDontWait(t *testing.T) {
 	if _, err := writing.Exec(`UPDATE messages SET subject = 'half written'`); err != nil {
 		t.Fatal(err)
 	}
-	list, _, err := c.Search(soon, q, 10)
+	list, _, err := c.Search(soon, q, nil, 10)
 	if err != nil || !slices.Equal(subjects(list), []string{"Your order", "Re: Canal walk"}) {
 		t.Errorf("while mail is stored: %v %v", subjects(list), err)
 	}
@@ -218,7 +218,7 @@ func TestSearchCanBeGivenUp(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	q, _ := query.Parse("boots", time.UTC)
-	if _, _, err := c.Search(ctx, q, 10); !errors.Is(err, context.Canceled) {
+	if _, _, err := c.Search(ctx, q, nil, 10); !errors.Is(err, context.Canceled) {
 		t.Error(err)
 	}
 }
@@ -240,7 +240,7 @@ func FuzzSearch(f *testing.F) {
 			}
 			return
 		}
-		if _, _, err := c.Search(context.Background(), q, 10); err != nil {
+		if _, _, err := c.Search(context.Background(), q, nil, 10); err != nil {
 			t.Fatalf("%q: %v", typed, err)
 		}
 	})

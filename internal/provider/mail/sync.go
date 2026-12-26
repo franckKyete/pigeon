@@ -56,7 +56,7 @@ type syncer struct {
 	session *session
 	sink    provider.Sink
 	places  *places
-	errands *errands
+	errands *errands[*syncer]
 	asked   map[spot]bool
 	index   *index
 	pos     position

@@ -70,7 +70,7 @@
 | `state` | Connection and problem of each account, pause, settings errors, keys in use, a failed update, locked keyring, how many wait in the outbox, and what can be undone until when |
 | `folders`, `list` | Folders of each account. Rows of a folder, Snoozed or Drafts, filtered by account if wanted |
 | `conversation` | Its messages, without their texts, and files, pictures, invitation and conflicts. If it is joined with another one, the new ID. Watching the conversation `""` in its place ends it. If the messages don't fit on one line, the oldest are left out and `more` is set |
-| `search` | Results as they arrive, which accounts are done, and what was not searched and why. A new search ends the old one |
+| `search` | Results on this computer, and with `servers` also those of the servers as they arrive, which accounts are done, and what was not searched and why. A higher `limit` or `retry` goes on with the same search, and `retry` asks again what failed. A new search ends the old one |
 | `draft` | Text, sender, recipients, files with progress, limits, notes such as "Sending from Club" |
 | `outbox` | Entries with state, words and buttons |
 | `accounts`, `calendars` | Settings, without secrets |

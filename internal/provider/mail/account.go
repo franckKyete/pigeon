@@ -47,7 +47,9 @@ type Account struct {
 	gate     *gate
 	extra    *extra
 	places   places
-	errands  *errands
+	errands  *errands[*syncer]
+	// searches are for the second connection, on servers with their own search.
+	searches *errands[*threadSession]
 	// asked are the copies that the user asked for. They stay until pigeon
 	// starts again, however old they are. Only the connection that syncs uses it.
 	asked map[spot]bool
@@ -62,7 +64,7 @@ func Open(s provider.Settings, kind Kind) (*Account, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Account{settings: a, gate: newGate(), extra: newExtra(), errands: newErrands(), asked: map[spot]bool{}, searchedAt: map[string]time.Time{}}, nil
+	return &Account{settings: a, gate: newGate(), extra: newExtra(), errands: newErrands[*syncer](), searches: newErrands[*threadSession](), asked: map[spot]bool{}, searchedAt: map[string]time.Time{}}, nil
 }
 
 // Wake drops the connections and opens new ones at once.
@@ -434,7 +436,9 @@ func listening(reported chan<- struct{}) *imapclient.Options {
 }
 
 // Supports lists no change yet: everything that changes a mailbox comes with M3.
-func (a *Account) Supports() []provider.Feature { return []provider.Feature{provider.FeatureOriginal} }
+func (a *Account) Supports() []provider.Feature {
+	return []provider.Feature{provider.FeatureOriginal, provider.FeatureSearch}
+}
 
 // Limits aren't known before anything can be sent.
 func (a *Account) Limits() provider.Limits { return provider.Limits{} }

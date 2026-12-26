@@ -5,6 +5,7 @@ package cache
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"math"
 	"strings"
 
@@ -18,10 +19,11 @@ import (
 //
 // Messages that are only in Trash or Spam, and drafts, aren't found. A query
 // with nothing to look for finds nothing, and so does one with filters in Extra,
-// which only a server knows.
-func (c *Cache) Search(ctx context.Context, q provider.Query, limit int) (list []Conversation, more bool, err error) {
+// which only a server knows. servers are messages that fit according to their
+// server, and are listed among the others.
+func (c *Cache) Search(ctx context.Context, q provider.Query, servers []Ref, limit int) (list []Conversation, more bool, err error) {
 	statement, args, ok := searchStatement(q)
-	if !ok {
+	if !ok && len(servers) == 0 {
 		return nil, false, nil
 	}
 	// Reading only, so that mail is stored meanwhile.
@@ -30,31 +32,49 @@ func (c *Cache) Search(ctx context.Context, q provider.Query, limit int) (list [
 		return nil, false, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, statement, args...)
+	given, err := serverHits(ctx, tx, q, servers)
 	if err != nil {
 		return nil, false, err
 	}
-	defer rows.Close()
-	found := map[int64]bool{}
-	for !more && rows.Next() {
-		var v Conversation
-		if err := rows.Scan(&v.ID, &v.Newest); err != nil {
-			return nil, false, err
-		}
+	// found takes in a hit, the newest first, and says whether more are wanted.
+	listed := map[int64]bool{}
+	found := func(h hit) bool {
 		switch {
-		case found[v.ID]:
+		case listed[h.conversation]:
 		case len(list) == limit:
 			more = true // the rest isn't read
 		default:
-			found[v.ID] = true
-			list = append(list, v)
+			listed[h.conversation] = true
+			list = append(list, Conversation{ID: h.conversation, Newest: h.sent})
+		}
+		return !more
+	}
+	// The two are merged by their numbers, which sort by date.
+	if ok {
+		rows, err := tx.QueryContext(ctx, statement, args...)
+		if err != nil {
+			return nil, false, err
+		}
+		defer rows.Close()
+		for !more && rows.Next() {
+			var h hit
+			if err := rows.Scan(&h.conversation, &h.sent, &h.number); err != nil {
+				return nil, false, err
+			}
+			for len(given) > 0 && given[0].number > h.number && found(given[0]) {
+				given = given[1:]
+			}
+			if !more {
+				found(h)
+			}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, false, err
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, false, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, false, err
+	for !more && len(given) > 0 {
+		found(given[0])
+		given = given[1:]
 	}
 	for i := range list {
 		v := &list[i]
@@ -66,6 +86,30 @@ func (c *Cache) Search(ctx context.Context, q provider.Query, limit int) (list [
 		}
 	}
 	return list, more, nil
+}
+
+// hit is one message that fits.
+type hit struct{ conversation, sent, number int64 }
+
+// serverHits returns the messages that servers have found and that are still
+// shown, the newest first.
+func serverHits(ctx context.Context, tx *sql.Tx, q provider.Query, servers []Ref) ([]hit, error) {
+	if len(servers) == 0 {
+		return nil, nil
+	}
+	text, err := refs(servers)
+	if err != nil {
+		return nil, err
+	}
+	unread := ``
+	if q.UnreadOnly {
+		unread = ` AND m.read = 0 AND m.own = 0` // it may have been read since
+	}
+	return collect(ctx, tx, func(rows *sql.Rows) (h hit, err error) {
+		return h, rows.Scan(&h.conversation, &h.sent, &h.number)
+	}, `SELECT m.conversation, m.sent, m.number FROM json_each(?) j
+		JOIN messages m ON m.account = j.value ->> 0 AND m.id = j.value ->> 1
+		WHERE `+shownIn(`''`)+unread+` ORDER BY m.number DESC`, text)
 }
 
 // searchStatement returns the statement that lists the messages that fit, newest
@@ -102,7 +146,7 @@ func searchStatement(q provider.Query) (statement string, args []any, ok bool) {
 			where = append(where, `+search.rowid IN (SELECT number FROM messages WHERE `+unread+`)`)
 		}
 	}
-	return `SELECT m.conversation, m.sent FROM ` + from + ` WHERE ` + strings.Join(where, ` AND `) + ` ORDER BY ` + number + ` DESC`, args, true
+	return `SELECT m.conversation, m.sent, m.number FROM ` + from + ` WHERE ` + strings.Join(where, ` AND `) + ` ORDER BY ` + number + ` DESC`, args, true
 }
 
 // matching writes the words of a query for the search index. Everything typed

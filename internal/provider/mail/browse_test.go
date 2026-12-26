@@ -17,7 +17,7 @@ import (
 // waited for, as it writes what the caller reads.
 func TestErrandsOfOnesWhoLeft(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		e := newErrands()
+		e := newErrands[*syncer]()
 		e.start()
 		leaving := func() (leave func(), left chan error) {
 			ctx, leave := context.WithCancel(t.Context())

@@ -74,7 +74,11 @@ type Account interface {
 	// SaveDraft returns ErrTooLarge if the service refuses the size.
 	SaveDraft(ctx context.Context, d Outgoing, replaces MessageID) (MessageID, error)
 	DiscardDraft(ctx context.Context, m MessageID) error
-	Search(ctx context.Context, q Query, page Cursor) (Page, error) // ErrCannotRun: skip and say so
+	// Search finds messages outside Trash, Spam and drafts, a page at a time. Like
+	// OpenFolder it has them stored before it returns. An error other than
+	// ErrOffline or ErrSignIn can come with a page: some of the mail couldn't be
+	// searched, and Next goes on with the rest. ErrCannotRun: skip and say so.
+	Search(ctx context.Context, q Query, page Cursor) (Page, error)
 	// Original returns the complete message as the service stores it, for mail the
 	// raw email with attachments. It never marks the message as read.
 	Original(ctx context.Context, m MessageID) (io.ReadCloser, error)
@@ -203,8 +207,11 @@ var (
 	ErrCopyNotSaved = errors.New("sent, but no copy was saved")
 )
 
-// FeatureOriginal says that Original works.
-const FeatureOriginal Feature = "original"
+// The features that say that Original and Search work.
+const (
+	FeatureOriginal Feature = "original"
+	FeatureSearch   Feature = "search"
+)
 
 // Settings that every account has. The others belong to its provider.
 const (
@@ -428,5 +435,8 @@ type (
 	Page struct {
 		Messages []Message
 		Next     Cursor
+		// Older says of a search that all places have been looked at, and Next only
+		// gives older matches.
+		Older bool
 	}
 )

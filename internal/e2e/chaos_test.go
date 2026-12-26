@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +42,9 @@ func TestChaos(t *testing.T) {
 			logged += n
 		}
 	}
+	// The panel searches the server all the time.
+	panel := c.FakePanel()
+	panel.Set("searching", "text")
 	box, faults := troubled(t, c, "chaos")
 	box.Create("Other")
 	box.Create("Sent")
@@ -180,8 +184,11 @@ func TestChaos(t *testing.T) {
 			atMost++
 		}
 	}
+	shown := 0
+	t.Cleanup(func() { t.Log("the number was", shown) })
 	testkit.Eventually(t, fmt.Sprintf("the number is between %d and %d", surely, atMost), func() bool {
 		n, _ := strconv.Atoi(badge(t, c)) // empty means 0
+		shown = n
 		return n >= surely && n <= atMost
 	})
 	// And every text of the inbox can be read.
@@ -195,6 +202,18 @@ func TestChaos(t *testing.T) {
 		}
 		return true
 	})
+	// The search finds everything that is left, also where it was moved to.
+	found := fmt.Sprintf("complete %d", len(box.State("INBOX"))+len(box.State("Other")))
+	testkit.EventuallyWithin(t, 30*time.Second, "the search says \""+found+"\"", func() bool {
+		var last string
+		for _, line := range panel.Notes() {
+			if strings.HasPrefix(line, "complete ") {
+				last = line
+			}
+		}
+		return last == found
+	})
+	t.Logf("searches that were complete: %d", panel.Count("complete"))
 	d.Stop()
 	note(d)
 	// A crash after storing can keep some out of the log.

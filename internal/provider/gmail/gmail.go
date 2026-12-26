@@ -30,6 +30,7 @@ var kind = mail.Kind{
 	Threads: func(conn net.Conn, user, password string) (mail.Threads, error) {
 		return signIn(conn, user, password)
 	},
+	Search: searchWords,
 }
 
 // passing recognises refusals that go away by themselves. Gmail gives them no

@@ -43,8 +43,12 @@ FocusScope {
     // They are what the query finds, and not of one before it.
     property bool foundAnswered: false
     property string searchProblem
-    // What is missing from the results.
+    // What is still looked for or missing from the results, and whether asking
+    // again may bring more.
     property string searchPartial
+    property bool searchRetry: false
+    property bool searchWorking: false
+    property bool searchSkipped: false
     // The list that is shown.
     readonly property var listing: searching ? results : inbox
 
@@ -64,6 +68,8 @@ FocusScope {
     signal openRequested(string key)
     signal backRequested
     signal moreResultsWanted
+    // Enter in the search, or "Retry": the servers are to be asked.
+    signal serversWanted
     signal earlierWanted
     signal folderRequested(string folder, string account, string name)
     signal accountRequested(string account)
@@ -238,7 +244,8 @@ FocusScope {
             left: header.left
             right: parent.right
         }
-        height: visible ? 26 : 0
+        readonly property bool retry: card.searching && card.searchRetry
+        height: visible ? Math.max(26, words.height + 10) : 0
         visible: said !== ""
 
         Rectangle {
@@ -246,13 +253,29 @@ FocusScope {
             color: Theme.list
         }
 
+        // It can name accounts, so it takes more than one line if need be.
         Label {
+            id: words
+
             x: 14
-            width: parent.width - 28
+            width: (noteLine.retry ? retryButton.x - 8 : parent.width - 14) - x
             anchors.verticalCenter: parent.verticalCenter
             text: noteLine.said
             color: Theme.secondary
             font.pixelSize: 11
+            wrapMode: Text.Wrap
+            maximumLineCount: 4
+        }
+
+        TextButton {
+            id: retryButton
+
+            visible: noteLine.retry
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Retry"
+            onClicked: card.serversWanted()
         }
     }
 
@@ -269,7 +292,10 @@ FocusScope {
         }
         onTypingChanged: if (typing && card.reading)
             card.backRequested()
-        onSubmitted: results.select(results.current)
+        onSubmitted: {
+            results.select(results.current);
+            card.serversWanted();
+        }
         onCancelled: card.endSearch()
         onMoved: action => results.act(action)
     }
@@ -334,7 +360,7 @@ FocusScope {
     Notice {
         anchors.fill: results
         visible: card.searching && title !== ""
-        title: card.searchProblem || (field.text.trim() === "" ? "Type to search" : card.foundAnswered && !card.found.length ? "No results" : "")
+        title: card.searchProblem || (field.text.trim() === "" ? "Type to search" : card.foundAnswered && !card.found.length && !card.searchWorking && !card.searchSkipped ? "No results" : "")
         text: !card.searchProblem && field.text.trim() === "" ? "Words, or from: to: subject: before: after: is:unread" : ""
     }
 

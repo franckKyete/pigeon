@@ -56,6 +56,7 @@ func TestContract(t *testing.T) {
 			},
 			func() int { return g.Refused() - before })
 	})
+	t.Run("search without the second connection", func(t *testing.T) { contracttest.SearchWithoutSecond(t, s, g) })
 	t.Run("too many connections", func(t *testing.T) { contracttest.TooMany(t, s, g) })
 	if faults != nil {
 		t.Run("Faults", func(t *testing.T) { faults(t, cert, g) })
