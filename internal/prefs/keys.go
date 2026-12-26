@@ -58,6 +58,8 @@ var actions = []action{
 	{EmailView, "previous_link", []string{"Shift+Tab"}},
 	{EmailView, "open_link", []string{"Ctrl+l"}},
 	{EmailView, "copy_link", []string{"Ctrl+y"}},
+	{EmailView, "open_file", []string{"o"}},
+	{EmailView, "save_file", []string{"S"}},
 	{EmailView, "back", []string{"q"}},
 	{EmailView, "search", []string{"/"}},
 	{EmailView, "folders", []string{"c"}},

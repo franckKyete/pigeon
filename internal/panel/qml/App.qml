@@ -306,6 +306,24 @@ FocusScope {
         }
     }
 
+    Files {
+        id: files
+
+        session: session
+        onSaid: words => app.tell(words)
+        // The panel would cover the program that shows the file.
+        onOpened: app.close()
+    }
+
+    function openFile(file) {
+        if (!file)
+            tell("There is no file here");
+        else if (!file.opens)
+            tell("Pigeon doesn't open this kind of file. Save it instead");
+        else
+            files.open(file.key, file.file);
+    }
+
     Pictures {
         id: pictures
 
@@ -392,6 +410,11 @@ FocusScope {
         onAnswered: yes => links.answer(yes)
         onOpenLinkRequested: link => link ? links.open(link.key, link.link) : app.tell("Select a link with Tab first")
         onCopyLinkRequested: link => link ? links.copy(link.key, link.link) : app.tell("Select a link with Tab first")
+        onOpenFileRequested: file => app.openFile(file)
+        onSaveFileRequested: file => file ? files.save(file.key, file.file) : app.tell("There is no file here")
+        conversation.onOpenFileWanted: (key, file) => files.open(key, file)
+        conversation.onSaveFileWanted: (key, file) => files.save(key, file)
+        conversation.onCancelFileWanted: (key, file) => files.cancel(key, file)
         conversation.onLinkClicked: (key, link) => links.open(key, link)
         conversation.onPointedChanged: if (card.conversation.pointed)
             links.look(card.conversation.pointed.key, card.conversation.pointed.link)

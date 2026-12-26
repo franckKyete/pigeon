@@ -94,6 +94,9 @@ FocusScope {
     signal answered(bool yes)
     signal openLinkRequested(var link)
     signal copyLinkRequested(var link)
+    // {key, file, opens}, or null if there is none.
+    signal openFileRequested(var file)
+    signal saveFileRequested(var file)
 
     function reset() {
         choosing = false;
@@ -151,7 +154,7 @@ FocusScope {
         if (!action)
             return;
         event.accepted = true;
-        if (["fullClient", "openLink", "copyLink"].includes(action) && event.isAutoRepeat)
+        if (["fullClient", "openLink", "copyLink", "openFile", "saveFile"].includes(action) && event.isAutoRepeat)
             return;
         if (card.full) {
             // There is nothing to do but to leave.
@@ -179,6 +182,10 @@ FocusScope {
             card.openLinkRequested(conversation.pointed);
         else if (action === "copyLink")
             card.copyLinkRequested(conversation.pointed);
+        else if (action === "openFile")
+            card.openFileRequested(conversation.file());
+        else if (action === "saveFile")
+            card.saveFileRequested(conversation.file());
         else if (reading)
             conversation.act(action);
         else if (action === "nextResult" || action === "previousResult") {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/franckKyete/pigeon/internal/dumps"
+	"github.com/franckKyete/pigeon/internal/files"
 	"github.com/franckKyete/pigeon/internal/fullclient"
 	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/logs"
@@ -44,6 +45,9 @@ type Daemon struct {
 	// the internet.
 	pictures *pictures.Store
 	fetcher  *pictures.Fetcher
+	// files are the opened attachments, and transfers those on their way.
+	files     *files.Store
+	transfers transfers
 
 	badgeChanged signal.Signal
 }
@@ -67,6 +71,8 @@ func Run(ctx context.Context, p paths.Paths) error {
 	defer d.handoff.Clear()
 	d.pictures, d.fetcher = pictures.NewStore(p.Runtime), pictures.NewFetcher()
 	defer d.pictures.Clear()
+	d.files = files.NewStore(p.Runtime)
+	defer d.files.Clear()
 	d.data.panelOpen = d.panel.OnScreen
 	d.data.maxAge = func() time.Duration {
 		now, _ := d.prefs.get()
@@ -188,6 +194,9 @@ func (d *Daemon) requests() []server.Request {
 		d.showPicturesRequest(),
 		d.linkOpenRequest(),
 		d.linkAddressRequest(),
+		d.openFileRequest(),
+		d.saveFileRequest(),
+		d.cancelFileRequest(),
 	}
 }
 
