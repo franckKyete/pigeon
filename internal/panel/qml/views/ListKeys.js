@@ -32,6 +32,9 @@ function action(event) {
         "j": "next",
         "k": "previous",
         "g": "first",
-        "G": "last"
+        "G": "last",
+        "n": "nextResult",
+        "N": "previousResult",
+        "/": "search"
     }[letter] ?? "";
 }

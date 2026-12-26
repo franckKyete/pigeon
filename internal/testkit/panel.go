@@ -84,8 +84,9 @@ func (p *FakePanel) Install(folder string) {
 	}
 }
 
-// Set steers the stand-in: "mode" is "crash", "silent" or empty, "version" and
-// "qt" are what it says about itself.
+// Set steers the stand-in: "mode" is "crash", "silent", "read", "search" or
+// empty, "query" is what it searches for, "version" and "qt" are what it says
+// about itself.
 func (p *FakePanel) Set(name, value string) {
 	p.t.Helper()
 	if err := os.WriteFile(filepath.Join(p.folder, name), []byte(value), 0o600); err != nil {

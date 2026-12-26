@@ -188,5 +188,6 @@ func (d *Daemon) watches() []server.Watch {
 		d.badgeWatch(),
 		d.panelWatch(),
 		d.conversationWatch(),
+		d.searchWatch(),
 	}
 }

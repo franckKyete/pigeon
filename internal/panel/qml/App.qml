@@ -40,6 +40,7 @@ FocusScope {
         panel.closed(serial);
         fold();
         list.reset();
+        card.endSearch();
     }
 
     // Shows a conversation left of the list, or another one there.
@@ -80,6 +81,7 @@ FocusScope {
             unreported = false;
             fold();
             list.reset();
+            card.endSearch();
         }
     }
 
@@ -112,7 +114,15 @@ FocusScope {
         session: session
         // Joined with another one: the list's row is that one now.
         onLastChanged: if (last && last !== wanted)
-            card.inbox.follow(last)
+            card.listing.follow(last)
+    }
+
+    SearchWatch {
+        id: search
+
+        session: session
+        wanted: card.searching ? card.query.trim() : ""
+        onWantedChanged: card.results.reset()
     }
 
     Texts {
@@ -144,6 +154,10 @@ FocusScope {
         conversation.cut: thread.head !== null && thread.more
         conversation.problem: thread.problem
         conversation.texts: texts
+        found: search.found
+        answered: search.answered
+        searchProblem: search.problem || search.note
+        onMoreResultsWanted: search.loadMore()
         onOpenRequested: key => app.read(key)
         onBackRequested: app.fold()
         onCloseRequested: app.close()

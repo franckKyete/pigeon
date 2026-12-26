@@ -102,7 +102,7 @@ func TestReadRegrouped(t *testing.T) {
 // Reading one conversation doesn't look at all the other messages.
 func TestReadUsesItsIndexes(t *testing.T) {
 	c := open(t)
-	rows, err := c.db.Query(`EXPLAIN QUERY PLAN `+readMessages, 1, 1, 1, "[]", "trash", "spam")
+	rows, err := c.db.Query(`EXPLAIN QUERY PLAN `+readMessages, 1, 1, 1, "[]")
 	if err != nil {
 		t.Fatal(err)
 	}

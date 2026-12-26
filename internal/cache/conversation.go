@@ -44,6 +44,11 @@ type Thread struct {
 // previewText is how much of a text is read for a preview.
 const previewText = 400
 
+// outsideTrash says that the message c isn't only in Trash or Spam.
+const outsideTrash = `(NOT EXISTS (SELECT 1 FROM places p WHERE p.message = c.number)
+	OR EXISTS (SELECT 1 FROM places p LEFT JOIN folders f ON f.account = c.account AND f.id = p.folder
+		WHERE p.message = c.number AND coalesce(f.role, '') NOT IN ('` + string(provider.Trash) + `', '` + string(provider.Spam) + `')))`
+
 // readMessages finds the messages in two ways, each by an index of its own, so
 // that the time doesn't grow with the rest of the mail.
 const readMessages = `SELECT m.number, m.id, m.own, m.read, m.sent, m.sender_name, m.sender_address, m.subject, m.details,
@@ -52,10 +57,7 @@ const readMessages = `SELECT m.number, m.id, m.own, m.read, m.sent, m.sender_nam
 	WHERE m.draft = 0 AND m.number IN (
 		SELECT number FROM messages WHERE account = ?2 AND id IN (SELECT value FROM json_each(?4))
 		UNION
-		SELECT number FROM messages c WHERE conversation = ?3 AND (
-			NOT EXISTS (SELECT 1 FROM places p WHERE p.message = c.number)
-			OR EXISTS (SELECT 1 FROM places p LEFT JOIN folders f ON f.account = c.account AND f.id = p.folder
-				WHERE p.message = c.number AND coalesce(f.role, '') NOT IN (?5, ?6))))
+		SELECT number FROM messages c WHERE conversation = ?3 AND ` + outsideTrash + `)
 	ORDER BY m.sent DESC, m.number DESC`
 
 // Read returns the messages of a conversation, without drafts and without those
@@ -96,7 +98,7 @@ func (c *Cache) Read(ctx context.Context, r Reading) (t Thread, err error) {
 		err = json.Unmarshal(rest, &d)
 		m.To = append(d.To, d.Cc...)
 		return m, err
-	}, readMessages, previewText, account, r.Conversation, string(shown), provider.Trash, provider.Spam)
+	}, readMessages, previewText, account, r.Conversation, string(shown))
 	if err != nil {
 		return t, err
 	}

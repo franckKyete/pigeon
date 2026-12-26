@@ -24,6 +24,9 @@ var ErrGone = logs.Known(errors.New("account isn't cached"))
 type Cache struct {
 	// Changed is sent after every change.
 	Changed signal.Signal
+	// Texts is sent after texts were stored or removed, which changes what a
+	// search finds. It is apart from Changed, as texts come one by one.
+	Texts signal.Signal
 
 	db *sql.DB
 }
@@ -44,8 +47,24 @@ func (c *Cache) Begin(ctx context.Context, account int64) (provider.Position, er
 
 // Forget deletes everything about an account.
 func (c *Cache) Forget(ctx context.Context, account int64) error {
+	defer c.Changed.Send()
+	// A few conversations at a time, and their messages with them: see
+	// removedAtOnce. If this is interrupted, it is done again at the next start.
+	for {
+		result, err := c.db.ExecContext(ctx, `DELETE FROM conversations WHERE id IN
+			(SELECT id FROM conversations WHERE account = ? LIMIT ?)`, account, removedAtOnce)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n < removedAtOnce {
+			break
+		}
+	}
 	_, err := c.db.ExecContext(ctx, `DELETE FROM accounts WHERE id = ?`, account)
-	c.Changed.Send()
 	return err
 }
 

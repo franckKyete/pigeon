@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The card: the header and the inbox, and left of them the open conversation.
+// The card: the header and the inbox or what a search found, and left of them
+// the open conversation.
 
 import QtQuick
 import "Theme.js" as Theme
@@ -19,33 +20,66 @@ FocusScope {
     // A conversation is open. The list keeps its width.
     property bool reading: false
     property alias conversation: conversation
+    // The search is open, and its results are where the inbox was.
+    property bool searching: false
+    property alias search: field
+    property alias query: field.text
+    property alias results: results
+    // The conversations found, newest first.
+    property var found: []
+    // They are what the query finds, and not of one before it.
+    property bool answered: false
+    property string searchProblem
+    // The list that is shown.
+    readonly property var listing: searching ? results : inbox
 
     signal closeRequested
     signal moreWanted
     signal openRequested(string key)
     signal backRequested
+    signal moreResultsWanted
 
     function reset() {
         inbox.reset();
+        endSearch();
+    }
+
+    function startSearch() {
+        if (reading)
+            backRequested();
+        searching = true;
+        field.edit();
+    }
+
+    function endSearch() {
+        field.leave();
+        field.text = "";
+        results.reset();
+        searching = false;
     }
 
     // The next or the previous conversation of the list.
     function step(by) {
-        const before = inbox.selected;
-        inbox.select(inbox.current + by);
-        if (inbox.selected !== before)
-            openRequested(inbox.selected);
+        const before = listing.selected;
+        listing.select(listing.current + by);
+        if (listing.selected !== before)
+            openRequested(listing.selected);
     }
 
     implicitWidth: 388
     implicitHeight: 624
 
     Keys.onPressed: event => {
+        // Letters never act while a text field has the keyboard.
+        if (field.typing)
+            return;
         const action = (reading ? ConversationKeys : ListKeys).action(event);
         if (!action)
             return;
         event.accepted = true;
-        if (action === "close")
+        if (action === "close" && card.searching)
+            card.endSearch();
+        else if (action === "close")
             card.closeRequested();
         else if (action === "back")
             card.backRequested();
@@ -53,10 +87,15 @@ FocusScope {
             card.step(1);
         else if (action === "previousConversation")
             card.step(-1);
+        else if (action === "search")
+            card.startSearch();
         else if (reading)
             conversation.act(action);
-        else
-            inbox.act(action);
+        else if (action === "nextResult" || action === "previousResult") {
+            if (card.searching)
+                results.act(action === "nextResult" ? "next" : "previous");
+        } else
+            listing.act(action);
     }
 
     // Clicks on the card stay on it.
@@ -76,6 +115,27 @@ FocusScope {
         anchors.right: parent.right
         width: Math.min(388, parent.width)
         title: "Inbox"
+        searching: card.searching
+        onSearchClicked: card.startSearch()
+        onCloseClicked: card.endSearch()
+    }
+
+    SearchField {
+        id: field
+
+        visible: card.searching
+        anchors {
+            left: header.left
+            right: header.right
+            verticalCenter: header.verticalCenter
+            leftMargin: 12
+            rightMargin: 48
+        }
+        onTypingChanged: if (typing && card.reading)
+            card.backRequested()
+        onSubmitted: results.select(results.current)
+        onCancelled: card.endSearch()
+        onMoved: action => results.act(action)
     }
 
     Conversation {
@@ -102,6 +162,7 @@ FocusScope {
     InboxList {
         id: inbox
 
+        visible: !card.searching
         anchors {
             top: header.bottom
             bottom: parent.bottom
@@ -116,9 +177,31 @@ FocusScope {
         onOpened: key => card.openRequested(key)
     }
 
+    InboxList {
+        id: results
+
+        visible: card.searching
+        anchors.fill: inbox
+        rows: card.found
+        accounts: card.accounts
+        now: card.now
+        onMoreWanted: card.moreResultsWanted()
+        onOpened: key => {
+            field.leave();
+            card.openRequested(key);
+        }
+    }
+
+    Notice {
+        anchors.fill: results
+        visible: card.searching && title !== ""
+        title: card.searchProblem || (field.text.trim() === "" ? "Type to search" : card.answered && !card.found.length ? "No results" : "")
+        text: !card.searchProblem && field.text.trim() === "" ? "Words, or from: to: subject: before: after: is:unread" : ""
+    }
+
     Notice {
         anchors.fill: inbox
-        visible: title !== ""
+        visible: !card.searching && title !== ""
         title: card.problem || (!card.listed || card.rows.length ? "" : card.accounts.length ? "No mail in the inbox" : "No account yet")
         text: !card.problem && !card.accounts.length ? "Add one in a terminal: pigeon account add" : ""
     }

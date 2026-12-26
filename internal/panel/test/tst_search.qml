@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The search: typing, its results, and the keys.
+
+import QtQuick
+import "MadeUp.js" as MadeUp
+
+Item {
+    width: 976
+    height: 624
+
+    PanelCase {
+        name: "Search"
+
+        readonly property var results: harness?.app.card.results
+        readonly property var field: harness?.app.card.search
+
+        function type(text) {
+            for (const c of text)
+                keyClick(c);
+        }
+
+        function found() {
+            const keys = [];
+            for (let i = 0; i < results.view.model.count; i++)
+                keys.push(results.view.model.get(i).key);
+            return keys;
+        }
+
+        // The panel with mail, searching for "walk".
+        function searchWalk(rows) {
+            openWithMail();
+            daemon.searches.walk = {
+                "rows": rows ?? MadeUp.inbox().slice(2, 5)
+            };
+            keyClick("/");
+            type("walk");
+        }
+
+        // The selected row of the results is on screen.
+        function inView() {
+            waitForRendering(harness);
+            const row = results.view.itemAtIndex(results.current);
+            return row !== null && row.y >= results.view.contentY && row.y + row.height <= results.view.contentY + results.view.height + 0.5;
+        }
+
+        function test_results_while_typing() {
+            openWithMail();
+            compare(daemon.watching.search.query, "");
+            keyClick("/");
+            verify(app.card.searching);
+            compare(field.text, "");
+            verify(texts().includes("Type to search"));
+            daemon.searches.w = {
+                "rows": MadeUp.inbox().slice(0, 3)
+            };
+            daemon.searches.wa = {
+                "rows": MadeUp.inbox().slice(1, 2)
+            };
+            type("w");
+            compare(daemon.watching.search.query, "w");
+            compare(found(), ["c1", "c2", "c3"]);
+            type("a");
+            compare(found(), ["c2"]);
+            verify(!inbox.visible);
+            // Each with its account.
+            verify(texts().includes("Harbour Club"));
+        }
+
+        function test_letters_only_write() {
+            openWithMail();
+            keyClick("/");
+            type("jkqgGnN/");
+            compare(field.text, "jkqgGnN/");
+            verify(app.open);
+            verify(app.card.searching);
+            compare(results.current, 0);
+        }
+
+        function test_one_step_back() {
+            searchWalk();
+            keyClick(Qt.Key_Return);
+            compare(results.selected, "c3");
+            verify(!field.typing);
+            keyClick(Qt.Key_Return);
+            compare(daemon.watching.conversation.conversation, "c3");
+            // Out of the conversation, the search, and the panel.
+            keyClick(Qt.Key_Escape);
+            verify(!app.card.reading);
+            verify(app.card.searching);
+            keyClick(Qt.Key_Escape);
+            verify(!app.card.searching);
+            verify(inbox.visible);
+            compare(daemon.watching.search.query, "");
+            verify(app.open);
+            keyClick(Qt.Key_Escape);
+            verify(!app.open);
+        }
+
+        function test_escape_while_typing() {
+            searchWalk();
+            keyClick(Qt.Key_Escape);
+            verify(!app.card.searching);
+            verify(app.open);
+            keyClick("j");
+            compare(inbox.current, 1);
+        }
+
+        function test_next_and_previous_result() {
+            searchWalk();
+            keyClick(Qt.Key_Down);
+            compare(results.selected, "c4");
+            verify(field.typing);
+            keyClick(Qt.Key_Return);
+            compare(results.selected, "c4");
+            keyClick("n");
+            compare(results.selected, "c5");
+            keyClick("n");
+            compare(results.selected, "c5");
+            keyClick("N");
+            compare(results.selected, "c4");
+            keyClick("j");
+            compare(results.selected, "c5");
+            keyClick("k");
+            compare(results.selected, "c4");
+            compare(inbox.current, 0);
+        }
+
+        function test_conversations_of_the_results() {
+            searchWalk();
+            keyClick(Qt.Key_Return);
+            keyClick(Qt.Key_Return);
+            keyClick("J");
+            compare(daemon.watching.conversation.conversation, "c4");
+            compare(results.selected, "c4");
+            keyClick("K");
+            compare(daemon.watching.conversation.conversation, "c3");
+            compare(inbox.current, 0);
+        }
+
+        function test_click_opens_a_result() {
+            searchWalk();
+            waitForRendering(harness);
+            mouseClick(results, 100, results.rowHeight * 1.5);
+            compare(daemon.watching.conversation.conversation, "c4");
+            verify(!field.typing);
+        }
+
+        function test_slash_from_a_conversation() {
+            openWithMail();
+            read("c1", MadeUp.talk(), MadeUp.talkTexts());
+            keyClick("/");
+            verify(app.card.searching);
+            verify(field.typing);
+            verify(!app.card.reading);
+        }
+
+        function test_selected_row_stays_and_stays_in_view() {
+            const rows = MadeUp.many(60);
+            searchWalk(rows.slice(5));
+            keyClick(Qt.Key_Return);
+            for (let i = 0; i < 9; i++)
+                keyClick("j");
+            const selected = results.selected;
+            verify(inView());
+            // Newer mail that fits arrives above.
+            daemon.setSearch("walk", {
+                "rows": rows
+            });
+            compare(results.selected, selected);
+            compare(results.current, 14);
+            verify(inView());
+        }
+
+        function test_more_as_you_scroll() {
+            searchWalk(MadeUp.many(120));
+            compare(found().length, 50);
+            keyClick(Qt.Key_Return);
+            keyClick("G");
+            compare(daemon.watching.search.limit, 100);
+            compare(found().length, 100);
+        }
+
+        function test_old_results_stay_until_the_new_ones() {
+            searchWalk();
+            daemon.searches.walks = "hold";
+            type("s");
+            compare(found(), ["c3", "c4", "c5"]);
+            verify(!texts().includes("No results"));
+        }
+
+        function test_nothing_found_and_notes() {
+            searchWalk([]);
+            verify(texts().includes("No results"));
+            daemon.searches.walkx = {
+                "note": "Nothing was searched: <b>x</b>"
+            };
+            type("x");
+            verify(texts().includes("Nothing was searched: <b>x</b>"));
+        }
+
+        function test_closing_forgets_the_search() {
+            searchWalk();
+            app.close();
+            verify(!app.card.searching);
+            compare(daemon.watching.search.query, "");
+            daemon.open();
+            verify(inbox.visible);
+            keyClick("j");
+            compare(inbox.current, 1);
+        }
+
+        function test_header_icons() {
+            openWithMail();
+            mouseClick(app.card, app.card.width - 24, 24);
+            verify(app.card.searching);
+            verify(field.typing);
+            mouseClick(app.card, app.card.width - 24, 24);
+            verify(!app.card.searching);
+        }
+
+        function test_n_does_nothing_in_the_inbox() {
+            openWithMail();
+            keyClick("n");
+            keyClick("N");
+            compare(inbox.current, 0);
+            compare(daemon.requests.length, 1); // panel.opened
+        }
+    }
+}

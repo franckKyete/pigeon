@@ -57,6 +57,27 @@ Item {
             shot("locked");
         }
 
+        function test_search() {
+            openWithMail();
+            daemon.searches.walk = {
+                "rows": MadeUp.inbox().slice(2, 6)
+            };
+            keyClick("/");
+            for (const c of "walk")
+                keyClick(c);
+            keyClick(Qt.Key_Down);
+            keyClick(Qt.Key_Return);
+            shot("search");
+        }
+
+        function test_search_empty() {
+            openWithMail();
+            keyClick("/");
+            // A field that blinks would differ.
+            app.card.search.leave();
+            shot("search-empty");
+        }
+
         function reading(messages, texts, head) {
             openWithMail();
             read("c1", messages, texts, Object.assign({
