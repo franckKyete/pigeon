@@ -138,7 +138,9 @@ func searchStatement(q provider.Query) (statement string, args []any, ok bool) {
 	if q.UnreadOnly {
 		// As the index of unread messages has it.
 		unread := `read = 0 AND own = 0 AND draft = 0`
-		where = append(where, `m.read = 0 AND m.own = 0`)
+		// The draft, which shownIn leaves out too, is named again for that index:
+		// shownIn has it under an OR.
+		where = append(where, `m.read = 0 AND m.own = 0 AND m.draft = 0`)
 		if match != "" {
 			// Few messages are unread and many may have the words, so hits that
 			// aren't among them are dropped before their message is read. The

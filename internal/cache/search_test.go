@@ -315,3 +315,23 @@ func TestSearchMergesWhatServersFound(t *testing.T) {
 		}
 	}
 }
+
+// Few messages are unread, so they are read from their index, and not looked for
+// among all the others.
+func TestUnreadAloneUsesItsIndex(t *testing.T) {
+	c := open(t)
+	statement, args, ok := searchStatement(provider.Query{UnreadOnly: true})
+	if !ok {
+		t.Fatal("nothing to search")
+	}
+	plan, err := collect(t.Context(), c.db, func(rows *sql.Rows) (step string, err error) {
+		var id, parent, unused int
+		return step, rows.Scan(&id, &parent, &unused, &step)
+	}, `EXPLAIN QUERY PLAN `+statement, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(plan, func(step string) bool { return strings.Contains(step, "unread_messages") }) {
+		t.Errorf("plan: %q", plan)
+	}
+}
