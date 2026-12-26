@@ -76,8 +76,8 @@ func (a *Account) look(ctx context.Context, f provider.FolderID, pick func(*sess
 
 // take stores what was seen, and returns the messages. wanted leaves out those
 // that don't belong to what was asked for. What was asked for is kept until
-// pigeon starts again, however old it is, and the folder is looked at from now
-// on.
+// pigeon starts again, however old it is. A folder that was opened, or had
+// something that was asked for, is looked at from now on.
 func (y *syncer) take(l looked, wanted func(provider.Message) bool) []provider.Message {
 	there := make(map[imap.UID]bool, len(l.all))
 	for _, uid := range l.all {
@@ -109,7 +109,8 @@ func (y *syncer) take(l looked, wanted func(provider.Message) bool) []provider.M
 		message.InInbox, message.Read, message.Places = k.state(y.index.inbox)
 		all = append(all, message)
 	}
-	if _, known := y.pos.Folders[l.folder]; !known {
+	// Not one that was only searched: every check would look at all of them.
+	if _, known := y.pos.Folders[l.folder]; !known && (wanted == nil || len(all) > 0) {
 		if l.folder != y.index.inbox {
 			l.at.Since = y.sink.Since().Format(time.DateOnly)
 		}
