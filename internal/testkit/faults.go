@@ -30,6 +30,7 @@ type Faults struct {
 	do      func()
 	lose    bool
 	all     map[*link]bool
+	said    bytes.Buffer // what clients have sent
 	counter int
 	last    time.Time // when anything was said
 }
@@ -107,6 +108,9 @@ func (f *Faults) pass(k *link, from, to net.Conn) {
 		n, err := from.Read(b)
 		f.mu.Lock()
 		f.last = time.Now()
+		if from == k.client {
+			f.said.Write(b[:n])
+		}
 		delay, dead := f.delay, k.dead
 		if f.drip != 0 {
 			k.drip = f.drip
@@ -205,6 +209,13 @@ func (f *Faults) Before(text string, do func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.before, f.do = text, do
+}
+
+// Said is everything that clients have sent so far.
+func (f *Faults) Said() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.said.String()
 }
 
 // newMail matches what a server says about new mail without being asked.

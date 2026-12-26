@@ -195,6 +195,26 @@ Item {
             shot("link-question");
         }
 
+        function test_folders() {
+            daemon.set("folders", MadeUp.folders());
+            openWithMail();
+            keyClick(Qt.Key_C);
+            shot("folders");
+        }
+
+        function test_folder() {
+            daemon.set("folders", MadeUp.folders());
+            daemon.data["list Projects"] = [{
+                    "id": "folder",
+                    "note": "Offline: only mail stored on this computer"
+                }].concat(MadeUp.inbox().filter(row => row.account === "1").map(row => Object.assign(row, {
+                    "new": false
+                })));
+            openWithMail();
+            app.show("Projects", "1", "Projects");
+            shot("folder");
+        }
+
         function test_gone() {
             openWithMail();
             keyClick(Qt.Key_Return);

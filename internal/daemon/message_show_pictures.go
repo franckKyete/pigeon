@@ -54,7 +54,7 @@ func (d *Daemon) showPicturesRequest() server.Request {
 		all := picturesOf(m.body.Blocks)
 		var wanted []int // by their numbers
 		for i, p := range all {
-			if source(p) == f.From && (f.Picture == 0 || f.Picture == i+1) {
+			if pictureSource(p) == f.From && (f.Picture == 0 || f.Picture == i+1) {
 				wanted = append(wanted, i+1)
 			}
 		}
@@ -82,7 +82,7 @@ func picturesOf(list []provider.Block) (all []*provider.Picture) {
 	return all
 }
 
-func source(p *provider.Picture) string {
+func pictureSource(p *provider.Picture) string {
 	switch {
 	case p.Part != "":
 		return protocol.PictureInEmail

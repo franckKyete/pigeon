@@ -142,4 +142,6 @@ var cacheSchema = schema{steps: []string{
 		body      TEXT NOT NULL  -- the rest, as JSON
 	) STRICT;
 	CREATE INDEX text_sizes ON texts (size)`,
+
+	`CREATE INDEX places_in_folder ON places (folder, message)`,
 }}

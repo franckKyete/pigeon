@@ -104,7 +104,7 @@ func textPart(body provider.Body, part int) (protocol.Text, error) {
 		}
 	}
 	for _, p := range picturesOf(list) {
-		if source(p) == protocol.PictureOnWeb {
+		if pictureSource(p) == protocol.PictureOnWeb {
 			t.Web++
 		}
 	}
@@ -117,7 +117,7 @@ func textPart(body provider.Body, part int) (protocol.Text, error) {
 			w := wireBlock(b)
 			if b.Picture != nil {
 				pictures++
-				w.Picture, w.Source = pictures, source(b.Picture)
+				w.Picture, w.Source = pictures, pictureSource(b.Picture)
 			}
 			t.Blocks = append(t.Blocks, w)
 		}

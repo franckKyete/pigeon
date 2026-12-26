@@ -11,6 +11,7 @@ import (
 
 	"github.com/franckKyete/pigeon/internal/accounts"
 	"github.com/franckKyete/pigeon/internal/cache"
+	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/protocol"
 	"github.com/franckKyete/pigeon/internal/provider"
 	"github.com/franckKyete/pigeon/internal/server"
@@ -42,13 +43,16 @@ func (d *Daemon) conversationWatch() server.Watch {
 		if !ok {
 			return server.Live{}, errNoConversation
 		}
-		reading := cache.Reading{Conversation: number}
-		changed, stop := signal.Listen(&open.cache.Changed, &open.engine.Changed)
+		reading := cache.Reading{Conversation: number, Folder: provider.FolderID(f.Folder)}
+		older := &loading{}
+		changed, stop := signal.Listen(&open.cache.Changed, &open.engine.Changed, &older.Changed)
 		view := d.pictures.View()
 		end := func() {
 			stop()
 			view.Close()
 		}
+		// What is stored is shown at once. ctx ends when the client leaves.
+		logs.Go(func() { complete(ctx, open, older, number) })
 		return server.Live{Changed: changed, Stop: end, Read: func(ctx context.Context) (server.Rows, error) {
 			thread, err := open.cache.Read(ctx, reading)
 			if errors.Is(err, cache.ErrNoMessage) {
@@ -64,6 +68,7 @@ func (d *Daemon) conversationWatch() server.Watch {
 				Account:      strconv.FormatInt(reading.Account, 10),
 				Online:       open.engine.States()[accounts.ID(reading.Account)].Status == provider.Online,
 			}
+			head.Missing = older.note(head.Online, "Offline: older messages may be missing", "Looking for older messages…", "Some older messages couldn't be fetched")
 			if len(thread.Messages) > 0 {
 				head.Subject = thread.Messages[0].Subject
 			}

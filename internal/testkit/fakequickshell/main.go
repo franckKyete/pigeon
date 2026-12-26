@@ -7,6 +7,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -197,6 +198,94 @@ func readFirst(asking *protocol.Client) error {
 	return nil
 }
 
+// seen ends a watch once what was waited for is there.
+var seen = errors.New("seen")
+
+// follow watches on a connection of its own until each says that it has seen
+// enough.
+func follow(watch string, fields any, each func(rows map[string]map[string]any) bool) error {
+	c, err := protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	rows := map[string]map[string]any{}
+	err = c.Follow(watch, fields, func(raw protocol.Raw) error {
+		var row map[string]any
+		if err := json.Unmarshal(raw, &row); err != nil {
+			return err
+		}
+		rows[row["id"].(string)] = row
+		if each(rows) {
+			return seen
+		}
+		return nil
+	})
+	if errors.Is(err, seen) {
+		return nil
+	}
+	return err
+}
+
+// browse opens a folder as the panel does, and then the conversation with the
+// subject that is wanted, and notes what it is given. "folder" holds the
+// folder's name, and "want" how many rows and messages to wait for.
+func browse() error {
+	name, subject := read("folder", ""), read("subject", "")
+	var folder protocol.FolderRow
+	err := follow("folders", nil, func(rows map[string]map[string]any) bool {
+		for _, r := range rows {
+			if r["name"] == name {
+				folder.Account, folder.Folder = r["account"].(string), r["folder"].(string)
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return err
+	}
+	var rows, messages int
+	if _, err := fmt.Sscan(read("want", ""), &rows, &messages); err != nil {
+		return err
+	}
+	var open, last string
+	err = follow("list", protocol.ListFields{Folder: folder.Folder, Account: folder.Account, Limit: 200}, func(all map[string]map[string]any) bool {
+		n, missing := 0, ""
+		for id, r := range all {
+			if id == "folder" {
+				missing, _ = r["note"].(string)
+				continue
+			}
+			n++
+			if s, _ := r["subject"].(string); strings.HasSuffix(s, subject) {
+				open = id
+			}
+		}
+		if missing != "" && missing != last {
+			note("folder note %s", missing)
+			last = missing
+		}
+		if n < rows || open == "" && messages > 0 {
+			return false
+		}
+		note("rows %d", n)
+		return true
+	})
+	if err != nil || messages == 0 {
+		return err
+	}
+	return follow("conversation", protocol.ConversationFields{Conversation: open, Folder: folder.Folder}, func(all map[string]map[string]any) bool {
+		// A row without a note says nothing is missing, but it was sent before the
+		// search began, so the number of messages is what is waited for.
+		if len(all)-1 < messages {
+			return false
+		}
+		note("messages %d", len(all)-1)
+		return true
+	})
+}
+
 // handOver asks for the newest conversation of the inbox in the full client, as
 // the key "x" does, and notes the answer.
 func handOver(asking *protocol.Client) error {
@@ -267,6 +356,12 @@ func run() error {
 					if err := readFirst(asking); err != nil {
 						return err
 					}
+				}
+				if read("mode", "") == "browse" {
+					if err := browse(); err != nil {
+						return err
+					}
+					note("browsed")
 				}
 			}
 		case <-hand:

@@ -4,10 +4,15 @@ package protocol
 
 // ListFields are the fields of the watch "list".
 type ListFields struct {
-	Folder  string `json:"folder"`            // only "inbox" so far
-	Account string `json:"account,omitempty"` // all without it
+	// Folder is "inbox", the inboxes of all accounts together, or the folder of
+	// an account as the watch "folders" names it.
+	Folder  string `json:"folder"`
+	Account string `json:"account,omitempty"` // all without it, needed for a folder
 	Unread  bool   `json:"unread,omitempty"`  // only unread ones
 	Limit   int    `json:"limit"`
+	// Skip leaves out this many rows before the first one, to go further back
+	// than one limit reaches.
+	Skip int `json:"skip,omitempty"`
 	// New puts the conversations with new mail first and marks them.
 	New bool `json:"new,omitempty"`
 }

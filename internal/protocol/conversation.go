@@ -6,6 +6,9 @@ package protocol
 // conversation the watch is empty, which is how a client ends the one before.
 type ConversationFields struct {
 	Conversation string `json:"conversation"`
+	// Folder is the one it is opened from. The messages of Trash and Spam are
+	// only shown when that is where it is.
+	Folder string `json:"folder,omitempty"`
 }
 
 // ConversationRow is the row "conversation" of that watch: what is known of the
@@ -20,6 +23,8 @@ type ConversationRow struct {
 	Subject      string `json:"subject"` // of the newest message
 	// Online says that texts that aren't stored can be fetched.
 	Online bool `json:"online"`
+	// Missing says that older messages are still on their way, or can't be had.
+	Missing string `json:"missing,omitempty"`
 }
 
 // MessageRow is one message of a conversation, without its text, which the
