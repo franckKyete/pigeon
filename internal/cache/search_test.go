@@ -23,7 +23,7 @@ func search(t *testing.T, c *Cache, typed string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, _, err := c.Search(t.Context(), q, 100)
+	list, _, err := c.Search(t.Context(), q, nil, 100)
 	if err != nil {
 		t.Fatalf("%q: %v", typed, err)
 	}
@@ -100,7 +100,7 @@ func TestSearch(t *testing.T) {
 func TestSearchGivesEachConversationOnce(t *testing.T) {
 	c := mail(t)
 	q, _ := query.Parse("canal", time.UTC)
-	list, more, err := c.Search(t.Context(), q, 1)
+	list, more, err := c.Search(t.Context(), q, nil, 1)
 	if err != nil || more || len(list) != 1 {
 		t.Fatalf("%+v %v %v", list, more, err)
 	}
@@ -109,7 +109,7 @@ func TestSearchGivesEachConversationOnce(t *testing.T) {
 		t.Errorf("%+v", v)
 	}
 	q, _ = query.Parse("boots", time.UTC)
-	if list, more, _ = c.Search(t.Context(), q, 1); !more || len(list) != 1 {
+	if list, more, _ = c.Search(t.Context(), q, nil, 1); !more || len(list) != 1 {
 		t.Errorf("one of two: %+v %v", list, more)
 	}
 }
@@ -189,7 +189,7 @@ func TestSearchAndSavingDontWait(t *testing.T) {
 	if _, err := writing.Exec(`UPDATE messages SET subject = 'half written'`); err != nil {
 		t.Fatal(err)
 	}
-	list, _, err := c.Search(soon, q, 10)
+	list, _, err := c.Search(soon, q, nil, 10)
 	if err != nil || !slices.Equal(subjects(list), []string{"Your order", "Re: Canal walk"}) {
 		t.Errorf("while mail is stored: %v %v", subjects(list), err)
 	}
@@ -218,7 +218,7 @@ func TestSearchCanBeGivenUp(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	q, _ := query.Parse("boots", time.UTC)
-	if _, _, err := c.Search(ctx, q, 10); !errors.Is(err, context.Canceled) {
+	if _, _, err := c.Search(ctx, q, nil, 10); !errors.Is(err, context.Canceled) {
 		t.Error(err)
 	}
 }
@@ -240,7 +240,7 @@ func FuzzSearch(f *testing.F) {
 			}
 			return
 		}
-		if _, _, err := c.Search(context.Background(), q, 10); err != nil {
+		if _, _, err := c.Search(context.Background(), q, nil, 10); err != nil {
 			t.Fatalf("%q: %v", typed, err)
 		}
 	})
@@ -286,5 +286,32 @@ func TestRemovingMoreThanAtOnce(t *testing.T) {
 	}
 	if n := count(`messages`) + count(`conversations`); n != 0 {
 		t.Errorf("%d rows are left of the account", n)
+	}
+}
+
+// What only the servers have found stands among what was found here, by date.
+func TestSearchMergesWhatServersFound(t *testing.T) {
+	c := mail(t)
+	// Neither has the word on this computer.
+	apply(t, c, provider.Batch{Messages: []provider.Message{
+		message("oldest", "c", day/2), message("between", "d", day+day/2), message("newest", "e", 4*day),
+	}})
+	var servers []Ref
+	for _, id := range []provider.MessageID{"between", "oldest", "newest"} {
+		servers = append(servers, Ref{Account: acct, Message: id})
+	}
+	q, err := query.Parse("boots", time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"about newest", "Your order", "about between", "Re: Canal walk", "about oldest"}
+	for _, limit := range []int{10, 3} {
+		list, more, err := c.Search(t.Context(), q, servers, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := subjects(list), all[:min(limit, len(all))]; !slices.Equal(got, want) || more != (limit < len(all)) {
+			t.Errorf("with %d rows it finds %q, more %v", limit, got, more)
+		}
 	}
 }

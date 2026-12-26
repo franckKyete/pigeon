@@ -29,7 +29,10 @@ func TestParse(t *testing.T) {
 		`re: 12:30 https://shop.example`:      {Words: `re: 12:30 https://shop.example`},
 		`"from:mara"`:                         {Words: `"from:mara"`},
 		`filename:pdf has:attachment walk`:    {Words: `walk`, Extra: []string{`filename:pdf`, `has:attachment`}},
-		`is:starred -boat walk OR swim`:       {Words: `walk swim`, Extra: []string{`is:starred`, `-boat`, `OR`}},
+		`is:starred -boat walk OR swim`:       {Extra: []string{`is:starred`, `-boat`, `walk OR swim`}},
+		`a from:mara OR from:jo OR b c`:       {Words: `a c`, Extra: []string{`from:mara OR from:jo OR b`}},
+		`OR walk`:                             {Words: `walk`, Extra: []string{`OR`}},
+		`"this OR that"`:                      {Words: `"this OR that"`},
 		"a\x00b\tc":                           {Words: `a b c`},
 	} {
 		got, err := Parse(typed, time.UTC)

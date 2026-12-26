@@ -343,6 +343,15 @@ func (e *Engine) Complete(ctx context.Context, id accounts.ID, c provider.Conver
 	return err
 }
 
+// Search fetches a page of what an account's server finds, and stores it.
+func (e *Engine) Search(ctx context.Context, id accounts.ID, q provider.Query, page provider.Cursor) (provider.Page, error) {
+	open := e.running(id)
+	if open == nil {
+		return provider.Page{}, provider.ErrOffline
+	}
+	return open.Search(ctx, q, page)
+}
+
 // running returns an account that syncs, or nil.
 func (e *Engine) running(id accounts.ID) provider.Account {
 	e.mu.Lock()

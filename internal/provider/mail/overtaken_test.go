@@ -217,3 +217,58 @@ func TestLeavingEndsCompleting(t *testing.T) {
 		t.Errorf("%d folders were opened", n)
 	}
 }
+
+// The position of the inbox and of sent mail says that all up to there is
+// stored. A page of a folder, or what a search finds, says no such thing: else
+// the first sync would pass the folder by.
+func TestOnlyACheckSaysHowFarInboxAndSentAre(t *testing.T) {
+	for name, wanted := range map[string]func(provider.Message) bool{
+		"opened":   nil,
+		"searched": func(provider.Message) bool { return true },
+	} {
+		x := newIndex(nil, nil)
+		x.inbox = "INBOX"
+		y := &syncer{index: x, asked: map[spot]bool{}, sink: &held{},
+			folders: []provider.Folder{{ID: "INBOX", Role: provider.Inbox}, {ID: "Sent", Role: provider.Sent}},
+			pos:     position{Folders: map[provider.FolderID]folderPosition{}}}
+		for _, f := range []provider.FolderID{"INBOX", "Sent", "Projects"} {
+			y.take(looked{folder: f, listed: wanted == nil, all: []imap.UID{1}, at: folderPosition{Validity: 1, Next: 2, Messages: 1},
+				headers: []fetched{{uid: 1, header: []byte("Message-ID: <" + string(f) + "@mail.example>\r\n\r\n")}}}, wanted)
+		}
+		if got := slices.Collect(maps.Keys(y.pos.Folders)); !slices.Equal(got, []provider.FolderID{"Projects"}) {
+			t.Errorf("%s: there are positions for %v", name, got)
+		}
+	}
+}
+
+// keeping is a sink that keeps the position it was last given.
+type keeping struct {
+	held
+	position provider.Position
+}
+
+func (k *keeping) Apply(_ context.Context, b provider.Batch) error {
+	k.position = b.Position
+	return nil
+}
+
+// A check that was overtaken stores the rewound position itself, so that the
+// folder is compared again even if pigeon stops right after.
+func TestPositionOfAnOvertakenCheck(t *testing.T) {
+	sink := &keeping{}
+	x := newIndex(nil, nil)
+	x.inbox = "INBOX"
+	seen := folderPosition{Validity: 1, ModSeq: 5, Next: 2, Messages: 1}
+	now := folderPosition{Validity: 1, ModSeq: 9, Next: 3, Messages: 2}
+	y := &syncer{index: x, sink: sink, places: &places{}, told: true,
+		pos:   position{Synced: true, Folders: map[provider.FolderID]folderPosition{"Projects": seen}},
+		stale: map[provider.FolderID]folderPosition{"Projects": seen}}
+	y.places.load(nil)
+	if err := y.reached(t.Context(), nil, map[provider.FolderID]folderPosition{"Projects": now, "INBOX": now}); err != nil {
+		t.Fatal(err)
+	}
+	stored := readPosition(sink.position).Folders
+	if stored["Projects"].ModSeq != seen.ModSeq || stored["INBOX"] != now {
+		t.Errorf("stored %+v", stored)
+	}
+}

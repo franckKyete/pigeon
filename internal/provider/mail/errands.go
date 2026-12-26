@@ -10,26 +10,27 @@ import (
 	"github.com/franckKyete/pigeon/internal/provider"
 )
 
-// errands are what others want done with what is stored. Only the connection
-// that syncs touches that, so they are left here for it, as the threads are.
-type errands struct {
+// errands are what others want done by a connection that only one goroutine
+// uses, so they are left here for it: what is stored is touched by the
+// connection that syncs, and a server's own search runs on the second one.
+type errands[T any] struct {
 	mu      sync.Mutex
 	open    bool
-	waiting []errand
+	waiting []errand[T]
 	ready   chan struct{} // has a value while something waits
 }
 
-type errand struct {
-	do   func(*syncer)
+type errand[T any] struct {
+	do   func(T)
 	done chan error
 }
 
-func newErrands() *errands { return &errands{ready: make(chan struct{}, 1)} }
+func newErrands[T any]() *errands[T] { return &errands[T]{ready: make(chan struct{}, 1)} }
 
 // run has f done, and returns once what it changed is stored. f isn't running
 // any more once it returns, and never will be if ctx ended first.
-func (e *errands) run(ctx context.Context, f func(*syncer)) error {
-	one := errand{f, make(chan error, 1)}
+func (e *errands[T]) run(ctx context.Context, f func(T)) error {
+	one := errand[T]{f, make(chan error, 1)}
 	e.mu.Lock()
 	if !e.open {
 		e.mu.Unlock()
@@ -50,25 +51,24 @@ func (e *errands) run(ctx context.Context, f func(*syncer)) error {
 }
 
 // withdraw drops an errand that nobody has taken up yet.
-func (e *errands) withdraw(one errand) bool {
+func (e *errands[T]) withdraw(one errand[T]) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	before := len(e.waiting)
-	e.waiting = slices.DeleteFunc(e.waiting, func(other errand) bool { return other.done == one.done })
+	e.waiting = slices.DeleteFunc(e.waiting, func(other errand[T]) bool { return other.done == one.done })
 	return len(e.waiting) < before
 }
 
 func offline() error { return unavailable(provider.ErrOffline) }
 
-// start is called once the connection that syncs takes errands, and stop when it
-// is gone.
-func (e *errands) start() {
+// start is called once the connection takes errands, and stop when it is gone.
+func (e *errands[T]) start() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.open = true
 }
 
-func (e *errands) stop() {
+func (e *errands[T]) stop() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.open = false
@@ -78,14 +78,14 @@ func (e *errands) stop() {
 	e.waiting = nil
 }
 
-func (e *errands) next() (errand, bool) {
+func (e *errands[T]) next() (errand[T], bool) {
 	if e == nil {
-		return errand{}, false // some tests run a syncer alone
+		return errand[T]{}, false // some tests run a syncer alone
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if len(e.waiting) == 0 {
-		return errand{}, false
+		return errand[T]{}, false
 	}
 	one := e.waiting[0]
 	e.waiting = e.waiting[1:]

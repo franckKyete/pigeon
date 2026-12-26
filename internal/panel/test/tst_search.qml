@@ -292,6 +292,69 @@ Item {
             verify(!app.card.searching);
         }
 
+        // Typing searches this computer only, Enter asks the servers too.
+        function test_enter_asks_the_servers() {
+            searchWalk();
+            compare(daemon.watching.search.servers, false);
+            keyClick(Qt.Key_Return);
+            compare(daemon.watching.search.servers, true);
+            compare(daemon.watching.search.retry, 0);
+            // Writing more is a new search.
+            keyClick("/");
+            keyClick("x");
+            compare(daemon.watching.search.servers, false);
+        }
+
+        function test_retry() {
+            openWithMail();
+            daemon.searches.walk = {
+                "rows": MadeUp.inbox().slice(2, 5),
+                "note": "Not searched: Harbour Club (offline)",
+                "retry": true
+            };
+            keyClick("/");
+            type("walk");
+            keyClick(Qt.Key_Return);
+            verify(texts().includes("Not searched: Harbour Club (offline)"));
+            waitForRendering(harness);
+            const button = all(app.card).find(item => item.text === "Retry" && item.visible && item.clicked !== undefined);
+            mouseClick(button);
+            compare(daemon.watching.search.retry, 1);
+            // Enter once more does the same.
+            keyClick("/");
+            keyClick(Qt.Key_Return);
+            compare(daemon.watching.search.retry, 2);
+        }
+
+        // Nothing is said to be missing before the servers have answered.
+        function test_searching_the_servers() {
+            openWithMail();
+            daemon.searches.walk = {
+                "rows": [],
+                "working": "Searching Harbour Club…"
+            };
+            keyClick("/");
+            type("walk");
+            keyClick(Qt.Key_Return);
+            verify(texts().includes("Searching Harbour Club…"));
+            verify(!texts().includes("No results"));
+        }
+
+        // Newer results of a server arrive above the selected one, which stays.
+        function test_server_results_slot_in() {
+            const rows = MadeUp.many(40);
+            searchWalk(rows.slice(20));
+            keyClick(Qt.Key_Return);
+            keyClick("j");
+            const selected = results.selected;
+            daemon.setSearch("walk", {
+                "rows": rows
+            });
+            compare(results.selected, selected);
+            compare(results.current, 21);
+            verify(inView());
+        }
+
         function test_n_does_nothing_in_the_inbox() {
             openWithMail();
             keyClick("n");

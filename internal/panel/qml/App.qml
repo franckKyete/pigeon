@@ -398,8 +398,12 @@ FocusScope {
         conversation.texts: texts
         found: search.found
         foundAnswered: search.answered
-        searchPartial: search.partial
-        searchProblem: search.problem || search.note
+        searchPartial: [search.working, search.note, search.partial].filter(s => s !== "").join(" · ")
+        searchProblem: search.problem
+        searchRetry: search.retryable && !search.working
+        searchWorking: search.working !== ""
+        searchSkipped: search.note !== ""
+        onServersWanted: search.ask()
         onMoreResultsWanted: search.loadMore()
         onOpenRequested: key => app.read(key)
         onBackRequested: app.fold()

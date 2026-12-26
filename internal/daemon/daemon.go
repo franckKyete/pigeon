@@ -39,6 +39,8 @@ type Daemon struct {
 	desktop popup.Desktop
 	panel   *panel.Panel
 	folders folders
+	// searches is what was last asked of the servers.
+	searches searches
 	// handoff opens emails in the full client.
 	handoff *fullclient.Handoff
 	// pictures are those of the open conversations, and fetcher loads those from

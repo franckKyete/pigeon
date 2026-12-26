@@ -204,7 +204,9 @@ Folders are recognised by the server's marks before their names, because names a
 | Plain words, `from:`, `to:`, `subject:`, `before:`, `after:`, `is:unread` | Everywhere, including offline |
 | Any other Gmail filter, such as `filename:pdf` | Gmail's server only |
 
-With a Gmail-only filter, the local copy and other accounts are skipped, not searched with the filter ignored. A note names what was left out.
+With a Gmail-only filter, the local copy and other accounts are skipped, not searched with the filter ignored. A note names what was left out. `OR` and what stands on both sides of it count as such a filter, because only Gmail is given them as typed.
+
+**Words with accents,** and any others beyond plain ASCII, are searched only on this computer (decided by the maintainer, [#65](https://github.com/franckKyete/pigeon/issues/65)). They would have to be sent as a literal, which the [read-only guard](testing.md) refuses, and it closes the connection with that. So pigeon sees this before it sends anything, keeps the connections, and says that the servers weren't searched, and why.
 
 ### Results
 
@@ -220,7 +222,11 @@ With a Gmail-only filter, the local copy and other accounts are skipped, not sea
 
 ### Notes for the build
 
-- Other servers search one folder at a time, so their results arrive gradually. Gmail's can come from All Mail in one search.
+- Other servers search one folder at a time, so their results arrive gradually: the inbox, sent mail and the archive first. Gmail's can come from All Mail in one search.
+- **Server results are stored like the messages of an opened folder,** headers only and 50 at a time from each folder, so that they open like any conversation. The folder is kept up from then on. Folders without a match aren't. Older matches are fetched as the list is scrolled.
+- **The standard search** looks for each word anywhere in a message, also in the middle of another one. `before:` and `after:` go by the date in the message. Drafts are left out.
+- **Gmail's search** runs on the second connection, before the thread IDs that are waiting. The headers are then fetched over the extra one.
+- **What is incomplete** is said with the account's name: offline, a refused sign-in, a filter it doesn't know, words with accents, or mail that couldn't be searched. "Retry", or Enter again, asks once more what failed. Other accounts don't wait for a slow one.
 - **On this computer** the search is an FTS5 index beside the messages, kept by triggers, so that text which the limits remove, or mail which is deleted, can't be found any more. Its words leave the encrypted file afterwards, when pigeon merges the index in small steps (`deletemerge` is off: with it, removing an account with 500 MB of mail took 6 minutes). A merge writes the whole index anew, about 1 GB for 500 MB of text, so the next one starts 6 hours after the last at the earliest. Removing an account empties the index at once and fills it again with the other accounts' mail.
 - **Mail stored before there was an index** gets into it after pigeon has started, newest first, a few hundred messages at a time, and goes on after a restart where it stopped. Searches say so until then.
 - **Words** match from their beginning once two letters are there, a single letter only as a whole word. A phrase between quotes matches as it is. `after:` includes the day, `before:` doesn't, and `to:` also looks at Cc and Bcc.

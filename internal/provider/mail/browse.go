@@ -19,6 +19,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/clock"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/provider"
+	"github.com/franckKyete/pigeon/internal/weak"
 )
 
 const (
@@ -98,6 +99,9 @@ func (y *syncer) take(l looked, wanted func(provider.Message) bool) []provider.M
 			}
 		}
 	}
+	if y.numberedAnew(l) {
+		return nil
+	}
 	for _, at := range y.index.outdated(l.folder, l.at.Validity) {
 		y.index.gone(at)
 	}
@@ -111,7 +115,17 @@ func (y *syncer) take(l looked, wanted func(provider.Message) bool) []provider.M
 			continue
 		}
 		at := spot{l.folder, l.at.Validity, m.uid}
-		y.index.found(at, message, isRead(m.flags))
+		switch {
+		case l.listed || l.folder != y.index.inbox || weak.Without(weak.InboxLook):
+			y.index.found(at, message, isRead(m.flags))
+		case y.index.at[at] != nil:
+			// The inbox is the check's: the look can be the older one, so what is
+			// known there stays as it is.
+		case y.droppedByCheck(at):
+			continue
+		default:
+			y.index.found(at, message, isRead(m.flags))
+		}
 		y.asked[at] = true
 		k := y.index.at[at]
 		message.Conversation = k.conversation
@@ -124,8 +138,11 @@ func (y *syncer) take(l looked, wanted func(provider.Message) bool) []provider.M
 	if known && (y.checking || changedBetween(before, l.at)) {
 		y.outpaced(l.folder, l.at)
 	}
-	// Not one that was only searched: every check would look at all of them.
-	if !known && (wanted == nil || len(all) > 0) {
+	// Not one that was only searched: every check would look at all of them. Nor
+	// the inbox or sent mail: their positions say that everything up to there is
+	// stored, which only a check can say.
+	sent, _ := withRole(y.folders, provider.Sent)
+	if !known && l.folder != y.index.inbox && l.folder != sent && (wanted == nil || len(all) > 0) {
 		if l.folder != y.index.inbox {
 			l.at.Since = y.sink.Since().Format(time.DateOnly)
 		}
@@ -133,6 +150,20 @@ func (y *syncer) take(l looked, wanted func(provider.Message) bool) []provider.M
 		y.followed = true
 	}
 	return all
+}
+
+// numberedAnew says that a look at the inbox and what is stored of it go by
+// different numberings. The inbox is the check's: the look can be the older one,
+// and taking it would drop mail that is there.
+func (y *syncer) numberedAnew(l looked) bool {
+	return l.folder == y.index.inbox && len(y.index.outdated(l.folder, l.at.Validity)) > 0 && !weak.Without(weak.InboxLook)
+}
+
+// droppedByCheck says that a check of the inbox has been past a message that
+// isn't stored: it has left the inbox since it was looked at.
+func (y *syncer) droppedByCheck(at spot) bool {
+	stored := y.pos.Folders[at.folder]
+	return y.pos.Synced && stored.Validity == at.validity && uint32(at.uid) < stored.Next
 }
 
 // OpenFolder fetches a page of a folder, the newest first, and stores it before

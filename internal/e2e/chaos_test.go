@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +42,9 @@ func TestChaos(t *testing.T) {
 			logged += n
 		}
 	}
+	// The panel searches the server all the time.
+	panel := c.FakePanel()
+	panel.Set("searching", "text")
 	box, faults := troubled(t, c, "chaos")
 	box.Create("Other")
 	box.Create("Sent")
@@ -53,6 +57,9 @@ func TestChaos(t *testing.T) {
 	handled := map[string]bool{} // marked or moved at least once
 	known := map[string]bool{}   // what pigeon has shown, so that it may be deleted
 	look := func() {
+		if r := c.Pigeon("list"); strings.Contains(r.Out+r.Err, "still starting") {
+			return // it was started again a moment ago
+		}
 		for id := range box.State("INBOX") {
 			known[id] = known[id] || slices.ContainsFunc(listInbox(t, c), func(row listedRow) bool { return row.Subject == subject(id) })
 		}
@@ -180,8 +187,11 @@ func TestChaos(t *testing.T) {
 			atMost++
 		}
 	}
+	shown := 0
+	t.Cleanup(func() { t.Log("the number was", shown) })
 	testkit.Eventually(t, fmt.Sprintf("the number is between %d and %d", surely, atMost), func() bool {
 		n, _ := strconv.Atoi(badge(t, c)) // empty means 0
+		shown = n
 		return n >= surely && n <= atMost
 	})
 	// And every text of the inbox can be read.
@@ -195,6 +205,18 @@ func TestChaos(t *testing.T) {
 		}
 		return true
 	})
+	// The search finds everything that is left, also where it was moved to.
+	found := fmt.Sprintf("complete %d", len(box.State("INBOX"))+len(box.State("Other")))
+	testkit.EventuallyWithin(t, 30*time.Second, "the search says \""+found+"\"", func() bool {
+		var last string
+		for _, line := range panel.Notes() {
+			if strings.HasPrefix(line, "complete ") {
+				last = line
+			}
+		}
+		return last == found
+	})
+	t.Logf("searches that were complete: %d", panel.Count("complete"))
 	d.Stop()
 	note(d)
 	// A crash after storing can keep some out of the log.

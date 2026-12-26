@@ -59,14 +59,14 @@ func Parse(typed string, loc *time.Location) (q provider.Query, err error) {
 			*field = strings.TrimPrefix(*field+" "+value, " ")
 		}
 	}
-	for _, p := range parts {
+	for _, p := range joinOr(parts) {
 		name, value, filter := strings.Cut(p, ":")
 		if strings.HasPrefix(p, `"`) {
 			filter = false
 		}
 		name = strings.ToLower(name)
 		switch {
-		case len(p) > 1 && p[0] == '-' || p == "OR":
+		case len(p) > 1 && p[0] == '-' || slices.Contains(split(p), "OR"):
 			q.Extra = append(q.Extra, p)
 		case !filter:
 			add(&q.Words, p)
@@ -100,6 +100,20 @@ func Parse(typed string, loc *time.Location) (q provider.Query, err error) {
 		}
 	}
 	return q, nil
+}
+
+// joinOr makes one part of what OR stands between, as only a server that knows
+// it can tell what belongs together.
+func joinOr(parts []string) (joined []string) {
+	for i := 0; i < len(parts); i++ {
+		if parts[i] == "OR" && len(joined) > 0 && i+1 < len(parts) {
+			joined[len(joined)-1] += " OR " + parts[i+1]
+			i++
+			continue
+		}
+		joined = append(joined, parts[i])
+	}
+	return joined
 }
 
 func date(s string, loc *time.Location) (time.Time, error) {
@@ -137,6 +151,18 @@ func split(s string) (parts []string) {
 		parts = append(parts, s[start:])
 	}
 	return parts
+}
+
+// Nothing says that a query has nothing to look for, or a filter that can't be
+// met, such as from:&.
+func Nothing(q provider.Query) bool {
+	for _, field := range []string{q.From, q.To, q.Subject} {
+		if field != "" && len(Terms(field)) == 0 {
+			return true
+		}
+	}
+	return len(Terms(q.Words))+len(Terms(q.From))+len(Terms(q.To))+len(Terms(q.Subject))+len(q.Extra) == 0 &&
+		!q.UnreadOnly && q.Before.IsZero() && q.After.IsZero()
 }
 
 // Term is one word or phrase to look for.

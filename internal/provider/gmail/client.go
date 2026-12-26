@@ -26,6 +26,7 @@ type client struct {
 	conn    net.Conn
 	r       *bufio.Reader
 	counter int
+	limit   int // of one answer, in bytes
 }
 
 var errStrange = logs.Known(errors.New("a server's answer makes no sense"))
@@ -33,12 +34,15 @@ var errStrange = logs.Known(errors.New("a server's answer makes no sense"))
 const (
 	// maxAnswer is far more than one answer here needs.
 	maxAnswer = 1 << 20
+	// maxFound is room for the numbers of about two million messages that a
+	// search found.
+	maxFound = 16 << 20
 	// maxLines limits all answers to one command.
 	maxLines = 100_000
 )
 
 func signIn(conn net.Conn, user, password string) (*client, error) {
-	c := &client{conn: conn, r: bufio.NewReader(conn)}
+	c := &client{conn: conn, r: bufio.NewReader(conn), limit: maxAnswer}
 	hello, err := c.answer()
 	if err != nil {
 		return nil, err
@@ -107,6 +111,39 @@ func (c *client) Of(folder string, numbering uint32, uids []imap.UID) (map[imap.
 		err = nil // Gmail couldn't read some of them, but the others came
 	}
 	return threads, err
+}
+
+// Search returns what Gmail's search finds in a folder. A folder that is gone
+// gives the server's refusal.
+func (c *client) Search(folder, query string) (numbering uint32, uids []imap.UID, err error) {
+	err = c.command("EXAMINE "+quote(encode(folder)), func(line string) error {
+		if m := validity.FindStringSubmatch(line); m != nil {
+			n, _ := strconv.ParseUint(m[1], 10, 32)
+			numbering = uint32(n)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	// All numbers come on one line.
+	c.limit = maxFound
+	defer func() { c.limit = maxAnswer }()
+	err = c.command("UID SEARCH X-GM-RAW "+quote(query), func(line string) error {
+		rest, ok := strings.CutPrefix(line, "* SEARCH")
+		if !ok {
+			return nil // it is about something else
+		}
+		for _, word := range strings.Fields(rest) {
+			n, err := strconv.ParseUint(word, 10, 32)
+			if err != nil {
+				return errStrange
+			}
+			uids = append(uids, imap.UID(n))
+		}
+		return nil
+	})
+	return numbering, uids, err
 }
 
 // Alive asks for any reply.
@@ -178,7 +215,7 @@ var literal = regexp.MustCompile(`\{([0-9]+)\}$`)
 func (c *client) answer() (string, error) {
 	var all strings.Builder
 	for size := 0; ; {
-		line, err := c.line(maxAnswer - size)
+		line, err := c.line(c.limit - size)
 		if err != nil {
 			return "", err
 		}
@@ -189,7 +226,7 @@ func (c *client) answer() (string, error) {
 			return all.String(), nil
 		}
 		n, err := strconv.Atoi(m[1])
-		if err != nil || n > maxAnswer-size {
+		if err != nil || n > c.limit-size {
 			return "", errStrange
 		}
 		if _, err := io.CopyN(io.Discard, c.r, int64(n)); err != nil {

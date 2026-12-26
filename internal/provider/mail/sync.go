@@ -56,7 +56,7 @@ type syncer struct {
 	session *session
 	sink    provider.Sink
 	places  *places
-	errands *errands
+	errands *errands[*syncer]
 	asked   map[spot]bool
 	index   *index
 	pos     position
@@ -116,11 +116,22 @@ func (y *syncer) round(ctx context.Context, folders []provider.FolderID) error {
 		gone = append(gone, missing...)
 		done[f] = now
 	}
+	return y.reached(ctx, gone, done)
+}
+
+// reached ends a round: what is gone goes, and the positions of the folders that
+// were looked at are stored.
+func (y *syncer) reached(ctx context.Context, gone []spot, done map[provider.FolderID]folderPosition) error {
 	for _, at := range gone {
 		y.index.gone(at)
 	}
 	changed := !y.pos.Synced || !y.told
 	for f, now := range done {
+		// Where a fetch for the user was older than the check, the rewound position
+		// is what is stored, in case pigeon stops before the second comparison.
+		if seen, ok := y.stale[f]; ok {
+			now = rewind(now, seen)
+		}
 		changed = changed || y.pos.Folders[f] != now
 		y.pos.Folders[f] = now
 	}

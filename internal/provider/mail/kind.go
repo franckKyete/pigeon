@@ -7,6 +7,8 @@ import (
 	"net"
 
 	"github.com/emersion/go-imap/v2"
+
+	"github.com/franckKyete/pigeon/internal/provider"
 )
 
 // Kind is what makes the servers of one provider different from others.
@@ -25,6 +27,10 @@ type Kind struct {
 	// Threads signs in on a second connection that knows the server's own
 	// conversations. Without it, messages are grouped by their headers.
 	Threads func(conn net.Conn, user, password string) (Threads, error)
+	// Search writes a query as the server's own search takes it. That runs on the
+	// connection of Threads, so it needs that. Without it, the standard search is
+	// used, and filters that are only in a query's Extra can't be searched.
+	Search func(provider.Query) string
 }
 
 // Threads finds the server's own conversations.
@@ -33,6 +39,9 @@ type Threads interface {
 	// server says nothing about are missing. validity is the folder's numbering
 	// that uids belong to.
 	Of(folder string, validity uint32, uids []imap.UID) (map[imap.UID]uint64, error)
+	// Search returns what the server's own search finds in a folder, and the
+	// numbering of the folder that uids belong to.
+	Search(folder, query string) (validity uint32, uids []imap.UID, err error)
 	// Alive asks the server for any reply.
 	Alive() error
 }
@@ -64,6 +73,7 @@ type threadSession struct {
 	threads Threads
 	conn    *patient
 	stop    func() bool
+	lost    error // why it can't be used any more
 }
 
 func openThreads(ctx context.Context, a account, g *gate) (*threadSession, error) {
