@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/franckKyete/pigeon/internal/accounts"
@@ -52,6 +53,18 @@ func (e *Engine) Text(ctx context.Context, id accounts.ID, m provider.MessageID)
 		return stored, nil
 	}
 	return provider.Body{}, err
+}
+
+// Original returns the complete message, which is never stored. It returns
+// provider.ErrOffline if it can't be fetched.
+func (e *Engine) Original(ctx context.Context, id accounts.ID, m provider.MessageID) (io.ReadCloser, error) {
+	e.mu.Lock()
+	open := e.open[id]
+	e.mu.Unlock()
+	if open == nil {
+		return nil, provider.ErrOffline
+	}
+	return open.Original(ctx, m)
 }
 
 // fetchTexts downloads the texts that should be stored, the newest first, while

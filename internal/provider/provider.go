@@ -203,11 +203,17 @@ var (
 	ErrCopyNotSaved = errors.New("sent, but no copy was saved")
 )
 
+// FeatureOriginal says that Original works.
+const FeatureOriginal Feature = "original"
+
 // Settings that every account has. The others belong to its provider.
 const (
 	SettingName    = "name"    // what the user calls the account
 	SettingAddress = "address" // the account's own address
 	SettingSender  = "sender"  // the user's name in new messages
+	// SettingClientName is what the full client calls the account, if not by its
+	// name in pigeon.
+	SettingClientName = "client_name"
 )
 
 // AcceptedPrefix starts the names of settings that say what the user has

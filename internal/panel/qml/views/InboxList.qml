@@ -22,6 +22,11 @@ Rectangle {
     // There are rows before the first one.
     property bool skipped: false
 
+    // The conversation of the row that is marked.
+    function selection() {
+        return current < entries.count ? entries.get(current).key : "";
+    }
+
     signal moreWanted
     signal earlierWanted
     // The user wants to read a conversation.

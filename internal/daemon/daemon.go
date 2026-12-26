@@ -7,8 +7,8 @@ import (
 	"context"
 	"time"
 
-	"golang.org/x/sys/unix"
-
+	"github.com/franckKyete/pigeon/internal/dumps"
+	"github.com/franckKyete/pigeon/internal/fullclient"
 	"github.com/franckKyete/pigeon/internal/keyring"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/panel"
@@ -37,13 +37,17 @@ type Daemon struct {
 	desktop popup.Desktop
 	panel   *panel.Panel
 	folders folders
+	// handoff opens emails in the full client.
+	handoff *fullclient.Handoff
 
 	badgeChanged signal.Signal
 }
 
 // Run is the whole life of the daemon. It ends when ctx does.
 func Run(ctx context.Context, p paths.Paths) error {
-	noCrashDumps()
+	if err := dumps.Off(); err != nil {
+		logs.Warn("crash dumps couldn't be switched off", logs.Err(err))
+	}
 	if err := paths.Private(p.Runtime); err != nil {
 		return err
 	}
@@ -54,6 +58,8 @@ func Run(ctx context.Context, p paths.Paths) error {
 	defer lock.Close()
 
 	d := &Daemon{started: time.Now(), prefs: newPreferences(), panel: panel.New(panel.HasSession())}
+	d.handoff = fullclient.New(p.Runtime)
+	defer d.handoff.Clear()
 	d.data.panelOpen = d.panel.OnScreen
 	d.data.maxAge = func() time.Duration {
 		now, _ := d.prefs.get()
@@ -93,20 +99,6 @@ func Run(ctx context.Context, p paths.Paths) error {
 	<-drawing
 	logs.Info("stopped")
 	return err
-}
-
-// noCrashDumps keeps pigeon and what it starts from leaving dumps behind, which
-// can hold mail and aren't encrypted.
-func noCrashDumps() {
-	var limit unix.Rlimit
-	err := unix.Getrlimit(unix.RLIMIT_CORE, &limit)
-	if err == nil {
-		limit.Cur = 0
-		err = unix.Setrlimit(unix.RLIMIT_CORE, &limit)
-	}
-	if err != nil {
-		logs.Warn("crash dumps couldn't be switched off", logs.Err(err))
-	}
 }
 
 // work is everything the daemon does by itself, beside answering clients.
@@ -178,6 +170,7 @@ func (d *Daemon) requests() []server.Request {
 		d.panelOpenedRequest(),
 		d.panelClosedRequest(),
 		d.messageTextRequest(),
+		d.openFullClientRequest(),
 	}
 }
 

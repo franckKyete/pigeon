@@ -32,6 +32,7 @@ function action(event) {
         "c": "folders",
         "j": "next",
         "k": "previous",
+        "x": "fullClient",
         "g": "first",
         "G": "last"
     }[letter] ?? "";

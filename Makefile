@@ -20,7 +20,7 @@ test: check
 	go test -tags pigeontest -short ./...
 
 # Everything automatic. Needs dbus-daemon, dovecot, Quickshell, qmltestrunner,
-# Inter, sway, wtype, grim and pgrep, and a C compiler for the race detector. Nothing is cached, because Go doesn't see that some tests build
+# Inter, sway, wtype, grim and pgrep, and a C compiler for the race detector. With aerc installed, it is tried too. Nothing is cached, because Go doesn't see that some tests build
 # the programs themselves.
 test-all: check
 	go test -tags pigeontest -race -count=1 -timeout 20m ./...

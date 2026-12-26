@@ -48,6 +48,16 @@ Item {
             shot("no-account");
         }
 
+        function test_could_not_open() {
+            daemon.handOff = {
+                "result": "not_opened",
+                "reason": "aerc has no account called \"Personal\". Set its name in aerc with pigeon account set ACCOUNT client_name=NAME"
+            };
+            openWithMail();
+            keyClick(Qt.Key_X);
+            shot("could-not-open");
+        }
+
         function test_locked() {
             daemon.problems = {
                 "list": "Unlock your keyring. Pigeon goes on by itself afterwards"

@@ -345,7 +345,7 @@ Item {
 
         function test_reading_marks_nothing_and_other_keys_do_nothing() {
             read("c1", MadeUp.talk(), MadeUp.talkTexts());
-            for (const [key, modifiers] of [[Qt.Key_A, 0], [Qt.Key_A, Qt.ShiftModifier], [Qt.Key_D, Qt.ShiftModifier], [Qt.Key_U, Qt.ShiftModifier], [Qt.Key_R, 0], [Qt.Key_F, 0], [Qt.Key_X, 0], [Qt.Key_G, 0], [Qt.Key_Return, 0]])
+            for (const [key, modifiers] of [[Qt.Key_A, 0], [Qt.Key_A, Qt.ShiftModifier], [Qt.Key_D, Qt.ShiftModifier], [Qt.Key_U, Qt.ShiftModifier], [Qt.Key_R, 0], [Qt.Key_F, 0], [Qt.Key_G, 0], [Qt.Key_Return, 0]])
                 keyClick(key, modifiers);
             compare(harness.width, 976);
             compare(daemon.requests.filter(r => r.do !== "message.text" && !r.do.startsWith("panel.")), []);

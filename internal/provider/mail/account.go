@@ -434,8 +434,8 @@ func listening(reported chan<- struct{}) *imapclient.Options {
 	}}
 }
 
-// Supports lists nothing yet: everything that changes a mailbox comes with M3.
-func (a *Account) Supports() []provider.Feature { return nil }
+// Supports lists no change yet: everything that changes a mailbox comes with M3.
+func (a *Account) Supports() []provider.Feature { return []provider.Feature{provider.FeatureOriginal} }
 
 // Limits aren't known before anything can be sent.
 func (a *Account) Limits() provider.Limits { return provider.Limits{} }

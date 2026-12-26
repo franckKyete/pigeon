@@ -104,7 +104,7 @@ A watch with the `id` of a running one takes its place, which is how a client as
 - **`draft.new`** names the kind: new, reply, reply to all, forward, or forward as a file, with or without the quote. The daemon returns the finished draft, so quoting and choosing the sender exist in one place.
 - **`message.text`** gives one part of a message's text as blocks, and fetches it first if it isn't stored. It isn't part of the watch, because all rows of a watch have to fit on one line, and the texts of a few long emails wouldn't.
 - **`message.seen`** carries the IDs of messages on screen ([reading](reading.md)).
-- **`open_full_client`** answers with one of [full client](full-client.md)'s four results.
+- **`open_full_client`** takes the conversation, and the message if it isn't the newest. It answers with one of [full client](full-client.md)'s four results.
 
 ## No service names in the format
 

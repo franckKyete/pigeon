@@ -36,7 +36,7 @@ type account struct {
 
 // knownSettings lists every setting a mail account can have.
 var knownSettings = []string{
-	provider.SettingName, provider.SettingAddress, provider.SettingSender,
+	provider.SettingName, provider.SettingAddress, provider.SettingSender, provider.SettingClientName,
 	settingReceiving, settingReceivingAccepted, settingSending, settingSendingAccepted, settingUser, settingPassword,
 }
 
