@@ -192,9 +192,14 @@ func TestLinksOnScreen(t *testing.T) {
 		}
 		return !screen.Where(red).Empty()
 	})
-	screen.Key("Return")
+	// The card is there before its list is, and Enter does nothing without a row,
+	// nor in a conversation that is open.
 	testkit.Eventually(t, "the picture inside the email is drawn", func() bool {
 		at := screen.Where(green)
+		if at.Empty() {
+			screen.Key("Return")
+			time.Sleep(time.Second)
+		}
 		return at.Dx() == 40 && at.Dy() == 30
 	})
 	if picture := os.Getenv("PIGEON_SCREEN_PICTURE"); picture != "" {
