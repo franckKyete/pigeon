@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/franckKyete/pigeon/internal/crashstep"
 	"github.com/franckKyete/pigeon/internal/provider"
@@ -84,6 +85,15 @@ func (w *writer) write(b provider.Batch) error {
 	}
 	for _, id := range b.Removed {
 		if err := w.remove(id); err != nil {
+			return err
+		}
+	}
+	if b.Initial && b.Complete {
+		// Everything in the inbox is here now. What arrived earlier and isn't, has
+		// left it. That matters after the mail was downloaded again.
+		err := w.exec(`UPDATE arrivals SET over = 1 WHERE account = ?1 AND over = 0
+			AND id NOT IN (SELECT id FROM messages WHERE account = ?1 AND inbox)`, w.account)
+		if err != nil {
 			return err
 		}
 	}
@@ -172,15 +182,52 @@ func (w *writer) message(m provider.Message) error {
 	}
 	from := clean([]provider.Person{m.From})[0]
 	own := w.own != "" && strings.EqualFold(from.Address, w.own)
-	err = w.exec(`INSERT INTO messages (account, id, global, conversation, inbox, own, read, draft, sent, sender_name, sender_address, subject, details)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (account, id) DO UPDATE SET global = excluded.global, own = excluded.own, draft = excluded.draft, sent = excluded.sent,
-			sender_name = excluded.sender_name, sender_address = excluded.sender_address, subject = excluded.subject, details = excluded.details`,
-		w.account, m.ID, m.Global, conversation, m.InInbox, own, m.Read, m.Draft, m.Sent.UnixMilli(), from.Name, from.Address, text.Line(m.Subject), string(rest))
+	number, err := w.number(m)
 	if err != nil {
 		return err
 	}
+	err = w.exec(`INSERT INTO messages (number, account, id, global, conversation, inbox, own, read, draft, sent, sender_name, sender_address, subject, details)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (account, id) DO UPDATE SET global = excluded.global, own = excluded.own, draft = excluded.draft, sent = excluded.sent,
+			sender_name = excluded.sender_name, sender_address = excluded.sender_address, subject = excluded.subject, details = excluded.details`,
+		number, w.account, m.ID, m.Global, conversation, m.InInbox, own, m.Read, m.Draft, m.Sent.UnixMilli(), from.Name, from.Address, text.Line(m.Subject), string(rest))
+	if err != nil {
+		return err
+	}
+	if m.Body != nil {
+		if err := putText(w.ctx, w.tx, number, *m.Body, false); err != nil {
+			return err
+		}
+	}
 	return w.update(provider.Update{ID: m.ID, Conversation: m.Conversation, InInbox: m.InInbox, Places: m.Places, Read: m.Read})
+}
+
+// secondBits is room for this many messages of the same second.
+const secondBits = 22
+
+// firstNumber is the smallest number of a message of a time.
+func firstNumber(t time.Time) int64 { return min(max(t.Unix(), 0), 1<<40) << secondBits }
+
+// number returns the number for a message. Numbers sort by date, as the search
+// needs them to. An edited message keeps its number if its date is the same, and
+// loses its text either way.
+func (w *writer) number(m provider.Message) (number int64, err error) {
+	first := firstNumber(m.Sent)
+	err = w.tx.QueryRowContext(w.ctx, `SELECT number FROM messages WHERE account = ? AND id = ?`, w.account, m.ID).Scan(&number)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return 0, err
+	case number>>secondBits == first>>secondBits:
+		return number, w.exec(`DELETE FROM texts WHERE message = ?`, number)
+	default:
+		if err := w.exec(`DELETE FROM messages WHERE number = ?`, number); err != nil {
+			return 0, err
+		}
+	}
+	err = w.tx.QueryRowContext(w.ctx, `SELECT coalesce(max(number) + 1, ?1) FROM messages WHERE number >= ?1 AND number < ?1 + ?2`,
+		first, 1<<secondBits).Scan(&number)
+	return number, err
 }
 
 func clean(people []provider.Person) []provider.Person {
@@ -272,9 +319,10 @@ func (w *writer) remove(id provider.MessageID) error {
 // those without messages.
 func (w *writer) settle() error {
 	for id := range w.touched {
+		// What is only in Trash, Spam or Drafts doesn't count.
 		err := w.exec(`UPDATE conversations SET (newest, inbox, unread) = (
-				SELECT coalesce(max(sent) FILTER (WHERE draft = 0), 0), coalesce(sum(inbox), 0), coalesce(sum(own = 0 AND draft = 0 AND read = 0), 0)
-				FROM messages WHERE conversation = ?1)
+				SELECT coalesce(max(sent), 0), coalesce(sum(inbox), 0), coalesce(sum(own = 0 AND read = 0), 0)
+				FROM messages m WHERE conversation = ?1 AND `+shownIn("''")+`)
 			WHERE id = ?1`, id)
 		if err != nil {
 			return err

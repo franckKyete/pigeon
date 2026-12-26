@@ -5,7 +5,7 @@ package mail
 import (
 	"context"
 	"errors"
-	"io"
+	"sync"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -44,6 +44,18 @@ type Account struct {
 	provider.Unsupported
 	settings account
 	woken    signal.Signal
+	gate     *gate
+	extra    *extra
+	places   places
+	errands  *errands[*syncer]
+	// searches are for the second connection, on servers with their own search.
+	searches *errands[*threadSession]
+	// asked are the copies that the user asked for. They stay until pigeon
+	// starts again, however old they are. Only the connection that syncs uses it.
+	asked map[spot]bool
+	// searchedAt is when the older messages of an ID were last searched for.
+	searchedMu sync.Mutex
+	searchedAt map[string]time.Time
 }
 
 // Open prepares an account. It connects once Sync runs.
@@ -52,22 +64,31 @@ func Open(s provider.Settings, kind Kind) (*Account, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Account{settings: a}, nil
+	return &Account{settings: a, gate: newGate(), extra: newExtra(), errands: newErrands[*syncer](), searches: newErrands[*threadSession](), asked: map[spot]bool{}, searchedAt: map[string]time.Time{}}, nil
 }
 
 // Wake drops the connections and opens new ones at once.
-func (a *Account) Wake() { a.woken.Send() }
+func (a *Account) Wake() {
+	a.extra.woken()
+	a.woken.Send()
+}
 
 // Sync keeps the core up to date until ctx ends, or until the server refuses the
 // sign-in.
 func (a *Account) Sync(ctx context.Context, from provider.Position, sink provider.Sink) error {
 	pos := readPosition(from)
+	a.gate.reset()
+	// A refusal on any connection ends both.
+	both, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	a.extra.start(both, cancel)
+	defer a.extra.stop()
 	if a.settings.kind.Threads == nil {
-		return a.keep(ctx, sink.Status, func(ctx context.Context, signedIn *time.Time) error {
+		err := a.keep(both, sink.Status, func(ctx context.Context, signedIn *time.Time) error {
 			return a.stay(ctx, &pos, sink, nil, signedIn)
 		})
+		return a.ended(ctx, both, sink, err)
 	}
-	both, cancel := context.WithCancelCause(ctx)
 	var s sorting
 	second := make(chan struct{})
 	logs.Go(func() {
@@ -87,7 +108,11 @@ func (a *Account) Sync(ctx context.Context, from provider.Position, sink provide
 	})
 	cancel(nil)
 	<-second
-	// A refusal on either connection stops the account.
+	return a.ended(ctx, both, sink, err)
+}
+
+// ended is how Sync ends. A refusal on any connection stops the account.
+func (a *Account) ended(ctx, both context.Context, sink provider.Sink, err error) error {
 	if cause := context.Cause(both); ctx.Err() == nil && errors.Is(cause, provider.ErrSignIn) {
 		sink.Status(provider.SignInRefused, cause)
 		return cause
@@ -223,7 +248,7 @@ func (r *retries) next() time.Duration {
 // no conversations of its own.
 func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s *sorting, signedIn *time.Time) error {
 	reported := make(chan struct{}, 1)
-	c, err := openSession(ctx, a.settings, listening(reported))
+	c, err := openSession(ctx, a.settings, a.gate, listening(reported), nil)
 	if err != nil {
 		return err
 	}
@@ -236,19 +261,43 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 	if err != nil {
 		return &storeError{err}
 	}
+	a.places.load(stored)
+	a.extra.up()
+	defer a.extra.down()
 
-	y := &syncer{session: c, sink: sink, index: newIndex(stored), pos: *pos, allIsArchive: a.settings.kind.AllIsArchive, empty: map[spot]bool{}}
+	y := &syncer{places: &a.places, errands: a.errands, asked: a.asked, session: c, sink: sink, pos: *pos, allIsArchive: a.settings.kind.AllIsArchive, empty: map[spot]bool{}}
+	// The folders come first: what is in Trash or Spam joins no conversations.
+	if err := y.lookForFolders(); err != nil {
+		return err
+	}
+	y.index = newIndex(stored, hidden(y.folders))
+	a.errands.start()
+	defer a.errands.stop()
 	full := clock.After(checkEvery)
 	again := true
+	// errandsOnly is set when the wait ended only because a check was overtaken by
+	// what was fetched for the user. The timers then stay as they are.
+	errandsOnly := false
+	var poll, look <-chan time.Time
 	for all := true; ; {
 		first := !y.pos.Synced
-		y.more = false
-		err := y.check(ctx, all)
+		if !errandsOnly {
+			y.more = false
+			err := y.check(ctx, all)
+			*pos = y.pos
+			if err != nil {
+				return err
+			}
+			sink.Status(provider.Online, nil)
+			if err := y.serve(ctx); err != nil {
+				return err
+			}
+		}
+		err := y.reconcile(ctx)
 		*pos = y.pos
 		if err != nil {
 			return err
 		}
-		sink.Status(provider.Online, nil)
 		var answers <-chan struct{}
 		if s != nil {
 			answers = s.ask(y.index.unsorted())
@@ -257,40 +306,56 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 			continue // so that the inbox is open for the next step
 		}
 
-		var poll <-chan time.Time
-		if !c.caps.Has(imap.CapIdle) {
-			poll = clock.After(pollEvery)
-		}
 		if weak.Without(weak.FullCheck) {
 			full = nil
 		}
-		// Another one follows until a look finds nothing.
-		var look <-chan time.Time
-		if (again || y.more) && poll == nil && !weak.Without(weak.SecondLook) {
-			look = clock.After(lookAgain)
+		if !errandsOnly {
+			poll, look = nil, nil
+			if !c.caps.Has(imap.CapIdle) {
+				poll = clock.After(pollEvery)
+			}
+			// Another one follows until a look finds nothing.
+			if (again || y.more) && poll == nil && !weak.Without(weak.SecondLook) {
+				look = clock.After(lookAgain)
+			}
+			again, y.quick = true, false
 		}
-		again, y.quick = true, false
+		errandsOnly = false
 		live := reported
 		if weak.Without(weak.Live) {
 			live = nil
 		}
 		err = c.watch(func(lost <-chan struct{}) error {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-lost:
-				return errLost
-			case <-live:
-				logs.Step(ctx, "the server reports a change")
-			case <-poll:
-			case <-look:
-				again, y.quick = false, true
-			case <-answers:
-			case <-full:
-				logs.Step(ctx, "time for a full check")
-				all, full = true, clock.After(checkEvery)
+			for {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-lost:
+					return errLost
+				case <-live:
+					logs.Step(ctx, "the server reports a change")
+				case <-poll:
+				case <-look:
+					again, y.quick = false, true
+				case <-answers:
+				case <-a.errands.ready:
+					// They need no look at the server, so the wait goes on.
+					if err := y.serve(ctx); err != nil {
+						return err
+					}
+					if s != nil {
+						answers = s.ask(y.index.unsorted())
+					}
+					if len(y.stale) == 0 {
+						continue
+					}
+					errandsOnly = true
+				case <-full:
+					logs.Step(ctx, "time for a full check")
+					all, full = true, clock.After(checkEvery)
+				}
+				return nil
 			}
-			return nil
 		})
 		if err != nil {
 			return err
@@ -328,13 +393,22 @@ func (y *syncer) check(ctx context.Context, all bool) error {
 	}
 	y.index.inbox = inbox
 	kept := []provider.FolderID{inbox}
-	if sent, ok := withRole(y.folders, provider.Sent); ok {
+	sent, hasSent := withRole(y.folders, provider.Sent)
+	if hasSent {
 		if y.pos.Synced {
 			kept = []provider.FolderID{sent, inbox}
 		} else {
 			kept = []provider.FolderID{inbox, sent} // what the user waits for comes first
 		}
 	}
+	// Those that were opened are kept up too.
+	var opened []provider.FolderID
+	for _, f := range y.folders {
+		if _, ok := y.pos.Folders[f.ID]; ok && f.ID != inbox && f.ID != sent {
+			opened = append(opened, f.ID)
+		}
+	}
+	kept = append(opened, kept...)
 	y.drop(kept)
 	return y.round(ctx, kept)
 }
@@ -361,29 +435,15 @@ func listening(reported chan<- struct{}) *imapclient.Options {
 	}}
 }
 
-// Supports lists nothing yet: everything that changes a mailbox comes with M3.
-func (a *Account) Supports() []provider.Feature { return nil }
+// Supports lists no change yet: everything that changes a mailbox comes with M3.
+func (a *Account) Supports() []provider.Feature {
+	return []provider.Feature{provider.FeatureOriginal, provider.FeatureSearch}
+}
 
 // Limits aren't known before anything can be sent.
 func (a *Account) Limits() provider.Limits { return provider.Limits{} }
 
 // The rest of the contract comes with reading in M2 and sending in M4.
-
-func (a *Account) OpenFolder(context.Context, provider.FolderID, provider.Cursor) (provider.Page, error) {
-	return provider.Page{}, provider.ErrNotSupported
-}
-
-func (a *Account) Complete(context.Context, provider.ConversationKey) ([]provider.Message, error) {
-	return nil, provider.ErrNotSupported
-}
-
-func (a *Account) Body(context.Context, provider.MessageID) (provider.Body, error) {
-	return provider.Body{}, provider.ErrNotSupported
-}
-
-func (a *Account) Attachment(context.Context, provider.MessageID, string) (io.ReadCloser, error) {
-	return nil, provider.ErrNotSupported
-}
 
 func (a *Account) SetRead(context.Context, []provider.MessageID, bool) error {
 	return provider.ErrNotSupported

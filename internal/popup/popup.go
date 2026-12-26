@@ -7,6 +7,7 @@ package popup
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,9 @@ const (
 	service = "org.freedesktop.Notifications"
 	object  = "/org/freedesktop/Notifications"
 	busName = "org.freedesktop.DBus"
+
+	// openAction is the name that the standard gives to a click on a popup.
+	openAction = "default"
 
 	// answerTime is how long the service may take for an answer.
 	answerTime = 5 * time.Second
@@ -55,7 +59,11 @@ type Desktop struct {
 	open  map[uint32]*Popup
 	// closed remembers when popups were closed, as this can be known before their
 	// own number is.
-	closed  map[uint32]dbus.Sequence
+	closed map[uint32]dbus.Sequence
+	// coming are the popups that stay and that the service hasn't numbered yet.
+	// leaving is set once no new one may be asked for.
+	coming  map[chan struct{}]bool
+	leaving bool
 	started time.Time // when pigeon last asked the desktop to start a service
 }
 
@@ -64,6 +72,7 @@ type Desktop struct {
 type Popup struct {
 	desktop *Desktop
 	stays   bool
+	opened  func() // "Open" was pressed, or nil if there is no such button
 
 	id     uint32        // 0 while it isn't on screen
 	shown  dbus.Sequence // when the service said so
@@ -73,6 +82,14 @@ type Popup struct {
 
 // New prepares a popup. One that stays is there until the user dismisses it.
 func (d *Desktop) New(stays bool) *Popup { return &Popup{desktop: d, stays: stays} }
+
+// OnOpen gives the popup the button "Open", which also is what a click on the
+// popup does. f is called for it, and must not wait. Call this before Show.
+func (p *Popup) OnOpen(f func()) {
+	p.desktop.mu.Lock()
+	defer p.desktop.mu.Unlock()
+	p.opened = f
+}
 
 // Run connects, and follows what happens to the popups, until ctx ends.
 func (d *Desktop) Run(ctx context.Context) {
@@ -99,6 +116,7 @@ func (d *Desktop) follow(ctx context.Context) {
 	bus.Signal(signals)
 	for _, match := range [][]dbus.MatchOption{
 		{dbus.WithMatchInterface(service), dbus.WithMatchMember("NotificationClosed")},
+		{dbus.WithMatchInterface(service), dbus.WithMatchMember("ActionInvoked")},
 		{dbus.WithMatchSender(busName), dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, service)},
 	} {
 		if err := bus.AddMatchSignalContext(ctx, match...); err != nil {
@@ -107,7 +125,7 @@ func (d *Desktop) follow(ctx context.Context) {
 		}
 	}
 	d.mu.Lock()
-	d.bus = bus
+	d.bus, d.leaving = bus, false
 	d.mu.Unlock()
 	defer func() {
 		d.mu.Lock()
@@ -137,6 +155,13 @@ func (d *Desktop) follow(ctx context.Context) {
 					d.gone(s.Sender, id, s.Sequence)
 				}
 			}
+		case service + ".ActionInvoked":
+			if len(s.Body) == 2 {
+				id, ok := s.Body[0].(uint32)
+				if key, _ := s.Body[1].(string); ok && key == openAction {
+					d.invoked(s.Sender, id)
+				}
+			}
 		case busName + ".NameOwnerChanged":
 			if len(s.Body) == 3 {
 				owner, _ := s.Body[2].(string)
@@ -150,6 +175,17 @@ func (d *Desktop) follow(ctx context.Context) {
 func (d *Desktop) leave(ctx context.Context) {
 	limited, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
+	// One that was just asked for can only be closed once its number is here.
+	d.mu.Lock()
+	d.leaving = true
+	coming := slices.Collect(maps.Keys(d.coming))
+	d.mu.Unlock()
+	for _, numbered := range coming {
+		select {
+		case <-numbered:
+		case <-limited.Done():
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for id, p := range d.open {
@@ -207,6 +243,19 @@ func (d *Desktop) gone(sender string, id uint32, at dbus.Sequence) {
 	}
 }
 
+// invoked passes on a press of "Open". Other programs' popups have numbers too.
+func (d *Desktop) invoked(sender string, id uint32) {
+	d.mu.Lock()
+	var f func()
+	if p := d.open[id]; p != nil && sender == d.owner {
+		f = p.opened
+	}
+	d.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
 // OnScreen says whether the popup is there.
 func (p *Popup) OnScreen() bool {
 	p.desktop.mu.Lock()
@@ -225,6 +274,10 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 		return ErrSlow // asking again would show it twice
 	}
 	content := title + "\n" + text
+	actions := []string{}
+	if p.opened != nil {
+		actions = []string{openAction, "Open"}
+	}
 	late := p.late
 	p.late = ""
 	d.mu.Unlock()
@@ -239,16 +292,24 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 		text = escape(text)
 	}
 	expires := int32(-1) // as the desktop likes
+	numbered := func() {}
 	if p.stays {
 		expires = 0
+		// The answer is wanted even while pigeon stops, to close the popup.
+		done, ok := d.expect()
+		if !ok {
+			return ErrNoService
+		}
+		numbered, ctx = done, context.WithoutCancel(ctx)
 	}
 	call := bus.Object(owner, object).GoWithContext(ctx, service+".Notify", 0, make(chan *dbus.Call, 1),
-		"Pigeon", id, "mail-unread", title, text, []string{}, map[string]dbus.Variant{
+		"Pigeon", id, "mail-unread", title, text, actions, map[string]dbus.Variant{
 			"urgency":  dbus.MakeVariant(byte(1)),
 			"category": dbus.MakeVariant(category),
 		}, expires)
 	select {
 	case <-call.Done:
+		defer numbered()
 		return p.answered(call, owner)
 	case <-time.After(answerTime):
 	}
@@ -258,6 +319,7 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 	logs.Go(func() {
 		<-call.Done
 		err := p.answered(call, owner)
+		numbered()
 		d.mu.Lock()
 		p.asking = nil
 		if err == nil {
@@ -267,6 +329,27 @@ func (p *Popup) Show(ctx context.Context, title, text, category string) error {
 		d.Changed.Send()
 	})
 	return ErrSlow
+}
+
+// expect notes that a popup that stays is being asked for, unless it is too late
+// for that. done is called once its number is known.
+func (d *Desktop) expect() (done func(), ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.leaving {
+		return nil, false
+	}
+	if d.coming == nil {
+		d.coming = map[chan struct{}]bool{}
+	}
+	c := make(chan struct{})
+	d.coming[c] = true
+	return func() {
+		d.mu.Lock()
+		delete(d.coming, c)
+		d.mu.Unlock()
+		close(c)
+	}, true
 }
 
 // answered takes in the number that the service gave the popup.
@@ -312,7 +395,9 @@ func (p *Popup) Close(ctx context.Context) {
 	if p.id == 0 {
 		return
 	}
-	d.bus.Object(d.owner, object).CallWithContext(ctx, service+".CloseNotification", dbus.FlagNoReplyExpected, p.id)
+	// Also while pigeon stops: the popup counts as gone from here on, so nothing
+	// else would close it.
+	d.bus.Object(d.owner, object).CallWithContext(context.WithoutCancel(ctx), service+".CloseNotification", dbus.FlagNoReplyExpected, p.id)
 	delete(d.open, p.id)
 	p.id = 0
 }

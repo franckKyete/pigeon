@@ -43,6 +43,7 @@ It uses the full-screen catcher described below. A click outside always closes t
 
 - **New** mail ([new mail](new-mail.md)) is above a line called "Earlier". **Unread** is a red dot.
 - **Conversations** ([reading](reading.md)) open at the first unread message, or at the newest if all are read. Read messages are folded and unread ones are open. "1 more unread" at the top jumps to the next one.
+- `J` and `K` go on from the open conversation. Where the list doesn't hold it, such as after a search, they open the marked row.
 - After archive, delete, move, snooze or "mark unread" the list shows. The next conversation never opens by itself.
 - Only allowed actions are drawn ([contracts](contracts.md)).
 
@@ -86,7 +87,8 @@ Calculated contrast is at least 5.5:1 for the text pairs checked. The font is In
 | Search all mail | `/` | `/` | aerc for the list. In an email, aerc searches the text instead |
 | Next, previous result | `n` `N` | | aerc |
 | Folders and account filter | `c` | `c` | aerc for the list; proposed in an email |
-| Open, save an attachment | | `o`, `S` | aerc |
+| Open, save an attachment: the selected one, or else the first in view | | `o`, `S` | aerc |
+| Select the next, previous link or attachment | | `Tab`, `Shift+Tab` | Proposed. aerc asks which link |
 | Open, copy the selected link | | `Ctrl+l`, `Ctrl+y` | aerc |
 | Next unread message | | `n` | Proposed |
 | Snooze | `w`, then `1` to `4` | the same | Proposed ("wait") |
@@ -97,6 +99,8 @@ Calculated contrast is at least 5.5:1 for the text pairs checked. The font is In
 | Accept, maybe, decline | | `ia`, `im`, `id` | Proposed. aerc only has commands |
 | More menu | `,` | `,` | Proposed. `.` repeats a command in aerc |
 | Show the keys | `?` | `?` | aerc |
+
+**While searching** the field has the keyboard: letters write, arrows and `PgDn` `PgUp` move in the results, `Enter` goes to the results and also asks the servers, and `Esc` closes the search. What is still searched or was left out is said in a line above the results, with "Retry" where that helps. In the results, the list's keys work, and `Esc` or `q` goes back to the inbox. From an open result, `Esc` goes back to the results. What is opened from the results is read as from the inbox, whatever folder was listed, and opening the folders ends the search.
 
 **While writing:** `Tab`, `Shift+Tab`, `Ctrl+j` and `Ctrl+k` change field, and `Alt+n` and `Alt+p` change the sending address, all as in aerc. `Alt+c` shows Cc and Bcc, and `Alt+a` adds a file (both proposed). `Ctrl+Enter` sends (proposed: aerc sends from a review screen, which pigeon doesn't have). `Esc` saves the draft.
 

@@ -20,7 +20,7 @@ The rule: something about one account or calendar is stored with it, and a prefe
 | Setting | Default | From |
 |---|---|---|
 | Age limit for stored mail | 90 days. 7 days to 10 years (3650 days) allowed | [mail](mail.md) |
-| Size limit for stored text | 500 MB | [mail](mail.md) |
+| Size limit for stored text | 500 MB. 50 MB to 100 GB allowed | [mail](mail.md) |
 | Snooze times | 3 hours, tomorrow 08:00, Monday 08:00 | [new mail](new-mail.md) |
 | Quiet hours | Off | [new mail](new-mail.md) |
 | Undo time, one for sending and one for archive, delete and move | 10 seconds each. 5 to 30 allowed, never off | [sending](sending.md) |
@@ -59,7 +59,7 @@ The rule: something about one account or calendar is stored with it, and a prefe
 
 `~/.config/pigeon/config.toml`. It is optional, and pigeon never writes to it. `pigeon config example` prints one with every setting and its default.
 
-**A setting appears with the milestone that uses it.** Until then its name is unknown, and counts as a mistake like any other, so no setting is accepted without having an effect. M1 has `[quiet_hours]` and `max_age`. This is the file with everything that is planned:
+**A setting appears with the milestone that uses it.** Until then its name is unknown, and counts as a mistake like any other, so no setting is accepted without having an effect. M1 has `[quiet_hours]` and `max_age`, M2 adds `max_size`. This is the file with everything that is planned:
 
 ```toml
 [storage]
@@ -85,7 +85,7 @@ attachment_words = ["attached", "attachment", "enclosed"]
 monday = "22:00-07:00"
 
 [full_client]
-terminal = ["foot"]
+terminal = ["foot"]                             # leave out for xdg-terminal-exec
 command = ["thunderbird", "mid:{message-id}"]   # leave out for aerc
 
 [tools]
@@ -100,7 +100,7 @@ archive = ["e"]      # replaces the default keys of this action; [] removes them
 
 - **Quiet hours** have one start and one end for each weekday, both with four digits. `"00:00-24:00"` is the whole day, and `""` means never. The same time twice is a mistake.
 - **Commands are lists**, never one line of text, because they don't run through a shell ([full client](full-client.md)).
-- **Keys** are set separately for the list, an open email and the writing view. Pigeon refuses the same key twice in one view, and a single key that starts a two-key action, such as `r` next to `rr`. `Esc`, `Enter` and the arrows can't be changed. `?` always shows the keys in use.
+- **Keys** are set separately for the list (`[keys.list]`), an open email (`[keys.email]`) and the writing view. `pigeon config example` prints the name of every action. A key is one character, `Ctrl+` with a letter, or `PgUp`, `PgDn`, `Home`, `End`, `Space`, `Tab`, `Shift+Tab`, `Backspace` or `Delete`. Keys pressed one after another come with replying. Pigeon refuses the same key twice in one view, and a single key that starts a two-key action, such as `r` next to `rr`. `Esc`, `Enter`, the arrows and `?` can't be changed. `?` always shows the keys in use.
 - **Reloading:** saving the file is enough. Without a file, the defaults apply, also when it was removed while pigeon runs.
 - **A mistake never stops pigeon.** The whole file is refused, the last good settings stay in use, also after a restart, and the panel says "Settings not loaded: line 12". Unknown names and values outside the allowed range count as mistakes, so a typo is noticed. A file that can't be read, or a link that leads nowhere, is treated the same way.
 - **While the keyring is locked** after a restart, the last good settings can't be read yet, because they are stored encrypted. If the file has a mistake, the defaults apply until then.
@@ -110,7 +110,7 @@ archive = ["e"]      # replaces the default keys of this action; [] removes them
 
 | Command | What it does | If pigeon isn't running |
 |---|---|---|
-| `toggle` | Opens or closes the panel | Starts it, then opens |
+| `toggle` | Opens or closes the panel | Starts it, then opens. Until there is a service (M5), says so |
 | `compose [mailto:…]` | Opens the writing view | The same |
 | `list` | Prints inbox conversations. `--account`, `--unread` | Says so |
 | `badge --follow` | Feeds the bar ([new mail](new-mail.md)) | Shows nothing and waits |
@@ -231,8 +231,10 @@ If the cache is downloaded again, that counts as a first sync. Mail that arrived
 - **Service:** `Type=notify`, `PartOf=`, `After=` and `WantedBy=graphical-session.target`, `Restart=on-failure`, `KillMode=mixed`, so that the panel can save before it is stopped, and `UMask=0077`. The stop time must be longer than the 15 seconds above plus 3 seconds for held changes ([sending](sending.md)), for example 30.
 - **Crash dumps** can contain mail and are saved unencrypted. Set `LimitCORE=0`.
 - **Crash messages:** log the kind of error and the stack, not the error's text, which can quote mail.
-- **Starting other programs:** `systemd-run --user --scope` with a fixed `--description`. Without one, systemd uses the whole command as the description, which would put account names, Message-IDs and links in the journal.
+- **Starting other programs:** `systemd-run --user --scope` with a fixed `--description`. Without one, systemd uses the whole command as the description, which would put account names, Message-IDs and links in the journal. The hand-off to the [full client](full-client.md) (M2) starts them directly, in a session of their own. From M5 on, when pigeon runs as a service, it has to do this, or they stop with the service.
 - **Panel output:** Quickshell keeps its own log in the runtime folder. Don't copy it to the journal, only that the panel stopped and its exit code. The panel must never print mail.
+- **Without a Wayland session** pigeon starts no panel. Without any panel, a click on the tray icon still sets the number to zero.
+- **Crash dumps:** pigeond sets the soft limit to 0 for itself, and so for everything it starts. A program that should leave dumps, such as aerc, has to get the limit back.
 - **Panel files:** turn off Quickshell's reloading on file changes, which is on by default: start it with `QS_DISABLE_FILE_WATCHER=1`.
 - **Panel crashes:** start Quickshell with `QS_DISABLE_CRASH_HANDLER=1`, so that a crash ends the process and only pigeon restarts it. Otherwise Quickshell restarts itself under the same process number, opens its own crash window and keeps a report in `~/.cache/quickshell/crashes`. Set it in the environment: a `//@ pragma Env` line in the panel's file comes too late ([test](https://github.com/franckKyete/pigeon/issues/33)). It needs Quickshell 0.3.0 or newer.
 - **Keyring entries** are labelled with the account's random number, not its address.

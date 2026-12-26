@@ -47,6 +47,9 @@ func TestStopsAndAsks(t *testing.T) {
 			mailServers{&testkit.Dovecot{TLS: front.Address}, m.smtp, m.cert}.add(t, c, "stops")
 			eventuallyListed(t, c, subject("stored"))
 			connected(t, c)
+			// The connection that fetches the text comes a moment later, and the
+			// server's log another moment after it.
+			time.Sleep(2 * time.Second)
 			good := m.dovecot.SignInTries()
 
 			bad := how.server(m.cert)
@@ -93,6 +96,7 @@ func TestStopsAndAsks(t *testing.T) {
 			box.Put("INBOX", testkit.Mail{Subject: subject("later")})
 			want(t, c.PigeonWithInput(testkit.Password+"\n", set...), 0)
 			eventuallyListed(t, c, subject("later"), subject("stored"))
+			connected(t, c) // which comes a moment after the mail
 			want(t, c.Pigeon("status"), 0, "Connected")
 			showsState(t, bar, tray.State{Number: 1})
 			testkit.Eventually(t, "the warning is gone", func() bool {

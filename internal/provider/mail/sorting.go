@@ -139,21 +139,37 @@ func (a *Account) sort(ctx context.Context, s *sorting, signedIn *time.Time) err
 	if err := s.afterFirst(ctx); err != nil {
 		return err
 	}
-	c, err := openThreads(ctx, a.settings)
+	c, err := openThreads(ctx, a.settings, a.gate)
 	if err != nil {
 		return err
 	}
 	defer c.close()
 	*signedIn = clock.Now()
+	a.searches.start()
+	defer a.searches.stop()
 	before := map[spot]bool{}
 	check := clock.After(checkEvery)
 	for {
+		// Someone waits for a search, so it goes before the threads.
+		for {
+			one, ok := a.searches.next()
+			if !ok {
+				break
+			}
+			one.do(c)
+			if c.lost != nil {
+				one.done <- offline()
+				return c.lost
+			}
+			one.done <- nil
+		}
 		part, more := s.next(before)
 		if len(part) == 0 {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-more:
+			case <-a.searches.ready:
 			case <-check:
 				if err := c.conn.await(replyTime, c.threads.Alive); err != nil {
 					return err

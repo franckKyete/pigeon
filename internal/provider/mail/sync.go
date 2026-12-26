@@ -55,6 +55,9 @@ const chunk = 200
 type syncer struct {
 	session *session
 	sink    provider.Sink
+	places  *places
+	errands *errands[*syncer]
+	asked   map[spot]bool
 	index   *index
 	pos     position
 	folders []provider.Folder
@@ -66,6 +69,13 @@ type syncer struct {
 	// quick skips a folder whose numbers are the same, also if the server can't
 	// say whether something else has changed.
 	quick bool
+	// followed is set when the position of a folder was changed outside a check.
+	followed bool
+	// checking is set while folders are compared with the server, and stale has
+	// those to compare once more: what was fetched for the user was older than
+	// what a check knew. Each comes with what it looked like to that fetch.
+	checking bool
+	stale    map[provider.FolderID]folderPosition
 	// more is set if a check found something, so that more may be on its way.
 	more bool
 }
@@ -78,6 +88,9 @@ func (y *syncer) lookForFolders() error {
 	}
 	if now := readFolders(list, y.allIsArchive); !slices.Equal(now, y.folders) {
 		y.folders, y.told = now, false
+		if y.index != nil {
+			y.index.hidden = hidden(now)
+		}
 	}
 	return nil
 }
@@ -86,6 +99,8 @@ func (y *syncer) lookForFolders() error {
 // that are gone go last, after all folders have been looked at, so that one that
 // only moved is never missing.
 func (y *syncer) round(ctx context.Context, folders []provider.FolderID) error {
+	y.checking = true
+	defer func() { y.checking = false }()
 	var gone []spot
 	done := map[provider.FolderID]folderPosition{}
 	for _, f := range folders {
@@ -101,11 +116,22 @@ func (y *syncer) round(ctx context.Context, folders []provider.FolderID) error {
 		gone = append(gone, missing...)
 		done[f] = now
 	}
+	return y.reached(ctx, gone, done)
+}
+
+// reached ends a round: what is gone goes, and the positions of the folders that
+// were looked at are stored.
+func (y *syncer) reached(ctx context.Context, gone []spot, done map[provider.FolderID]folderPosition) error {
 	for _, at := range gone {
 		y.index.gone(at)
 	}
 	changed := !y.pos.Synced || !y.told
 	for f, now := range done {
+		// Where a fetch for the user was older than the check, the rewound position
+		// is what is stored, in case pigeon stops before the second comparison.
+		if seen, ok := y.stale[f]; ok {
+			now = rewind(now, seen)
+		}
 		changed = changed || y.pos.Folders[f] != now
 		y.pos.Folders[f] = now
 	}
@@ -114,6 +140,58 @@ func (y *syncer) round(ctx context.Context, folders []provider.FolderID) error {
 	}
 	y.more = true
 	return y.store(ctx, true)
+}
+
+// changedBetween says whether a folder looked different the two times.
+func changedBetween(a, b folderPosition) bool {
+	return a.Validity != b.Validity || a.ModSeq != b.ModSeq || a.Next != b.Next || a.Messages != b.Messages
+}
+
+// rewind returns a position from which a check sees everything that has happened
+// since either of the two.
+func rewind(stored, seen folderPosition) folderPosition {
+	if stored.Validity == seen.Validity {
+		seen.ModSeq, seen.Next = min(stored.ModSeq, seen.ModSeq), min(stored.Next, seen.Next)
+	}
+	seen.Since = stored.Since
+	return seen
+}
+
+// outpaced notes that what was just stored for a folder may be older than what a
+// check has seen.
+func (y *syncer) outpaced(f provider.FolderID, seen folderPosition) {
+	if y.stale == nil {
+		y.stale = map[provider.FolderID]folderPosition{}
+	}
+	if other, ok := y.stale[f]; ok {
+		seen = rewind(other, seen)
+	}
+	y.stale[f] = seen
+	// Also stored with what was fetched, so that a restart doesn't lose it. A check
+	// that is under way writes its own position afterwards, so this is done again.
+	y.pos.Folders[f] = rewind(y.pos.Folders[f], seen)
+	y.followed = true
+}
+
+// reconcile compares the folders once more that a check had got ahead of.
+func (y *syncer) reconcile(ctx context.Context) error {
+	for len(y.stale) > 0 {
+		var again []provider.FolderID
+		for f, seen := range y.stale {
+			if stored, ok := y.pos.Folders[f]; ok {
+				y.pos.Folders[f] = rewind(stored, seen)
+				if f != y.index.inbox {
+					again = append(again, f)
+				}
+			}
+		}
+		clear(y.stale)
+		y.quick = false
+		if err := y.round(ctx, append(again, y.index.inbox)); err != nil { // the inbox stays open
+			return err
+		}
+	}
+	return nil
 }
 
 // drop forgets everything in folders that aren't kept in sync any more, for
@@ -140,6 +218,10 @@ func (y *syncer) store(ctx context.Context, last bool) error {
 	if b.Position, err = json.Marshal(next); err != nil {
 		return err
 	}
+	// Before the core has them: it asks for the texts of new messages as soon as
+	// it has stored them. If it can't, this Sync ends, and the next one loads the
+	// places anew.
+	y.places.apply(b)
 	if err := y.sink.Apply(ctx, b); err != nil {
 		return &storeError{err}
 	}
@@ -149,7 +231,7 @@ func (y *syncer) store(ctx context.Context, last bool) error {
 		// complete, so that nobody believes old news after a sleep.
 		y.sink.Status(provider.Online, nil)
 	}
-	y.pos, y.told = next, true
+	y.pos, y.told, y.followed = next, true, false
 	y.index.settled()
 	return nil
 }
@@ -189,9 +271,10 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 	known := y.index.in(f, now.Validity)
 	present := make(map[imap.UID]bool, len(uids))
 	var missing []imap.UID
+	from := y.from(f, now)
 	for _, uid := range uids {
 		present[uid] = true
-		if !known[uid] {
+		if !known[uid] && uint32(uid) >= from {
 			missing = append(missing, uid)
 		}
 	}
@@ -208,6 +291,9 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 			return nil, now, err
 		}
 		complete = complete && all
+		if err := y.serve(ctx); err != nil { // nobody waits for a long check
+			return nil, now, err
+		}
 	}
 
 	if len(known) > 0 {
@@ -221,10 +307,29 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 			}
 		}
 	}
+	// What was asked for stays however old it is, as long as the server has it.
+	var all map[imap.UID]bool
 	for uid := range known {
-		if !present[uid] {
-			gone = append(gone, spot{f, now.Validity, uid})
+		at := spot{f, now.Validity, uid}
+		if present[uid] {
+			continue
 		}
+		if y.asked[at] {
+			if all == nil {
+				every, err := y.session.present(time.Time{})
+				if err != nil {
+					return nil, now, err
+				}
+				all = make(map[imap.UID]bool, len(every))
+				for _, uid := range every {
+					all[uid] = true
+				}
+			}
+			if all[uid] {
+				continue
+			}
+		}
+		gone = append(gone, at)
 	}
 	gone = append(gone, y.index.outdated(f, now.Validity)...)
 	if !complete {
@@ -232,6 +337,19 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 		return gone, before, nil // look again next time
 	}
 	return gone, now, nil
+}
+
+// from is the number that a folder is fetched from. Inbox and sent mail are
+// fetched in advance. Other folders are only kept up with what arrives after
+// they were last looked at: what is older is fetched when it is asked for.
+func (y *syncer) from(f provider.FolderID, now folderPosition) uint32 {
+	if sent, _ := withRole(y.folders, provider.Sent); f == y.index.inbox || f == sent {
+		return 0
+	}
+	if before := y.pos.Folders[f]; before.Validity == now.Validity {
+		return before.Next
+	}
+	return now.Next
 }
 
 // fetch stores new messages. complete is false if the server didn't send all of

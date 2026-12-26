@@ -21,11 +21,15 @@ func TestExampleHasTheDefaults(t *testing.T) {
 	if empty, _ := Parse(nil); !reflect.DeepEqual(empty, Default()) {
 		t.Errorf("an empty file gives %+v", empty)
 	}
-	if want := (Prefs{MaxAge: 90 * 24 * time.Hour}); !reflect.DeepEqual(p, want) {
+	// keys_test.go holds the keys against the panel's.
+	if want := (Prefs{MaxAge: 90 * 24 * time.Hour, MaxSize: 500_000_000, Keys: p.Keys}); !reflect.DeepEqual(p, want) || p.Terminal != nil || p.Command != nil {
 		t.Errorf("the defaults are %+v, the spec says %+v", p, want)
 	}
 	for _, s := range settings {
-		if _, key, _ := strings.Cut(s.name, "."); strings.Count(text, "\n"+key+" = ") != 1 {
+		dot := strings.LastIndex(s.name, ".")
+		_, section, _ := strings.Cut(text, "\n["+s.name[:dot]+"]\n")
+		section, _, _ = strings.Cut(section, "\n[")
+		if strings.Count("\n"+section, "\n"+s.name[dot+1:]+" = ") != 1 {
 			t.Errorf("%s isn't in the example once:\n%s", s.name, text)
 		}
 	}
@@ -38,7 +42,14 @@ func TestParse(t *testing.T) {
 		"storage.max_age = '3650d' # a comment\r\n":    func(p *Prefs) { p.MaxAge = 3650 * day },
 		"storage = { max_age = \"30d\" }":              func(p *Prefs) { p.MaxAge = 30 * day },
 		"\ufeffstorage.max_age = \"30d\"":              func(p *Prefs) { p.MaxAge = 30 * day },
+		"[storage]\nmax_size = \"2GB\"":                func(p *Prefs) { p.MaxSize = 2_000_000_000 },
+		"[storage]\nmax_size = \"50MB\"":               func(p *Prefs) { p.MaxSize = 50_000_000 },
 		"[storage]\n[quiet_hours]":                     func(p *Prefs) {},
+		"[full_client]\nterminal = [\"foot\", \"-e\"]": func(p *Prefs) { p.Terminal = []string{"foot", "-e"} },
+		"[full_client]\nterminal = []\ncommand = []":   func(p *Prefs) {},
+		"[full_client]\ncommand = [\"mail\", \"--id={message-id}\", \"{file}\", \"{account}\", \"{folder}\", \"{}\"]": func(p *Prefs) {
+			p.Command = []string{"mail", "--id={message-id}", "{file}", "{account}", "{folder}", "{}"}
+		},
 		"[quiet_hours]\nmonday = \"22:00-07:00\"":      func(p *Prefs) { p.QuietHours[time.Monday] = Span{22 * 60, 7 * 60} },
 		"[quiet_hours]\nsunday = \"00:00-24:00\"":      func(p *Prefs) { p.QuietHours[time.Sunday] = Span{0, 24 * 60} },
 		"[quiet_hours]\nfriday = \"12:30-13:45\"":      func(p *Prefs) { p.QuietHours[time.Friday] = Span{750, 825} },
@@ -78,6 +89,16 @@ func TestMistakes(t *testing.T) {
 		{"[quiet_hours]\nmonday = \"22-7\"", `line 2: "quiet_hours.monday" must be a start and an end, such as "22:00-07:00"`},
 		{"[quiet_hours]\nmonday = \"24:00-07:00\"", `line 2: "quiet_hours.monday" must be a start and an end, such as "22:00-07:00"`},
 		{"[quiet_hours]\nmonday = \"22:60-24:00\"", `line 2: "quiet_hours.monday" must be a start and an end, such as "22:00-07:00"`},
+		// Commands.
+		{"[full_client]\nterminal = \"foot\"", `line 2: "full_client.terminal" must be a list of texts, such as ["foot"]`},
+		{"[full_client]\n\ncommand = [\"mail\", 1]", `line 3: "full_client.command" must be a list of texts, such as ["foot"]`},
+		{"[full_client]\ncommand = [\"\"]", `line 2: "full_client.command" must start with a program`},
+		{"[full_client]\ncommand = [\"mail\", \"{subject}\"]", `line 2: "full_client.command" has {subject}, which pigeon can't fill in there`},
+		{"[full_client]\ncommand = [\"mail\", \"{messageId}\"]", `line 2: "full_client.command" has {messageId}, which pigeon can't fill in there`},
+		{"[full_client]\n\ncommand = [\"mail\", \"--id={Message-ID}\"]", `line 3: "full_client.command" has {Message-ID}, which pigeon can't fill in there`},
+		{"[full_client]\ncommand = [\"{file}\"]", `line 2: "full_client.command" has {file}, which pigeon can't fill in there`},
+		{"[full_client]\nterminal = [\"foot\", \"{account}\"]", `line 2: "full_client.terminal" has {account}, which pigeon can't fill in there`},
+		{"[full_client]\nwindow = \"x\"", `line 2: pigeon has no setting "full_client.window"`},
 		// Range.
 		{"[storage]\nmax_age = \"6d\"", `line 2: "storage.max_age" must be between 7d and 3650d`},
 		{"[storage]\nmax_age = \"3651d\"", `line 2: "storage.max_age" must be between 7d and 3650d`},

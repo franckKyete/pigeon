@@ -131,6 +131,13 @@ func (s *statusJSON) print(e *env) {
 			fmt.Fprintf(e.out, "  To go on: pigeon account set %s password\n", forShell(a))
 		}
 	}
+	if p := s.Daemon.Panel; p != nil {
+		qt := ""
+		if p.Qt != "" {
+			qt = ", Qt " + p.Qt
+		}
+		fmt.Fprintf(e.out, "Panel: Quickshell %s%s\n", text.Line(p.Quickshell), text.Line(qt))
+	}
 	if s.Daemon.Silence.Text != "" {
 		fmt.Fprintf(e.out, "Popups wait: %s\n", s.Daemon.Silence.Text)
 	}

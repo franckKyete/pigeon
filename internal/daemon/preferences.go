@@ -12,6 +12,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/prefs"
 	"github.com/franckKyete/pigeon/internal/protocol"
+	"github.com/franckKyete/pigeon/internal/signal"
 	"github.com/franckKyete/pigeon/internal/storage"
 )
 
@@ -21,6 +22,7 @@ type preferences struct {
 	mu      sync.Mutex
 	inUse   prefs.Prefs
 	changed chan struct{} // closed when inUse changes, and then replaced
+	used    signal.Signal // sent then, and when the mistakes change, for watches
 
 	file prefs.File
 	good bool   // a file without mistakes, or none, was found since the start
@@ -79,6 +81,9 @@ func (p *preferences) load(ctx context.Context, path string) {
 	} else if !slices.Equal(f.Mistakes, p.file.Mistakes) {
 		logs.Warn("the settings file has mistakes, so it isn't used", logs.Count("mistakes", len(f.Mistakes)), logs.Count("line", f.Mistakes[0].Line))
 	}
+	if !slices.Equal(f.Mistakes, p.file.Mistakes) {
+		p.used.Send() // the panel names the mistake
+	}
 	p.file = f
 	p.recall(ctx)
 	p.save(ctx)
@@ -132,6 +137,7 @@ func (p *preferences) use(text string, now prefs.Prefs) {
 	p.inUse = now
 	close(p.changed)
 	p.changed = make(chan struct{})
+	p.used.Send()
 }
 
 // save remembers the settings in use. If that fails, the next look at the file

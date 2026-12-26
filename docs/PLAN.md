@@ -2,7 +2,7 @@
 
 Pigeon is a small mail daemon for Linux desktops with a quick panel. This is the build-ready spec for its email version, milestones M0 to M5. The rules for each area are in [`spec/`](spec/), hard-to-reverse choices are in [`adr/`](adr/), and the words used are in the [glossary](../GLOSSARY.md).
 
-**Status:** planned in full. M1 is done. Its longer trial with real accounts ([#45](https://github.com/franckKyete/pigeon/issues/45)) is postponed until pigeon is usable. [What M1 found](notes/m1-for-m2.md) is written down for planning M2.
+**Status:** planned in full. M1 is done. M2 is built, with automatic tests, but the maintainer has not tried it yet: trying it on their computer and real accounts is [#77](https://github.com/franckKyete/pigeon/issues/77), and M2 is not done before that. The longer trial with real accounts ([#45](https://github.com/franckKyete/pigeon/issues/45)) starts after M2, alongside the next milestone, and no milestone waits for it. What M1 found is in [the notes for M2](notes/m1-for-m2.md), and what building M2 taught is in [the notes for M3](notes/m2-for-m3.md).
 
 ## Why
 
@@ -75,7 +75,7 @@ A tray click opens a focused panel, mail recovers after sleep, and an email can 
 
 Until the panel exists, a click on the tray icon only sets the number to zero, and popups have no "Open".
 
-### M2: the reading panel
+### M2: the reading panel. Built, not yet tried by the maintainer
 
 - **Panel:** window, list, folders, conversations, keys, crash recovery, screenshots
 - **Emails:** HTML as blocks, links, pictures, quoted text, opening and saving attachments
@@ -151,7 +151,7 @@ Nothing here blocks the start. Each point is checked in the milestone named, eit
 | `emersion/go-smtp`, `go-message`, `go-msgauth` | Sending, building and reading emails, signatures |
 | `ncruces/go-sqlite3` | Encrypted database, no C compiler |
 | `fyne.io/systray`, `godbus/dbus` | Tray, notifications, keyring, sleep signal, file dialog |
-| `golang.org/x/net`, `x/image`, `tdewolff/parse` | HTML, WebP, style rules |
+| `golang.org/x/net`, `x/image` | HTML, WebP, colour names |
 | `pelletier/go-toml/v2` | Preferences |
 | `emersion/go-webdav`, `kentonium3/rrule-go` | CalDAV, repeating events |
 

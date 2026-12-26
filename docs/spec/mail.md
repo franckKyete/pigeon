@@ -22,6 +22,9 @@
 - Go's timers stop during sleep, so they can't be relied on, including the library's 28-minute IDLE timer. Comparing the real clock with them detects a sleep, and works without D-Bus.
 - After a real sleep of 5.5 minutes, a new connection worked 7.7 seconds after waking.
 - The first sync of an account announces nothing.
+- **The extra connection for fetching** is opened only while the one for mail is signed in, is closed after 3 idle minutes and on wake, and takes one request after the other. All connections of an account share one gate for signing in: once a password is refused, none sends it again. The connections that sync go first: they end another one's sign-in, after at most 5 seconds if its password is already out.
+- **A lost connection** while fetching counts as offline, not against the message, until it happens 3 times over the same one. Answers are bounded before the library reads them (500 levels, 32 MB besides literals), because a deeply nested structure would overflow the stack and end the daemon.
+- **A text is two questions:** the message's structure, then the parts to read. Both also ask for a header line, because a server answers about a message that is just being deleted with empty texts and no error.
 
 ## Gmail's own features
 
@@ -63,6 +66,16 @@
 
 - The list uses what is already synced.
 - Opening a conversation shows that at once, then fetches missing older messages: Inbox, Sent and archive first, then other folders in the background.
+
+### Notes for the build
+
+- **A folder** is read over the extra connection, 50 messages at a time and newest first, as far as the list is scrolled. Once opened, the regular check keeps it up with what arrives afterwards. Only Inbox and Sent are fetched in advance.
+- **Older messages** are found by searching each folder for the `Message-ID`s of the conversation in `Message-ID`, `References` and `In-Reply-To`, on Gmail too, so no Gmail command is needed. Where the archive holds all mail, only it and Sent are searched. The inbox is complete and isn't searched. A Gmail thread member that no header ties to the others isn't found. What was searched for isn't searched for again for two minutes.
+- **Older than the age limit:** what was asked for stays until pigeon starts again, as texts do.
+- **Trash, Spam and Drafts** never join conversations: a new message there goes to the one it answers, so spam can't tie two together. What is only there doesn't count for a conversation's time, state or senders. A message that is moved out of them counts like any other.
+- **Read state:** a message in the inbox is read once its inbox copy is. Other copies are looked at less often.
+- IDs that aren't plain ASCII aren't searched for, because they would have to be sent as literals, which the read-only guard refuses. At most 100 are searched for: those of the conversation's own messages first, the latest first, then the closest ones they follow.
+- **If the second connection fails** while the account stays online, opened views try again, after 5 seconds at first and then up to once a minute.
 
 ### When messages regroup
 
@@ -128,7 +141,7 @@ Folders are recognised by the server's marks before their names, because names a
 
 | Data | Kept |
 |---|---|
-| Headers and text | 90 days per account, 500 MB in total, oldest text removed first. Both limits can be changed |
+| Headers and text | 90 days per account, 500 MB in total, oldest text removed first, but what was asked for only when nothing else is left. Both limits can be changed |
 | Headers of inbox messages | Always, whatever their age |
 | Attachments | Not kept. Fetched on click into private, memory-backed storage that is gone at logout. "Save" puts them in Downloads |
 | Pictures inside an email, up to 1 MB each | Fetched by themselves when the email is opened, into the same storage ([reading](reading.md)) |
@@ -137,7 +150,7 @@ Folders are recognised by the server's marks before their names, because names a
 
 - **In advance:** Inbox and Sent. Other folders are kept once opened, within the same limits.
 - **Older text:** downloaded when the conversation is opened.
-- **Removing an account** deletes its local data.
+- **Removing an account** deletes its local data, also what was opened of its attachments.
 
 ### Protection
 
@@ -149,6 +162,10 @@ Folders are recognised by the server's marks before their names, because names a
 
 ### Notes for the build
 
+- **Message numbers** are the date in seconds, shifted by 22 bits, plus a counter within the second.
+- **Texts in advance** are fetched by the core, newest first, one at a time. What had to go for the size limit isn't fetched again until the limit is raised or room is freed. A text that was asked for counts as asked for until the next start, and there, if there was one, pigeon finds out anew which texts fit.
+- **The size limit** counts the stored text and its blocks, not the headers.
+- **An upgrade that renumbers** downloads the mail again. It keeps what has arrived in the inbox, so nothing old counts as new, and marks stay.
 - Keep the cache and the local-only data in separate files, so the cache can be deleted safely.
 - `state.db` holds the local-only data and `cache.db` the cache. A file that the key doesn't open is renamed to `….unreadable-` with the date and time.
 - A key counts as lost only if every part of the keyring is open and has no such entry.
@@ -158,6 +175,18 @@ Folders are recognised by the server's marks before their names, because names a
 - Set `PRAGMA temp_store = memory`, as the library recommends.
 - **Measured** ([#32](https://github.com/franckKyete/pigeon/issues/32)): encryption is fast enough. With 500 MB of text, the inbox list and a word search stay under 100 ms, also with a cold file cache. For that, the list needs its order and state stored with each conversation, and the search needs message numbers that sort by date.
 - Never run `VACUUM` with `temp_store = memory`: the library's memory limit ends the program.
+- For the same reason, never remove many indexed messages or texts in one statement, or drop a large table: pigeon removes 100 at a time.
+
+## Attachments
+
+- **Only on a click,** over the extra connection, 512 kB at a time, so a large file is never held in memory and a text that is wanted meanwhile waits for one piece only. The connection that brings new mail isn't used.
+- **Cancel** stops it. Leaving the conversation or closing the panel also stops an open, so that no program pops up later. A save goes on, and only Cancel stops it.
+- **The name** that the sender gave is made into one plain name in one folder: no path, no leading dot, no marks that turn it around, and the ending always in sight.
+- **Only documents, pictures, sound, video, archives, calendar entries, contacts and emails are opened,** by their ending. Everything else can only be saved, as a desktop may run it. The content is looked at too, because some desktops go by it: a program, a script, a desktop entry or an installer isn't opened whatever its name says. A binary ending needs a mark of its own family at the start, such as a picture's for `.png`. In a text ending, anything that looks like a tag or a prolog counts as a web page, whose scripts would run in the browser, and so does HTML or SVG. Only an email, a calendar entry or a contact that starts as one may hold that.
+- **Opened files** go into `$XDG_RUNTIME_DIR/pigeon/files`, readable only, and are removed when pigeon stops or starts, and those of an account when it is removed. Opening an attachment again uses the same copy. Together they take at most 256 MB or a quarter of that folder, and the one opened longest ago goes first; a single larger file stays until the next. If that folder isn't kept in memory, pigeon says so and writes nothing.
+- **Saved files** go into the folder that `user-dirs.dirs` names for downloads, or else `~/Downloads`. A taken name gets a number. The file has no name until it is whole (`O_TMPFILE`), or a hidden temporary one where the file system can't do that.
+- **Opening closes the panel,** like opening a link.
+- **Listed:** at most 50 files of a message, and also pictures inside it that its text doesn't show.
 
 ## Search
 
@@ -175,7 +204,9 @@ Folders are recognised by the server's marks before their names, because names a
 | Plain words, `from:`, `to:`, `subject:`, `before:`, `after:`, `is:unread` | Everywhere, including offline |
 | Any other Gmail filter, such as `filename:pdf` | Gmail's server only |
 
-With a Gmail-only filter, the local copy and other accounts are skipped, not searched with the filter ignored. A note names what was left out.
+With a Gmail-only filter, the local copy and other accounts are skipped, not searched with the filter ignored. A note names what was left out. `OR` and what stands on both sides of it count as such a filter, because only Gmail is given them as typed.
+
+**Words with accents,** and any others beyond plain ASCII, are searched only on this computer (decided by the maintainer, [#65](https://github.com/franckKyete/pigeon/issues/65)). They would have to be sent as a literal, which the [read-only guard](testing.md) refuses, and it closes the connection with that. So pigeon sees this before it sends anything, keeps the connections, and says that the servers weren't searched, and why.
 
 ### Results
 
@@ -191,7 +222,15 @@ With a Gmail-only filter, the local copy and other accounts are skipped, not sea
 
 ### Notes for the build
 
-- Other servers search one folder at a time, so their results arrive gradually. Gmail's can come from All Mail in one search.
+- Other servers search one folder at a time, so their results arrive gradually: the inbox, sent mail and the archive first. Gmail's can come from All Mail in one search.
+- **Server results are stored like the messages of an opened folder,** headers only and 50 at a time from each folder, so that they open like any conversation. The folder is kept up from then on. Folders without a match aren't. Older matches are fetched as the list is scrolled.
+- **The standard search** looks for each word anywhere in a message, also in the middle of another one. `before:` and `after:` go by the date in the message. Drafts are left out.
+- **Gmail's search** runs on the second connection, before the thread IDs that are waiting. The headers are then fetched over the extra one.
+- **What is incomplete** is said with the account's name: offline, a refused sign-in, a filter it doesn't know, words with accents, or mail that couldn't be searched. "Retry", or Enter again, asks once more what failed. Other accounts don't wait for a slow one.
+- **On this computer** the search is an FTS5 index beside the messages, kept by triggers, so that text which the limits remove, or mail which is deleted, can't be found any more. Its words leave the encrypted file afterwards, when pigeon merges the index in small steps (`deletemerge` is off: with it, removing an account with 500 MB of mail took 6 minutes). A merge writes the whole index anew, about 1 GB for 500 MB of text, so the next one starts 6 hours after the last at the earliest. Removing an account empties the index at once and fills it again with the other accounts' mail.
+- **Mail stored before there was an index** gets into it after pigeon has started, newest first, a few hundred messages at a time, and goes on after a restart where it stopped. Searches say so until then.
+- **Words** match from their beginning once two letters are there, a single letter only as a whole word. A phrase between quotes matches as it is. `after:` includes the day, `before:` doesn't, and `to:` also looks at Cc and Bcc.
+- **The order** is that of the newest message that fits, which is also the time a result shows. The index is read newest first and only as far as the list reaches.
 - A new search must cancel the previous one, and late results from the old one must be dropped.
 - Search and mail sync must not block each other: IMAP works on one selected folder per connection, and the live connection is busy with the inbox.
 - Results come back as messages. Grouping them into conversations follows the rules above.

@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"slices"
 
 	"github.com/franckKyete/pigeon/internal/protocol"
 	"github.com/franckKyete/pigeon/internal/server"
@@ -24,11 +25,13 @@ func (d *Daemon) statusRequest() server.Request {
 		if open, err := d.data.get(); err == nil {
 			silent = describeSilence(open.silence.Now())
 		}
+		drawn, panelProblems := d.panelStatus()
 		return protocol.Status{
 			Version:  version.String(),
 			Format:   protocol.Format,
 			Started:  protocol.Millis(d.started),
-			Problems: append(append([]protocol.Problem{}, problems...), d.prefs.problems()...),
+			Problems: slices.Concat([]protocol.Problem{}, problems, d.prefs.problems(), panelProblems),
+			Panel:    drawn,
 			Accounts: states,
 			Silence:  silent,
 		}, nil

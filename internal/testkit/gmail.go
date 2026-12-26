@@ -44,9 +44,19 @@ import (
 //     (https://support.google.com/mail/answer/5900).
 //  8. Assumed: UID FETCH (X-GM-THRID) answers with a decimal number and the UID.
 //  9. Assumed: the greeting doesn't say what the server can do.
-//
-// Known to be different, because nothing needs it yet: All Mail doesn't contain
-// what is in the other folders.
+//  10. Assumed: All Mail contains every message of the other folders, except Spam
+//     and Trash, once, and it is read there if it is read in them.
+//  11. Assumed: a message in Trash or Spam isn't in All Mail.
+//  12. Assumed: a message that loses a label, such as the inbox's, stays in All
+//     Mail.
+//  13. Assumed: UID SEARCH X-GM-RAW takes a quoted string in Gmail's search
+//     syntax, searches the open folder, and answers like any search. It takes
+//     bare and quoted words, from:, to:, cc:, bcc:, subject:, after: and before:
+//     with yyyy/mm/dd, is:unread, is:starred, a minus to leave out, OR between
+//     two, and braces around any of several (https://support.google.com/mail/answer/7190).
+//  14. Assumed: a word also matches in the middle of another, and in the names of
+//     files, which filename: looks in. has:attachment finds attached files.
+//  15. Assumed: a search that it doesn't understand is refused with BAD.
 type Gmail struct {
 	// Dovecot holds the mail. Its mailboxes are the other devices.
 	Dovecot *Dovecot
@@ -54,6 +64,8 @@ type Gmail struct {
 	TLS, Plain string
 
 	t testing.TB
+
+	gathering sync.Mutex
 
 	mu       sync.Mutex
 	threads  map[string]uint64 // by Message-ID
@@ -65,6 +77,7 @@ type Gmail struct {
 	noSecond bool
 	second   map[net.Conn]bool
 	asked    int
+	searched int
 }
 
 // The folders of the pretend Gmail.
@@ -133,7 +146,8 @@ func (g *Gmail) Refused() int {
 	return g.refused
 }
 
-// NoSecond ends every connection that asks for thread IDs, while it is on.
+// NoSecond ends every connection that asks for thread IDs or searches, while it
+// is on.
 func (g *Gmail) NoSecond(on bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -171,6 +185,7 @@ func (g *Gmail) SameThread(id, other string) {
 }
 
 var (
+	openAll      = regexp.MustCompile(`(?i)^\S+ (EXAMINE|SELECT) "?\[Gmail\]/All Mail"?[ \r]`)
 	askThreads   = regexp.MustCompile(`^(\S+) UID FETCH (\S+) \(X-GM-THRID\)\r\n$`)
 	threadAnswer = regexp.MustCompile(`(?s)^\* (\d+) FETCH \(UID (\d+) BODY\[HEADER\.FIELDS \(MESSAGE-ID\)\] \{\d+\}\r\n(.*)\)\r\n$`)
 	answerPrefix = regexp.MustCompile(`(?i)^((re|fwd?): *)*`)
@@ -231,6 +246,9 @@ func (g *Gmail) serve(client net.Conn) {
 				}
 			}
 		}
+		if m := openAll.FindStringSubmatch(line); m != nil {
+			g.gather(user)
+		}
 		if m := askThreads.FindStringSubmatch(line); m != nil {
 			g.mu.Lock()
 			g.asked++
@@ -243,10 +261,33 @@ func (g *Gmail) serve(client net.Conn) {
 			g.sort(user)
 			line = fmt.Sprintf("%s UID FETCH %s (UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])\r\n", m[1], m[2])
 		}
+		if m := askSearch.FindStringSubmatch(line); m != nil {
+			g.mu.Lock()
+			g.searched++
+			end := g.noSecond
+			g.second[client] = true
+			g.mu.Unlock()
+			if end {
+				return
+			}
+			keys, ok := searchKeys(unquote(m[2]))
+			if !ok {
+				fmt.Fprintf(client, "%s BAD Could not parse command\r\n", m[1])
+				continue
+			}
+			line = fmt.Sprintf("%s UID SEARCH %s\r\n", m[1], keys)
+		}
 		if _, err := io.WriteString(server, line); err != nil {
 			return
 		}
 	}
+}
+
+// Searched is how often Gmail's own search was asked.
+func (g *Gmail) Searched() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.searched
 }
 
 // answers passes on what Dovecot says, in Gmail's words.

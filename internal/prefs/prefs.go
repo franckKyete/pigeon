@@ -11,8 +11,17 @@ import "time"
 type Prefs struct {
 	// MaxAge is how long stored mail is kept.
 	MaxAge time.Duration
+	// MaxSize is how many bytes of stored text are kept at most.
+	MaxSize int64
 	// QuietHours has one span for each time.Weekday.
 	QuietHours [7]Span
+	// Terminal is the command that starts a terminal, for the full client. Empty
+	// means xdg-terminal-exec.
+	Terminal []string
+	// Command is the user's own full client. Empty means aerc.
+	Command []string
+	// Keys are those of the panel.
+	Keys Keys
 }
 
 // Span is a time of the day, in minutes after midnight, that belongs to the day

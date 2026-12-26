@@ -4,17 +4,22 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/franckKyete/pigeon/internal/cache"
 	"github.com/franckKyete/pigeon/internal/clock"
 	"github.com/franckKyete/pigeon/internal/crashstep"
 	"github.com/franckKyete/pigeon/internal/logs"
+	"github.com/franckKyete/pigeon/internal/panel"
 	"github.com/franckKyete/pigeon/internal/popup"
+	"github.com/franckKyete/pigeon/internal/protocol"
 	"github.com/franckKyete/pigeon/internal/signal"
 )
 
@@ -36,13 +41,20 @@ type announcer struct {
 	shown []cache.Ref // what the popup on screen is about
 	said  string
 	since time.Time // the start of a silence that it sums up, or zero
+	// opens is the one email that the popup on screen is about, or nil for
+	// several, for "Open".
+	opens atomic.Pointer[cache.Ref]
 	// unnoted were shown, but that couldn't be stored yet.
 	unnoted map[cache.Ref]bool
 }
 
 // announce shows a popup for new mail, until ctx ends.
 func (d *Daemon) announce(ctx context.Context, o *opened) {
-	a := announcer{opened: o, popup: d.desktop.New(false), unnoted: map[cache.Ref]bool{}}
+	a := &announcer{opened: o, popup: d.desktop.New(false), unnoted: map[cache.Ref]bool{}}
+	a.popup.OnOpen(func() {
+		ref := a.opens.Load()
+		logs.Go(func() { d.openFromPopup(ctx, o, ref) })
+	})
 	changed, stop := signal.Listen(&o.marks.Changed, &o.accounts.Changed, &o.engine.Changed, &d.desktop.Changed, &o.silence.Changed)
 	defer stop()
 	for told := false; ; {
@@ -122,6 +134,11 @@ func (a *announcer) look(ctx context.Context) error {
 	}
 	title, text := emailText(letters, names, since)
 	if said := title + "\n" + text; said != a.said || fresh {
+		var one *cache.Ref
+		if len(letters) == 1 {
+			one = &letters[0].Ref
+		}
+		a.opens.Store(one)
 		if err := a.popup.Show(ctx, title, text, "email.arrived"); err != nil {
 			return err
 		}
@@ -143,6 +160,25 @@ func (a *announcer) look(ctx context.Context) error {
 		return nil
 	}
 	return a.silence.Over(ctx, quiet.Began)
+}
+
+// openFromPopup is "Open" on the popup about new mail: the conversation of its
+// email, or the list if it covers several or the conversation has left the inbox.
+func (d *Daemon) openFromPopup(ctx context.Context, o *opened, one *cache.Ref) {
+	var at *protocol.Place
+	if one != nil {
+		number, err := o.cache.InboxConversation(ctx, *one)
+		switch {
+		case err == nil:
+			at = &protocol.Place{Conversation: "c" + strconv.FormatInt(number, 10)}
+		case !errors.Is(err, cache.ErrNoMessage) && ctx.Err() == nil:
+			logs.Warn("finding a popup's conversation failed", logs.Err(err))
+		}
+	}
+	// Without a panel, this says so again, and the email stays new.
+	if d.panel.Open(ctx, at) == panel.Fine {
+		d.syncMarks(ctx)
+	}
 }
 
 // names returns what the accounts are called, or nothing if there is only one.

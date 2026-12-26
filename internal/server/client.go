@@ -4,6 +4,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,8 +40,8 @@ type client struct {
 	writing   sync.Mutex
 }
 
-func newClient(s *Server, conn net.Conn) *client {
-	return &client{server: s, conn: conn, access: Command}
+func newClient(s *Server, conn net.Conn, access Access) *client {
+	return &client{server: s, conn: conn, access: access}
 }
 
 func (c *client) run(ctx context.Context) {
@@ -66,6 +67,8 @@ func (c *client) run(ctx context.Context) {
 	watching, stopWatching := context.WithCancel(ctx)
 	defer stopWatching()
 	var watches atomic.Int32
+	// The running watches by their id, to end one that is replaced.
+	ends := map[int64]func(){}
 	for lines.Scan() {
 		request, err := parse(lines.Bytes())
 		if err != nil {
@@ -73,16 +76,30 @@ func (c *client) run(ctx context.Context) {
 			continue
 		}
 		if request.watch != "" {
+			// A watch with the id of a running one takes its place. The old one
+			// sends nothing after this.
+			if end := ends[request.id]; end != nil {
+				end()
+				delete(ends, request.id)
+			}
 			if watches.Load() >= maxWatches {
 				c.answer(request, nil, &protocol.Error{Kind: protocol.TooLarge, Text: "This program watches too many things at once"})
 				continue
 			}
 			running.Add(1)
 			watches.Add(1)
+			one, stop := context.WithCancel(watching)
+			done := make(chan struct{})
+			ends[request.id] = func() {
+				stop()
+				<-done
+			}
 			logs.Go(func() {
 				defer running.Done()
+				defer close(done)
 				defer watches.Add(-1)
-				c.runWatch(watching, request)
+				defer stop()
+				c.runWatch(one, request)
 			})
 			continue
 		}
@@ -168,7 +185,7 @@ func (c *client) answer(to envelope, ok any, err error) {
 	if ok == nil {
 		ok = struct{}{}
 	}
-	b, err := json.Marshal(ok)
+	b, err := encode(ok)
 	if err == nil && len(b) > protocol.MaxReply-100 {
 		err = &protocol.Error{Kind: protocol.TooLarge, Text: "The answer is too long for one line"}
 	}
@@ -179,9 +196,20 @@ func (c *client) answer(to envelope, ok any, err error) {
 	c.send(protocol.Reply{ID: to.id, OK: b})
 }
 
+// encode writes a value as JSON. Unlike json.Marshal it leaves "<", ">" and "&"
+// as they are: six bytes for each would let a text of nothing else burst the
+// longest line.
+func encode(v any) ([]byte, error) {
+	var b bytes.Buffer
+	w := json.NewEncoder(&b)
+	w.SetEscapeHTML(false)
+	err := w.Encode(v)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), err
+}
+
 // send writes one line. A client that doesn't read is disconnected.
 func (c *client) send(v any) bool {
-	b, err := json.Marshal(v)
+	b, err := encode(v)
 	if err != nil {
 		logs.Warn("an answer could not be written", logs.Err(err))
 		return false

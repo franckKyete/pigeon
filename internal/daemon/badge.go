@@ -10,6 +10,7 @@ import (
 
 	"github.com/franckKyete/pigeon/internal/clock"
 	"github.com/franckKyete/pigeon/internal/logs"
+	"github.com/franckKyete/pigeon/internal/panel"
 	"github.com/franckKyete/pigeon/internal/protocol"
 	"github.com/franckKyete/pigeon/internal/server"
 	"github.com/franckKyete/pigeon/internal/signal"
@@ -70,6 +71,12 @@ func (d *Daemon) badge(ctx context.Context) (protocol.Badge, error) {
 		b.States = append(b.States, stateSilent)
 		b.Tooltip += "\n" + s.Text
 	}
+	if t, _, _ := d.panel.Trouble(); t != panel.Fine && t != panel.NoSession {
+		b.Tooltip += "\nThe panel doesn't start: pigeon status"
+	}
+	if d.panel.StayedClosed() {
+		b.Tooltip += "\nThe panel crashed twice and stays closed"
+	}
 	if stopped > 0 {
 		b.States = append(b.States, stateNeedsYou)
 		who := "The account has stopped"
@@ -109,8 +116,7 @@ func (d *Daemon) badgeWatch() server.Watch {
 	})
 }
 
-// showTray runs the tray icon. Until there is a panel, a click only sets the
-// number to zero.
+// showTray runs the tray icon. A click opens or closes the panel.
 func (d *Daemon) showTray(ctx context.Context, quit func()) {
 	changed, stop := d.listenToBadge()
 	defer stop()
@@ -141,15 +147,7 @@ func (d *Daemon) showTray(ctx context.Context, quit func()) {
 			}
 			return last
 		},
-		Click: func() {
-			open, err := d.data.get()
-			if err == nil {
-				err = open.marks.Clear(ctx)
-			}
-			if err != nil && ctx.Err() == nil {
-				logs.Warn("setting the number to zero failed", logs.Err(err))
-			}
-		},
+		Click: func() { d.clickPanel(ctx) },
 		Menu: []tray.Item{
 			{Label: "Pause for 1 hour", Do: pauseUntil(func(now time.Time) time.Time { return now.Add(time.Hour) })},
 			{Label: "Pause until 08:00", Do: pauseUntil(func(now time.Time) time.Time { return silence.Next(now, 8, 0) })},

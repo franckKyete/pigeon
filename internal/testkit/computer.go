@@ -85,6 +85,22 @@ func NewComputer(t testing.TB) *Computer {
 	return c
 }
 
+// RuntimeInMemory moves the runtime folder to where it is only kept in memory,
+// as it is on a real computer. It applies to programs started from now on.
+func (c *Computer) RuntimeInMemory() {
+	c.t.Helper()
+	dir, err := os.MkdirTemp("/dev/shm", "pigeon-")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.t.Cleanup(func() {
+		NoMarkersIn(c.t, dir)
+		os.RemoveAll(dir)
+	})
+	c.Paths.Runtime = filepath.Join(dir, "pigeon")
+	c.Setenv("XDG_RUNTIME_DIR", dir)
+}
+
 // Setenv adds a variable for programs started from now on.
 func (c *Computer) Setenv(name, value string) { c.env = append(c.env, name+"="+value) }
 
@@ -187,6 +203,9 @@ func (c *Computer) Start() *Daemon {
 	return d
 }
 
+// PID is the process number of pigeond.
+func (d *Daemon) PID() int { return d.cmd.Process.Pid }
+
 // Log is everything pigeond has written so far.
 func (d *Daemon) Log() string { return d.log.String() }
 
@@ -248,3 +267,6 @@ func (s *syncBuffer) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+// Pause is the time between two looks at something that a test waits for.
+func Pause() { time.Sleep(20 * time.Millisecond) }

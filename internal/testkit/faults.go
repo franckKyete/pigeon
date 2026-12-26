@@ -30,6 +30,7 @@ type Faults struct {
 	do      func()
 	lose    bool
 	all     map[*link]bool
+	said    bytes.Buffer // what clients have sent
 	counter int
 	last    time.Time // when anything was said
 }
@@ -37,6 +38,7 @@ type Faults struct {
 // link is one connection through Faults. A dead one passes nothing on, but
 // nobody is told.
 type link struct {
+	number         int
 	client, server net.Conn
 	dead           bool
 	drip           time.Duration
@@ -71,6 +73,7 @@ func (f *Faults) serve(raw net.Conn, config *tls.Config) {
 	k := &link{client: raw}
 	f.mu.Lock()
 	f.counter++
+	k.number = f.counter
 	refuse, dead := f.refuse, f.silent
 	k.dead = dead
 	f.all[k] = true
@@ -105,6 +108,9 @@ func (f *Faults) pass(k *link, from, to net.Conn) {
 		n, err := from.Read(b)
 		f.mu.Lock()
 		f.last = time.Now()
+		if from == k.client {
+			f.said.Write(b[:n])
+		}
 		delay, dead := f.delay, k.dead
 		if f.drip != 0 {
 			k.drip = f.drip
@@ -205,6 +211,13 @@ func (f *Faults) Before(text string, do func()) {
 	f.before, f.do = text, do
 }
 
+// Said is everything that clients have sent so far.
+func (f *Faults) Said() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.said.String()
+}
+
 // newMail matches what a server says about new mail without being asked.
 var newMail = regexp.MustCompile(`^(\* \d+ (EXISTS|RECENT)\r\n)+$`)
 
@@ -233,6 +246,21 @@ func (f *Faults) Cut() {
 	f.mu.Unlock()
 	for _, k := range all {
 		f.end(k)
+	}
+}
+
+// CutOldest closes the connection that has been open the longest.
+func (f *Faults) CutOldest() {
+	f.mu.Lock()
+	var oldest *link
+	for k := range f.all {
+		if oldest == nil || k.number < oldest.number {
+			oldest = k
+		}
+	}
+	f.mu.Unlock()
+	if oldest != nil {
+		f.end(oldest)
 	}
 }
 
@@ -270,4 +298,11 @@ func (f *Faults) Connections() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.counter
+}
+
+// Open is how many connections are open now.
+func (f *Faults) Open() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.all)
 }

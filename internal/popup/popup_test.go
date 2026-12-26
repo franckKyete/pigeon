@@ -125,3 +125,30 @@ func TestUnknownServiceGetsNoHTML(t *testing.T) {
 	// It has answered by now, so its own way is known.
 	screen(t, p, 2, "<b>")
 }
+
+// A popup that stays also goes if pigeon stops before the service has given it
+// its number.
+func TestStopWhileShowing(t *testing.T) {
+	testkit.Full(t)
+	bus := testkit.StartBus(t)
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", bus)
+	d := &Desktop{}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	done := make(chan struct{})
+	go func() { defer close(done); d.Run(ctx) }()
+	p := testkit.StartPopups(t, bus)
+	shown(t, d.New(false), "first")
+	p.Dismiss()
+	p.Slow(300 * time.Millisecond)
+	one := d.New(true)
+	showing := make(chan error)
+	go func() { showing <- one.Show(ctx, "title", "stays", "email") }()
+	screen(t, p, 2, "stays")
+	stop()
+	<-done
+	if err := <-showing; err != nil {
+		t.Errorf("showing: %v", err)
+	}
+	screen(t, p, 2)
+}

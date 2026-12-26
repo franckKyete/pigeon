@@ -12,12 +12,14 @@ import (
 	"syscall"
 
 	"github.com/franckKyete/pigeon/internal/daemon"
+	"github.com/franckKyete/pigeon/internal/dumps"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/paths"
 	"github.com/franckKyete/pigeon/internal/version"
 )
 
 func main() {
+	dumps.Launch()
 	defer logs.Crash()
 	if len(os.Args) > 1 {
 		if len(os.Args) == 2 && os.Args[1] == "--version" {

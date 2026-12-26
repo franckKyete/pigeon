@@ -57,7 +57,8 @@
 
 - **"ok" means the daemon has stored it,** not that the mail server has done it. Whatever comes later arrives through what you watch.
 - **Errors** have a kind for programs and a text for people: `not_allowed`, `not_found`, `not_supported`, `changed`, `offline`, `locked`, `too_large`, `bad_request`, `unknown_request`, `sign_in`, `failed`. The server's own words are in a separate field.
-- **Questions are asked by the daemon,** so neither a panel mistake nor a tool can skip one. They cover suspicious links, a forgotten attachment, a different organizer, unsubscribing, certificates, removing an account and quitting. A key works once, only for exactly that request, and only while nothing about it has changed.
+- **The panel's `opened` and `closed`** carry the number from the watch `panel`, so that a late answer about an earlier opening is ignored.
+- **Questions are asked by the daemon,** so neither a panel mistake nor a tool can skip one. They cover suspicious links, pictures from the internet, a forgotten attachment, a different organizer, unsubscribing, certificates, removing an account and quitting. A key works once, only for exactly that request, and only while nothing about it has changed.
 - **After a lost connection** a client connects and watches again. It gets the whole state, so nothing has to be replayed.
 - **Repeating a request is safe.** A draft can be sent only once: a second `draft.send` returns the outbox entry of the first.
 
@@ -68,11 +69,16 @@
 | `badge` | One row with number, states and tooltip ([new mail](new-mail.md)). Also available while the stored data isn't open |
 | `state` | Connection and problem of each account, pause, settings errors, keys in use, a failed update, locked keyring, how many wait in the outbox, and what can be undone until when |
 | `folders`, `list` | Folders of each account. Rows of a folder, Snoozed or Drafts, filtered by account if wanted |
-| `conversation` | Its messages with text as blocks, files, pictures, invitation and conflicts. If it is joined with another one, the new ID |
-| `search` | Results as they arrive, which accounts are done, and what was not searched and why. A new search ends the old one |
+| `conversation` | Its messages, without their texts, and files (known once a text is stored, with how far one is that is being fetched), pictures, invitation and conflicts. If it is joined with another one, the new ID. Watching the conversation `""` in its place ends it. If the messages don't fit on one line, the oldest are left out and `more` is set |
+| `search` | Results on this computer, and with `servers` also those of the servers as they arrive, which accounts are done, and what was not searched and why. A higher `limit` or `retry` goes on with the same search, and `retry` asks again what failed. A new search ends the old one |
 | `draft` | Text, sender, recipients, files with progress, limits, notes such as "Sending from Club" |
 | `outbox` | Entries with state, words and buttons |
 | `accounts`, `calendars` | Settings, without secrets |
+| `panel` | For the panel only: whether it should be open, with a number that grows each time it is asked to open or close, and where to open if not at the inbox: at a popup's conversation, or where it was when it crashed, as the panel said with `place` |
+
+A watch with the `id` of a running one takes its place, which is how a client asks for more rows. The list takes `new`, which puts conversations with new mail first and marks them.
+
+**A folder** is listed with `folder` as `folders` names it, and its `account`. This is for the panel and tools, and the command only gets `inbox`. `skip` leaves out rows before the first one, to go further back than one limit reaches. The row `folder` of such a list has a `note` on what is still loading or missing. The watch `conversation` takes the `folder` it is opened from, so that Trash and Spam show their messages there, and its row `conversation` has `missing` while older messages are looked for or can't be had. Ending a watch ends what is being fetched for it.
 
 ## What can be asked
 
@@ -85,7 +91,7 @@
 | `account.` | `form`, `check`, `add`, `set`, `main`, `remove`, `sign_in`, `alias_yes`, `alias_no`, `alias_test` | Command |
 | `calendar.` | `form`, `check`, `add`, `set`, `main`, `remove`, `open_web` | Command |
 | `conversation.` | `archive`, `move`, `delete`, `snooze`, `unsnooze`, `mark_read`, `mark_unread`, `open_full_client` | All |
-| `message.` | `seen`, `more_text`, `show_pictures`, `open_file`, `save_file`, `unsubscribe` | All |
+| `message.` | `seen`, `text`, `show_pictures`, `open_file`, `save_file`, `cancel_file`, `unsubscribe` | All |
 | `link.` | `open`, `address` for copying | All |
 | `invitation.` | `answer`, `update`, `remove`, `retry` | All |
 | `draft.` | `new`, `save`, `sender`, `add_file`, `remove_file`, `add_pictures`, `close`, `discard`, `restore`, `send` | All |
@@ -96,8 +102,12 @@
 | `panel.` | `opened`, `closed`, `place`, `pick_file`, `cancel_pick`, `paste`, `saved` | Panel |
 
 - **`draft.new`** names the kind: new, reply, reply to all, forward, or forward as a file, with or without the quote. The daemon returns the finished draft, so quoting and choosing the sender exist in one place.
+- **`message.text`** gives one part of a message's text as blocks, and fetches it first if it isn't stored. It isn't part of the watch, because all rows of a watch have to fit on one line, and the texts of a few long emails wouldn't.
+- **`message.open_file`** and **`message.save_file`** name a file by its message and its number. They are answered once the file is opened or saved, with the name it was saved under. `message.cancel_file` stops one, and it then answers `cancelled`. Ending the watch of the conversation stops an open, so that nothing pops up later, and never a save.
+- **`link.open`** and **`link.address`** name a link by its message and its number, as in the blocks of `message.text`. Only web links open. `link.address` answers with the address, its `site` (who would be asked, or the domain written to) and whether it opens.
+- **`message.show_pictures`** loads the pictures that are parts of an email (`"from": "email"`, or one large one by its number) or those from the internet (`"from": "web"`, asked about every time). It answers with the paths of pigeon's own copies. The message's conversation has to be watched, because the copies are removed when it no longer is.
 - **`message.seen`** carries the IDs of messages on screen ([reading](reading.md)).
-- **`open_full_client`** answers with one of [full client](full-client.md)'s four results.
+- **`open_full_client`** takes the conversation, and the message if it isn't the newest. It answers with one of [full client](full-client.md)'s four results.
 
 ## No service names in the format
 
@@ -147,7 +157,7 @@ They never travel through the socket. The daemon puts them in its private folder
 - **Recognising the panel:** compare the process number from `SO_PEERCRED` with the child that pigeon started. Pigeon learns of the child's end itself, so the number can't be reused meanwhile. For that, Quickshell's own crash handling has to be off ([running](running.md)). The panel must connect from that same process: a starting script has to use `exec`.
 - **IDs are text.** JavaScript rounds large numbers, as the test below shows. Times are milliseconds since 1970, which fit. IDs mean nothing to clients and may change after the cache is cleared.
 - **Sorting:** rows carry an `order` text, so the panel sorts Inbox and Snoozed the same way.
-- **Line length:** at most 4 MB towards the daemon. The daemon stays below 1 MB: a message's text comes in parts of 200 kB ([reading](reading.md)).
+- **Line length:** at most 4 MB towards the daemon. The daemon stays below 1 MB: a message's text comes in parts of 200 kB ([reading](reading.md)). The daemon writes `<`, `>` and `&` as they are, because six bytes for each would burst that.
 - **One type per request, in one file,** with its name, its access and its handler. A test fails if a request has no access level.
 - **Text from strangers** is cleaned by the daemon, but remains plain text for every client. The documentation has to say so to people writing tools.
 - **Logs** name the kind of request only ([running](running.md)).

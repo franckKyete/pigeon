@@ -57,7 +57,11 @@ type Account interface {
 	// Wake says that connections have probably died, because the computer slept or
 	// changed networks. Sync then connects again at once, without testing them.
 	Wake()
+	// OpenFolder and Complete hand what they find to the sink of Sync, which has
+	// stored it before they return.
 	OpenFolder(ctx context.Context, f FolderID, page Cursor) (Page, error)
+	// What is asked for, such as Body, needs Sync to be running and never makes it
+	// wait. Without a connection it returns ErrOffline.
 	Complete(ctx context.Context, c ConversationKey) ([]Message, error)
 	Body(ctx context.Context, m MessageID) (Body, error)
 	Attachment(ctx context.Context, m MessageID, part string) (io.ReadCloser, error)
@@ -89,7 +93,11 @@ type Account interface {
 	// SaveDraft returns ErrTooLarge if the service refuses the size.
 	SaveDraft(ctx context.Context, d Outgoing, replaces MessageID) (MessageID, error)
 	DiscardDraft(ctx context.Context, m MessageID) error
-	Search(ctx context.Context, q Query, page Cursor) (Page, error) // ErrCannotRun: skip and say so
+	// Search finds messages outside Trash, Spam and drafts, a page at a time. Like
+	// OpenFolder it has them stored before it returns. An error other than
+	// ErrOffline or ErrSignIn can come with a page: some of the mail couldn't be
+	// searched, and Next goes on with the rest. ErrCannotRun: skip and say so.
+	Search(ctx context.Context, q Query, page Cursor) (Page, error)
 	// Original returns the complete message as the service stores it, for mail the
 	// raw email with attachments. It never marks the message as read.
 	Original(ctx context.Context, m MessageID) (io.ReadCloser, error)
@@ -218,11 +226,20 @@ var (
 	ErrCopyNotSaved = errors.New("sent, but no copy was saved")
 )
 
+// The features that say that Original and Search work.
+const (
+	FeatureOriginal Feature = "original"
+	FeatureSearch   Feature = "search"
+)
+
 // Settings that every account has. The others belong to its provider.
 const (
 	SettingName    = "name"    // what the user calls the account
 	SettingAddress = "address" // the account's own address
 	SettingSender  = "sender"  // the user's name in new messages
+	// SettingClientName is what the full client calls the account, if not by its
+	// name in pigeon.
+	SettingClientName = "client_name"
 )
 
 // AcceptedPrefix starts the names of settings that say what the user has
@@ -307,6 +324,17 @@ const (
 	Spam    Role = "spam"
 )
 
+// Suspicion says why a link asks before it is opened.
+type Suspicion int
+
+const (
+	NotSuspicious  Suspicion = iota
+	LooksElsewhere           // its text is the address of another site
+	HasUserName              // the address contains a user name
+	BareNumber               // the site is a number instead of a name
+	MixedAlphabets           // the site's name mixes alphabets
+)
+
 type LeaveWay int
 
 const (
@@ -331,11 +359,21 @@ type (
 		Role Role // empty for ordinary folders
 	}
 	Body struct {
-		Text        string   // plain text. A service that also wants a formatted copy makes it from this
-		Blocks      []Block  // the same text with its formatting; empty when it has none
-		Links       []string // addresses for Span.Link, untrusted: the panel never gets them as markup
+		Text        string  // plain text. A service that also wants a formatted copy makes it from this
+		Blocks      []Block // the same text with its formatting; empty when it has none
+		Links       []Link  // where Span.Link and Picture.Link lead
 		Attachments []Attachment
 		Calendar    []byte // the calendar part of an invitation or answer; empty for other messages
+		Unreadable  bool   // there is a text, but none of it can be shown
+		Converter   int    // version of what made the blocks; 0 if nothing did
+	}
+	// Link is where a link leads. Everything in it is untrusted: the panel never
+	// gets it as markup.
+	Link struct {
+		URL        string // the address as the sender wrote it, only http, https and mailto
+		Site       string // the site it leads to, in its technical form (xn--...)
+		Suspicious Suspicion
+		Named      string // with LooksElsewhere: the site that the link's text names
 	}
 	Outgoing struct {
 		// Global is chosen by the core when the user presses send, and stored before
@@ -382,6 +420,7 @@ type (
 		Spans   []Span
 		Rows    [][]Cell // Table only; the first row may be a header
 		Header  bool     // Table only
+		Folded  bool     // part of the quoted text at the end, which the panel folds
 		Picture *Picture // PictureBlock only
 	}
 	Span struct {
@@ -415,6 +454,9 @@ type (
 	Page struct {
 		Messages []Message
 		Next     Cursor
+		// Older says of a search that all places have been looked at, and Next only
+		// gives older matches.
+		Older bool
 	}
 )
 ```

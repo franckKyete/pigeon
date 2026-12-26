@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/provider"
@@ -24,8 +25,13 @@ var ErrGone = logs.Known(errors.New("account isn't cached"))
 type Cache struct {
 	// Changed is sent after every change.
 	Changed signal.Signal
+	// Texts is sent after texts were stored or removed, which changes what a
+	// search finds. It is apart from Changed, as texts come one by one.
+	Texts signal.Signal
 
 	db *sql.DB
+	// merged is when the search index was last merged. Only Upkeep uses it.
+	merged time.Time
 }
 
 // New uses an open database.
@@ -44,9 +50,40 @@ func (c *Cache) Begin(ctx context.Context, account int64) (provider.Position, er
 
 // Forget deletes everything about an account.
 func (c *Cache) Forget(ctx context.Context, account int64) error {
-	_, err := c.db.ExecContext(ctx, `DELETE FROM accounts WHERE id = ?`, account)
-	c.Changed.Send()
-	return err
+	defer c.Changed.Send()
+	// A few conversations at a time, and their messages with them: see
+	// removedAtOnce. If this is interrupted, it is done again at the next start.
+	for {
+		result, err := c.db.ExecContext(ctx, `DELETE FROM conversations WHERE id IN
+			(SELECT id FROM conversations WHERE account = ? LIMIT ?)`, account, removedAtOnce)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n < removedAtOnce {
+			break
+		}
+	}
+	// The account's row goes last, with the words of its mail: see startOver.
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `DELETE FROM accounts WHERE id = ?`, account)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	if err := startOver(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Accounts lists the accounts that something is stored for.
@@ -106,11 +143,17 @@ func (c *Cache) Stored(ctx context.Context, account int64) ([]provider.Stored, e
 	}, `SELECT m.number, m.id, m.global, c.key, m.details FROM messages m JOIN conversations c ON c.id = m.conversation WHERE m.account = ?`, account)
 }
 
-// Filter chooses conversations of the inbox.
+// Filter chooses conversations of the inbox, or of one folder.
 type Filter struct {
 	Account int64 // 0 means all
-	Unread  bool
-	Limit   int
+	// Folder is a folder of the account. Empty means the inbox of all of them.
+	Folder provider.FolderID
+	Unread bool
+	Skip   int // conversations before the first one that is listed
+	Limit  int
+	// New are messages that haven't been looked at. Their conversations come
+	// first and say so.
+	New []Ref
 }
 
 // Conversation is one line of the inbox list.
@@ -121,6 +164,7 @@ type Conversation struct {
 	Subject string   // of the newest message
 	Newest  int64    // milliseconds since 1970
 	Unread  bool
+	New     bool
 }
 
 // Sender is one person in a conversation.
@@ -129,14 +173,34 @@ type Sender struct {
 	Own  bool
 }
 
-// List returns the inbox, newest first. more says that the limit cut it short.
+// shownIn is true for the messages that a view counts: all but drafts and those
+// that are only in Trash, Spam or Drafts, and everything in the folder that is
+// viewed. It takes the message as m and the viewed folder as ?.
+func shownIn(folder string) string {
+	return `(m.draft = 0 AND (NOT EXISTS (SELECT 1 FROM places p WHERE p.message = m.number)
+			OR EXISTS (SELECT 1 FROM places p LEFT JOIN folders f ON f.account = m.account AND f.id = p.folder
+				WHERE p.message = m.number AND coalesce(f.role, '') NOT IN ('` + string(provider.Trash) + `', '` + string(provider.Spam) + `', '` + string(provider.Drafts) + `')))
+		OR EXISTS (SELECT 1 FROM places p WHERE p.message = m.number AND p.folder = ` + folder + `))`
+}
+
+// List returns the inbox or a folder, newest first. more says that the limit cut
+// it short.
 func (c *Cache) List(ctx context.Context, f Filter) (list []Conversation, more bool, err error) {
-	where, args := `inbox > 0`, []any{}
+	// The conversations to list, each with the time and the state to show.
+	source, args := `SELECT id, account, newest, unread FROM conversations WHERE inbox > 0`, []any{}
 	if f.Account != 0 {
-		where, args = where+` AND account = ?`, append(args, f.Account)
+		source, args = source+` AND account = ?`, append(args, f.Account)
 	}
+	if f.Folder != "" {
+		source = `SELECT c.id, c.account, max(c.newest, max(m.sent)) AS newest,
+				c.unread + sum(m.own = 0 AND m.read = 0) AS unread
+			FROM places p JOIN messages m ON m.number = p.message JOIN conversations c ON c.id = m.conversation
+			WHERE p.folder = ? AND m.account = ? GROUP BY c.id`
+		args = []any{f.Folder, f.Account}
+	}
+	where := `true`
 	if f.Unread {
-		where += ` AND unread > 0`
+		where = `unread > 0`
 	}
 	// In one transaction, so that the lines and their messages fit together.
 	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -144,9 +208,18 @@ func (c *Cache) List(ctx context.Context, f Filter) (list []Conversation, more b
 		return nil, false, err
 	}
 	defer tx.Rollback()
+	fresh := "0"
+	if len(f.New) > 0 {
+		refs, err := refs(f.New)
+		if err != nil {
+			return nil, false, err
+		}
+		fresh = `id IN (SELECT m.conversation FROM json_each(?) j JOIN messages m ON m.account = j.value ->> 0 AND m.id = j.value ->> 1)`
+		args = append([]any{refs}, args...)
+	}
 	list, err = collect(ctx, tx, func(rows *sql.Rows) (v Conversation, err error) {
-		return v, rows.Scan(&v.ID, &v.Account, &v.Newest, &v.Unread)
-	}, `SELECT id, account, newest, unread > 0 FROM conversations WHERE `+where+` ORDER BY newest DESC, id DESC LIMIT ?`, append(args, f.Limit+1)...)
+		return v, rows.Scan(&v.ID, &v.Account, &v.Newest, &v.Unread, &v.New)
+	}, `SELECT id, account, newest, unread > 0, `+fresh+` AS fresh FROM (`+source+`) WHERE `+where+` ORDER BY fresh DESC, newest DESC, id DESC LIMIT ? OFFSET ?`, append(args, f.Limit+1, f.Skip)...)
 	if err != nil {
 		return nil, false, err
 	}
@@ -154,21 +227,21 @@ func (c *Cache) List(ctx context.Context, f Filter) (list []Conversation, more b
 		list, more = list[:f.Limit], true
 	}
 	for i := range list {
-		if err := describe(ctx, tx, &list[i]); err != nil {
+		if err := describe(ctx, tx, &list[i], f.Folder); err != nil {
 			return nil, false, err
 		}
 	}
 	return list, more, nil
 }
 
-func describe(ctx context.Context, tx *sql.Tx, v *Conversation) error {
+func describe(ctx context.Context, tx *sql.Tx, v *Conversation, folder provider.FolderID) error {
 	type line struct {
 		Sender
 		address, subject string
 	}
 	lines, err := collect(ctx, tx, func(rows *sql.Rows) (l line, err error) {
 		return l, rows.Scan(&l.Name, &l.address, &l.Own, &l.subject)
-	}, `SELECT sender_name, sender_address, own, subject FROM messages WHERE conversation = ? AND draft = 0 ORDER BY sent, number`, v.ID)
+	}, `SELECT sender_name, sender_address, own, subject FROM messages m WHERE conversation = ? AND `+shownIn("?")+` ORDER BY sent, number`, v.ID, folder)
 	seen := map[string]bool{}
 	for _, l := range lines {
 		v.Subject = l.subject

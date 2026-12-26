@@ -11,6 +11,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,10 +36,17 @@ type Marks struct {
 	state *sql.DB
 	cache *cache.Cache
 	mu    sync.Mutex // one change at a time
+
+	// While the panel is open nothing is marked. It still shows as new what was
+	// marked when it opened, and what came since.
+	open  func() bool
+	shown map[cache.Ref]bool // nil while the panel is closed
 }
 
-// New uses open data.
-func New(store *storage.Storage, c *cache.Cache) *Marks { return &Marks{state: store.State, cache: c} }
+// New uses open data. open says whether the panel is on screen.
+func New(store *storage.Storage, c *cache.Cache, open func() bool) *Marks {
+	return &Marks{state: store.State, cache: c, open: open}
+}
 
 // Run follows the cache until ctx ends.
 func (m *Marks) Run(ctx context.Context) {
@@ -98,14 +107,42 @@ func (m *Marks) Tell(ctx context.Context, some []cache.Ref) error {
 	return tx.Commit()
 }
 
+// Sync brings the marks up to date, such as after the panel opened or closed.
+func (m *Marks) Sync(ctx context.Context) error { return m.change(ctx, false) }
+
+// Fresh returns what the panel shows as new: what is marked, and while it is
+// open also what it has seen since it opened.
+func (m *Marks) Fresh(ctx context.Context) ([]cache.Ref, error) {
+	marks, err := m.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all := slices.Collect(maps.Keys(m.shown))
+	for _, one := range marks {
+		if !m.shown[one.Ref] {
+			all = append(all, one.Ref)
+		}
+	}
+	return all, nil
+}
+
 // Clear removes all marks, because the user has looked.
 func (m *Marks) Clear(ctx context.Context) error { return m.change(ctx, true) }
 
 // change brings the marks up to date with the cache, and then removes them all if
-// clear is set.
+// clear is set or the panel is open.
 func (m *Marks) change(ctx context.Context, clear bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	open := m.open()
+	// Whether the panel opened or closed since the last time.
+	turned := open != (m.shown != nil)
+	clear = clear || open
+	if !open {
+		m.shown = nil
+	}
 	tx, err := m.state.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -129,6 +166,10 @@ func (m *Marks) change(ctx context.Context, clear bool) error {
 		return err
 	}
 	if news.Now == since && len(news.Over) == 0 && !(clear && len(marked) > 0) {
+		m.look(open, nil)
+		if turned {
+			m.Changed.Send()
+		}
 		return nil
 	}
 	for _, r := range news.Fresh {
@@ -155,8 +196,22 @@ func (m *Marks) change(ctx context.Context, clear bool) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	m.look(open, append(marked, news.Fresh...))
 	m.Changed.Send()
 	return nil
+}
+
+// look notes what the open panel has seen.
+func (m *Marks) look(open bool, more []cache.Ref) {
+	if !open {
+		return
+	}
+	if m.shown == nil {
+		m.shown = map[cache.Ref]bool{}
+	}
+	for _, r := range more {
+		m.shown[r] = true
+	}
 }
 
 type querier interface {
