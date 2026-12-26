@@ -22,6 +22,7 @@ const (
 	WholeText   Protection = "an empty answer isn't taken for an empty email"
 	RightEmail  Protection = "an email is only opened once aerc confirms that it is selected"
 	PlainValues Protection = "what could run code is never put into a command"
+	InboxLook   Protection = "an older look at the inbox takes nothing back"
 	PublicOnly  Protection = "pictures are never loaded from a private address"
 	AskFirst    Protection = "a suspicious link is only opened after a yes"
 )

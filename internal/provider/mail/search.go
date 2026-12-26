@@ -98,8 +98,13 @@ func (a *Account) Search(ctx context.Context, q provider.Query, cursor provider.
 	}
 	// A server's own search finds drafts too.
 	l.headers = slices.DeleteFunc(l.headers, func(m fetched) bool { return slices.Contains(m.flags, imap.FlagDraft) })
+	var refused error
 	if len(picked) > 0 {
 		err := a.errands.run(ctx, func(y *syncer) {
+			if y.numberedAnew(l) {
+				refused = &provider.Failure{Err: errFailed, Text: "The inbox is being numbered anew"}
+				return
+			}
 			// Unlike a folder that was opened, one with nothing in it isn't followed.
 			page.Messages = y.take(l, func(provider.Message) bool { return true })
 		})
@@ -111,7 +116,7 @@ func (a *Account) Search(ctx context.Context, q provider.Query, cursor provider.
 	if more {
 		queue = append(queue, toSearch{one.Folder, l.at.Validity, uint32(picked[len(picked)-1])})
 	}
-	return a.after(page, queue), nil
+	return a.after(page, queue), refused
 }
 
 // after says how a search goes on after a page.
