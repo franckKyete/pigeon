@@ -32,6 +32,8 @@ FocusScope {
     property bool skipped: false
     // A conversation is open. The list keeps its width.
     property bool reading: false
+    // The open conversation, or "".
+    property string openKey
     property alias conversation: conversation
     // The search is open, and its results are where the inbox was.
     property bool searching: false
@@ -127,11 +129,12 @@ FocusScope {
         searching = false;
     }
 
-    // The next or the previous conversation of the list.
+    // The conversation of the list after or before the open one. Where that one
+    // isn't listed, such as after a search, the marked one.
     function step(by) {
-        const before = listing.selected;
-        listing.select(listing.current + by);
-        if (listing.selected !== before)
+        const at = listing.indexOf(openKey);
+        listing.select(at < 0 ? listing.current : at + by);
+        if (listing.selected && listing.selected !== openKey)
             openRequested(listing.selected);
     }
 
@@ -377,16 +380,6 @@ FocusScope {
         title: card.problem || (!card.listed || card.rows.length || card.note ? "" : card.folder !== "inbox" ? "Nothing in this folder" : card.accounts.length ? "No mail in the inbox" : "")
     }
 
-    Hint {
-        anchors {
-            left: parent.left
-            right: parent.right
-            bottom: parent.bottom
-            margins: 10
-        }
-        text: card.hint
-    }
-
     FolderMenu {
         id: menu
 
@@ -428,6 +421,18 @@ FocusScope {
         view: card.reading ? "email" : "list"
         inUse: card.keys
         onClosed: card.helping = false
+    }
+
+    Hint {
+        anchors {
+            left: parent.left
+            right: parent.right
+            bottom: parent.bottom
+            margins: 10
+            // Above the address of a link, which has to stay readable.
+            bottomMargin: 10 + (card.reading ? conversation.addressRoom : 0)
+        }
+        text: card.hint
     }
 
     FullCard {

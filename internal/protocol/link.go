@@ -12,6 +12,9 @@ type LinkFields struct {
 // LinkAddress answers "link.address". The address was written by a stranger.
 type LinkAddress struct {
 	Address string `json:"address"`
+	// Site is who a web link would ask, or the domain that a mailto writes to,
+	// in its technical form. It is shown first, as a long address can hide it.
+	Site string `json:"site,omitempty"`
 	// Opens says that "link.open" opens it: it leads to a web page.
 	Opens bool `json:"opens,omitempty"`
 }

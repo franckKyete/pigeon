@@ -400,11 +400,12 @@ func mailWhileTextsSignIn(t *testing.T, l live) bool {
 // textConnectionLost cuts the connection for texts in the middle of its first
 // question. That is no fault of the message.
 func textConnectionLost(t *testing.T, l live) bool {
-	id := l.box.Put("INBOX", testkit.Mail{})
+	id, well := l.box.Put("INBOX", testkit.Mail{}), l.box.Put("INBOX", testkit.Mail{})
 	if !l.within(t, 40*time.Second) {
 		return false
 	}
 	m, _ := l.core.find(id)
+	other, _ := l.core.find(well)
 	l.faults.CutAt("BODY.PEEK")
 	if _, err := l.account.Body(t.Context(), m.ID); !errors.Is(err, provider.ErrOffline) {
 		t.Errorf("a lost connection gives %v", err)
@@ -422,6 +423,12 @@ func textConnectionLost(t *testing.T, l live) bool {
 		if l.faults.Cuts() == 2 && !errors.Is(err, provider.ErrOffline) || l.faults.Cuts() == 3 && errors.Is(err, provider.ErrOffline) {
 			t.Errorf("loss %d gives %v", l.faults.Cuts(), err)
 		}
+	}
+	// The others aren't at fault, also while that one is left alone: they come, or
+	// they are to be asked for again.
+	l.faults.Heal()
+	if _, err := l.account.Body(t.Context(), other.ID); err != nil && !errors.Is(err, provider.ErrOffline) {
+		t.Errorf("another message gives %v", err)
 	}
 	// Waking up forgets that there was trouble.
 	l.faults.CutAt("BODY.PEEK")

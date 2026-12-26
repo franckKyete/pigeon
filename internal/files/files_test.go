@@ -194,6 +194,40 @@ func openedAs(t *testing.T, s *Store, of string) (path string, written bool) {
 }
 
 // Opened files share a small folder with every program of the user.
+// The copies of an account that is removed go, also one that is being written.
+func TestDroppedFiles(t *testing.T) {
+	s := memoryStore(t)
+	put := func(of string, fill func(io.Writer) error) (string, error) {
+		return s.Put(of, "a.txt", 0, fill)
+	}
+	gone, err := put("1\x00m", bytesOf("Hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stays, err := put("11\x00m", bytesOf("Hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = put("1\x00n", func(w io.Writer) error {
+		s.Drop("1\x00")
+		_, err := io.WriteString(w, "Hello")
+		return err
+	})
+	if !errors.Is(err, ErrDropped) {
+		t.Error("written while its account was removed:", err)
+	}
+	if _, err := os.Stat(gone); err == nil {
+		t.Error("its copy is still there")
+	}
+	if _, err := os.Stat(stays); err != nil || len(all(s.folder)) != 1 {
+		t.Errorf("left %v: %v", all(s.folder), err)
+	}
+	// A later account may get the same number.
+	if _, err := put("1\x00m", bytesOf("Hello")); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestOpenedFilesDontPileUp(t *testing.T) {
 	s := memoryStore(t)
 	s.most = 10

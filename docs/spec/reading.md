@@ -57,7 +57,7 @@ Hue, lightness and "grey" (chroma below 0.04) are measured in [Oklab](https://bo
 
 ### Links
 
-- **The real address** shows when you point at a link or select it. `Tab` and `Shift+Tab` select the next and the previous link. `Ctrl+l` opens a link and `Ctrl+y` copies it, as in aerc.
+- **The real address** shows when you point at a link or select it. `Tab` and `Shift+Tab` select the next and the previous link. `Ctrl+l` opens a link and `Ctrl+y` copies it, as in aerc: the one pointed at or selected last, which is the one whose address shows. Folding its message drops it. An address of more than one line has its site above it, as a long one can hide who is asked.
 - **Suspicious** links have an amber row below the paragraph, such as "Goes to login-check.example, not harbourbooks.example". Opening one asks first and shows the full address.
 
 A link is suspicious if:

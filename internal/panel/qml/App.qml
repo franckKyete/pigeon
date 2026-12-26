@@ -251,6 +251,7 @@ FocusScope {
         onCardChanged: if (card) {
             app.fold();
             app.endSearch();
+            card.showKeys(false);
         }
     }
 
@@ -391,6 +392,7 @@ FocusScope {
         onPressed: request => state.press(request)
         listed: list.loaded
         reading: thread.wanted !== ""
+        openKey: thread.wanted ? thread.last || thread.wanted : ""
         conversation.rows: thread.messages
         conversation.head: thread.head
         conversation.cut: thread.head !== null && thread.more

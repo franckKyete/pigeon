@@ -7,6 +7,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/franckKyete/pigeon/internal/accounts"
 	"github.com/franckKyete/pigeon/internal/dumps"
 	"github.com/franckKyete/pigeon/internal/files"
 	"github.com/franckKyete/pigeon/internal/fullclient"
@@ -75,6 +76,7 @@ func Run(ctx context.Context, p paths.Paths) error {
 	defer d.pictures.Clear()
 	d.files = files.NewStore(p.Runtime)
 	defer d.files.Clear()
+	d.data.forgotten = func(id accounts.ID) { d.files.Drop(accountFiles(id)) }
 	d.data.panelOpen = d.panel.OnScreen
 	d.data.maxAge = func() time.Duration {
 		now, _ := d.prefs.get()

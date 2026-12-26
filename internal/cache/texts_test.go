@@ -228,23 +228,55 @@ func TestSizeOfTexts(t *testing.T) {
 	if got := wanted(t, c, 1, room); len(got) != 0 {
 		t.Errorf("fetched again: %v", got)
 	}
-	// An old one that is asked for goes at once, and nothing above it comes back.
+	// An old one that is asked for stays, another one goes for it, and nothing
+	// comes back.
 	put(t, c, "1", text, true, room)
+	if got := stored(t, c, "1", "4", "5", "6"); !slices.Equal(got, []string{"1", "5", "6"}) {
+		t.Errorf("stored: %v", got)
+	}
 	if got := wanted(t, c, 1, room); len(got) != 0 {
 		t.Errorf("fetched again: %v", got)
 	}
-	if got := wanted(t, c, 1, Limits{Size: 1_000_000}); !slices.Equal(got, []string{"3", "2", "1", "0"}) {
+	if got := wanted(t, c, 1, Limits{Size: 1_000_000}); !slices.Equal(got, []string{"4", "3", "2", "0"}) {
 		t.Errorf("with more room: %v", got)
 	}
 	// A lower limit removes at once.
 	if err := c.Prune(t.Context(), Limits{Size: 15_000}); err != nil {
 		t.Fatal(err)
 	}
-	if got := stored(t, c, "3", "4", "5", "6"); !slices.Equal(got, []string{"6"}) {
+	if got := stored(t, c, "1", "5", "6"); !slices.Equal(got, []string{"1"}) {
 		t.Errorf("stored: %v", got)
 	}
 	if n := len(list(t, c, Filter{})); n != 7 {
 		t.Error(n, "conversations")
+	}
+}
+
+// Texts that were asked for can take all the room. From the next start on they
+// are as old as they are, and the newer ones are fetched in their place.
+func TestRoomAfterAskedTexts(t *testing.T) {
+	c := open(t)
+	var messages []provider.Message
+	for i := range 6 {
+		messages = append(messages, message(fmt.Sprint(i), fmt.Sprint(i), i))
+	}
+	apply(t, c, provider.Batch{Folders: folders(), Messages: messages})
+	text := strings.Repeat("a", 10_000)
+	room := Limits{Size: 25_000}
+	put(t, c, "0", text, true, room)
+	put(t, c, "1", text, true, room)
+	put(t, c, "5", text, false, room) // no room for it
+	if got := stored(t, c, "0", "1", "5"); !slices.Equal(got, []string{"0", "1"}) {
+		t.Fatalf("stored: %v", got)
+	}
+	if err := c.Unask(t.Context()); err != nil { // the next start
+		t.Fatal(err)
+	}
+	for now := wanted(t, c, 1, room); len(now) > 0; now = wanted(t, c, 1, room) {
+		put(t, c, now[0], text, false, room)
+	}
+	if got := stored(t, c, "0", "1", "2", "3", "4", "5"); !slices.Equal(got, []string{"4", "5"}) {
+		t.Errorf("stored: %v", got)
 	}
 }
 

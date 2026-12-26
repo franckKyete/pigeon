@@ -85,6 +85,19 @@ Item {
             compare(results.selected, "c4");
         }
 
+        // Nor are the keys or the folders still there once the card is gone.
+        function test_a_card_closes_the_keys_and_the_folders() {
+            openWithMail();
+            for (const open of [() => keyClick(Qt.Key_Question, Qt.ShiftModifier), () => keyClick("c")]) {
+                open();
+                verify(app.card.help.visible || app.card.menu.visible);
+                daemon.set("state", [MadeUp.locked]);
+                daemon.set("state", []);
+                verify(!app.card.help.visible);
+                verify(!app.card.menu.visible);
+            }
+        }
+
         // A card over the whole panel hides the mail, the results too.
         function test_a_card_ends_the_search() {
             searchWalk();
@@ -93,6 +106,16 @@ Item {
             compare(found(), []);
             keyClick(Qt.Key_Escape);
             verify(!app.open);
+        }
+
+        // A long name of a folder stops before the icon.
+        function test_a_long_title_stays_clear_of_the_icon() {
+            openWithMail();
+            const name = "Minutes and plans of the harbour club ".repeat(3);
+            app.show("Projects", "1", name);
+            waitForRendering(harness);
+            const title = all(app.card).find(i => i.textFormat !== undefined && i.visible && String(i.text).startsWith(name));
+            verify(title.mapToItem(app.card, title.width, 0).x <= app.card.width - 44);
         }
 
         function test_says_that_mail_is_missing() {
@@ -201,6 +224,38 @@ Item {
             keyClick("K");
             compare(daemon.watching.conversation.conversation, "c3");
             compare(inbox.current, 0);
+        }
+
+        // The search ends and the conversation stays: stepping goes on from it,
+        // not from the row that was marked before.
+        function test_next_conversation_after_the_search_data() {
+            return [{
+                    "tag": "folders",
+                    "cross": false
+                }, {
+                    "tag": "cross",
+                    "cross": true
+                }];
+        }
+
+        function test_next_conversation_after_the_search(data) {
+            searchWalk();
+            keyClick(Qt.Key_Return);
+            keyClick(Qt.Key_Return);
+            if (data.cross) {
+                mouseClick(app.card, app.card.width - 24, 24);
+            } else {
+                keyClick("c");
+                keyClick(Qt.Key_Escape);
+            }
+            verify(!app.card.searching);
+            compare(daemon.watching.conversation.conversation, "c3");
+            keyClick("J");
+            compare(daemon.watching.conversation.conversation, "c4");
+            compare(inbox.selected, "c4");
+            keyClick("K");
+            keyClick("K");
+            compare(daemon.watching.conversation.conversation, "c2");
         }
 
         function test_click_opens_a_result() {

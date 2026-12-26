@@ -42,6 +42,8 @@ type data struct {
 	maxAge     func() time.Duration
 	maxSize    func() int64
 	quietHours func() [7]prefs.Span
+	// forgotten is told that an account and its mail are gone.
+	forgotten func(accounts.ID)
 }
 
 // opened is what works once the storage is open.
@@ -101,7 +103,13 @@ func (d *data) tryOpen(ctx context.Context, p paths.Paths, k ring) (*opened, err
 		return nil, err
 	}
 	c := cache.New(store.Cache)
-	m, err := accounts.New(ctx, store, k, providers, func(ctx context.Context, id accounts.ID) error { return c.Forget(ctx, int64(id)) })
+	m, err := accounts.New(ctx, store, k, providers, func(ctx context.Context, id accounts.ID) error {
+		if err := c.Forget(ctx, int64(id)); err != nil {
+			return err
+		}
+		d.forgotten(id)
+		return nil
+	})
 	if err != nil {
 		store.Close()
 		return nil, err

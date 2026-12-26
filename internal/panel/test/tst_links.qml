@@ -89,6 +89,99 @@ Item {
             verify(!app.open);
         }
 
+        function item(label) {
+            return all(harness.app).find(i => i.textFormat !== undefined && i.visible && i.text === label);
+        }
+
+        function downTo(one) {
+            return one.mapToItem(harness, 0, 0).y;
+        }
+
+        // The mouse rests on one link while another is selected with the keys.
+        function test_the_keys_act_on_the_latest_link() {
+            show([linked("one", 1), MadeUp.paragraph("between"), linked("two", 2)]);
+            mouseMove(drawnText("<a href=\"1\">"), 5, 8);
+            tryVerify(() => item("https://link1.example/"));
+            keyClick(Qt.Key_Tab);
+            keyClick(Qt.Key_Tab);
+            tryVerify(() => item("https://link2.example/"));
+            keyClick(Qt.Key_L, Qt.ControlModifier);
+            compare(asked("link.open").map(r => r.link), [2]);
+        }
+
+        function test_pointing_after_selecting_acts_on_the_pointed_link() {
+            show([linked("one", 1), MadeUp.paragraph("between"), linked("two", 2)]);
+            keyClick(Qt.Key_Tab);
+            mouseMove(drawnText("<a href=\"2\">"), 5, 8);
+            tryVerify(() => item("https://link2.example/"));
+            keyClick(Qt.Key_L, Qt.ControlModifier);
+            compare(asked("link.open").map(r => r.link), [2]);
+        }
+
+        // Selecting scrolls, so that another link comes to lie under the mouse,
+        // which hasn't moved.
+        function test_scrolling_under_a_resting_mouse_keeps_the_selection() {
+            show(Array.from({
+                    "length": 80
+                }, (_, i) => linked("link number " + (i + 1), i + 1)));
+            conversation.flick.contentY = 0;
+            waitForRendering(harness);
+            mouseMove(conversation, 30, 200);
+            tryVerify(() => conversation.hovered !== null);
+            for (let i = 0; i < 60; i++)
+                keyClick(Qt.Key_Tab);
+            verify(conversation.flick.contentY > 0);
+            wait(100);
+            keyClick(Qt.Key_L, Qt.ControlModifier);
+            compare(asked("link.open").map(r => r.link), [60]);
+        }
+
+        // What pigeon says doesn't hide the address, and no list hides it.
+        function test_what_pigeon_says_stays_clear_of_the_address() {
+            show([linked("one", 1)]);
+            keyClick(Qt.Key_Tab);
+            keyClick(Qt.Key_Y, Qt.ControlModifier);
+            tryVerify(() => item("Address copied"));
+            waitForRendering(harness);
+            const said = item("Address copied").parent;
+            const address = item("https://link1.example/");
+            verify(downTo(said) + said.height <= downTo(address), "it covers the address");
+            keyClick(Qt.Key_Question, Qt.ShiftModifier);
+            const order = Array.from(app.card.children);
+            verify(order.indexOf(said) > order.indexOf(app.card.help), "it is under the keys");
+            verify(order.indexOf(said) > order.indexOf(app.card.menu), "it is under the folders");
+        }
+
+        function test_folding_a_message_drops_its_link() {
+            show([linked("one", 1)]);
+            keyClick(Qt.Key_Tab);
+            tryVerify(() => item("https://link1.example/"));
+            mouseClick(conversation.item("m1"), 100, 20);
+            compare(unfolded(), []);
+            verify(!item("https://link1.example/"));
+            keyClick(Qt.Key_L, Qt.ControlModifier);
+            compare(asked("link.open"), []);
+            compare(app.card.hint, "Select a link with Tab first");
+        }
+
+        // Who is asked is said first, so that a long address can't hide it.
+        function test_a_long_address_says_its_site_first() {
+            const address = "https://harbourbooks.example" + "-a".repeat(600) + "@evil.example/";
+            daemon.links = {
+                "1": {
+                    "address": address,
+                    "site": "evil.example"
+                }
+            };
+            show([linked("one", 1)]);
+            keyClick(Qt.Key_Tab);
+            tryVerify(() => item("evil.example"));
+            waitForRendering(harness);
+            const whole = item(address);
+            verify(downTo(item("evil.example")) < downTo(whole));
+            verify(downTo(whole) + whole.height <= harness.height);
+        }
+
         function test_a_suspicious_link_is_asked_about() {
             daemon.links = {
                 "1": {

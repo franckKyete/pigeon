@@ -4,7 +4,7 @@ A small message daemon for Linux desktops. It sits in the tray, tells you when n
 
 Email comes first. Slack and other messaging apps are planned.
 
-**Status: being built.** The first milestone can be tried: new mail from Gmail and other IMAP servers in a tray icon, in popups and on the command line. It only reads and never changes your mailbox. The panel is being built: so far it lists the inbox and folders and shows conversations. "Open" on a popup opens its email there, and `?` shows its keys. Nothing is ready for daily use. See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, [docs/spec](docs/spec) for the rules of each area, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
+**Status: being built.** The first milestone can be tried: new mail from Gmail and other IMAP servers in a tray icon, in popups and on the command line. It only reads and never changes your mailbox. The panel is being built: so far it lists the inbox and folders, shows conversations, searches mail, opens and saves attachments, and hands an email to aerc (`x`). "Open" on a popup opens its email there, and `?` shows its keys. Nothing is ready for daily use. See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, [docs/spec](docs/spec) for the rules of each area, and [GLOSSARY.md](GLOSSARY.md) for the vocabulary.
 
 ## Trying it
 
@@ -54,7 +54,7 @@ Pigeon needs Go 1.27 and nothing else to build. `make build` puts `pigeond` and 
 | Command | Runs | Needs |
 |---|---|---|
 | `make test` | The quick tests | Nothing else. The panel's view tests run too if what they need is installed |
-| `make test-all` | Everything automatic | `dbus`, `dovecot` 2.4, `gcc` for the race detector, and for the panel Quickshell, `qmltestrunner`, Inter, `sway`, `wtype`, `grim` and `pgrep` |
+| `make test-all` | Everything automatic | `dbus`, `dovecot` 2.4, `gcc` for the race detector, and for the panel Quickshell, `qmltestrunner`, Inter, `sway`, `wtype`, `wl-clipboard`, `grim` and `pgrep` |
 
 `make test-all` starts its own servers and its own D-Bus, and never touches your desktop or your mail. Run it as an ordinary user.
 

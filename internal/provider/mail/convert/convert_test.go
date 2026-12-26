@@ -355,7 +355,7 @@ func TestSuspicious(t *testing.T) {
 		{"https://evil.example", "Read more.", provider.NotSuspicious},
 		{"https://evil.example", "version 2.5, e.g. this", provider.NotSuspicious},
 		{"https://evil.example", "README.md and report.pdf", provider.NotSuspicious},
-		{"https://evil.example", "write to bo@bank.com", provider.NotSuspicious},
+		{"https://evil.example", "write to bo@bank.example", provider.NotSuspicious},
 		{"https://3232235777/", "here", provider.BareNumber},
 		{"https://0x7f.0.0.1/", "here", provider.BareNumber},
 		{"https://[2001:db8::1]:80/", "here", provider.BareNumber},

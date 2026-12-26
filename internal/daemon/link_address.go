@@ -20,6 +20,6 @@ func (d *Daemon) linkAddressRequest() server.Request {
 		if err != nil {
 			return nil, err
 		}
-		return protocol.LinkAddress{Address: l.URL, Opens: opens(l)}, nil
+		return protocol.LinkAddress{Address: l.URL, Site: l.Site, Opens: opens(l)}, nil
 	})
 }

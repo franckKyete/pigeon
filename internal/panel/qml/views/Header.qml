@@ -42,7 +42,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         font.pixelSize: 16
         font.weight: Font.DemiBold
-        width: Math.min(implicitWidth, parent.width - 32)
+        // Up to the icon.
+        width: Math.min(implicitWidth, parent.width - x - 48)
 
         MouseArea {
             anchors.fill: parent

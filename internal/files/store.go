@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"golang.org/x/sys/unix"
@@ -21,6 +22,8 @@ var (
 	ErrNotMemory = errors.New("the runtime folder isn't kept in memory")
 	// ErrProgram means that a file would run as a program.
 	ErrProgram = errors.New("the file would run as a program")
+	// ErrDropped means that Drop was called for the file while it was written.
+	ErrDropped = errors.New("the file was removed while it was written")
 )
 
 // Store holds the files that the user opens, in a folder that is only kept in
@@ -33,6 +36,9 @@ type Store struct {
 	mu sync.Mutex
 	// copies are the files that are there, the one opened longest ago first.
 	copies []fileCopy
+	// dropped are the names given to Drop, for copies that were being written
+	// meanwhile.
+	dropped []string
 	// most is how much they may take together. Tests set it.
 	most int64
 }
@@ -60,6 +66,21 @@ func (s *Store) Clear() {
 	defer s.mu.Unlock()
 	s.copies = nil
 	os.RemoveAll(s.folder)
+}
+
+// Drop removes the copies of the attachments whose names start with of, also of
+// those that are being written.
+func (s *Store) Drop(of string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropped = append(s.dropped, of)
+	s.copies = slices.DeleteFunc(s.copies, func(c fileCopy) bool {
+		if !strings.HasPrefix(c.of, of) {
+			return false
+		}
+		os.RemoveAll(filepath.Dir(c.path))
+		return true
+	})
 }
 
 // limit is how much the opened files may take together.
@@ -129,6 +150,7 @@ func (s *Store) Put(of, name string, size int64, fill func(io.Writer) error) (pa
 		return "", ErrNotMemory
 	}
 	s.mu.Lock()
+	before := len(s.dropped)
 	s.room(size, 0)
 	s.mu.Unlock()
 	dir, err := os.MkdirTemp(s.folder, "*")
@@ -162,6 +184,10 @@ func (s *Store) Put(of, name string, size int64, fill func(io.Writer) error) (pa
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if slices.ContainsFunc(s.dropped[before:], func(gone string) bool { return strings.HasPrefix(of, gone) }) {
+		os.RemoveAll(dir)
+		return "", ErrDropped
+	}
 	s.copies = append(s.copies, fileCopy{of, path, info.Size()})
 	// The one that is about to be opened stays, however large it is.
 	s.room(0, 1)
