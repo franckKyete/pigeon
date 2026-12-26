@@ -22,7 +22,44 @@ FocusScope {
     // How wide the card wants to be: it unfolds for a conversation.
     readonly property int wantedWidth: card.reading ? 976 : 388
 
+    // What is listed: the inbox, or a folder of an account.
+    property var place: ({
+            "folder": "inbox",
+            "account": "",
+            "name": "Inbox"
+        })
+    // The account whose inbox is shown alone, or "" for all.
+    property string filter
+
     signal opening
+
+    function show(folder, account, name) {
+        fold();
+        place = {
+            "folder": folder,
+            "account": account,
+            "name": name
+        };
+        thread.folder = folder === "inbox" ? "" : folder;
+        card.inbox.reset();
+        list.show(folder, folder === "inbox" ? filter : account);
+    }
+
+    // Shows one account, or all of them again.
+    function showAccount(account) {
+        filter = account;
+        if (place.folder !== "inbox" && account && place.account !== account)
+            show("inbox", "", "Inbox");
+        else
+            show(place.folder, place.account, place.name);
+    }
+
+    // The filter is forgotten when the panel closes, so no mail stays hidden.
+    function forget() {
+        filter = "";
+        show("inbox", "", "Inbox");
+        card.reset();
+    }
 
     // The panel is visible now.
     function onScreen() {
@@ -38,7 +75,7 @@ FocusScope {
             return;
         open = false;
         panel.closed(serial);
-        fold();
+        forget();
         list.reset();
     }
 
@@ -70,15 +107,14 @@ FocusScope {
         serial = number;
         if (wanted) {
             card.now = clock();
-            fold();
-            card.reset();
+            forget();
             open = true;
             unreported = true;
             opening();
         } else {
             open = false;
             unreported = false;
-            fold();
+            forget();
             list.reset();
         }
     }
@@ -102,6 +138,12 @@ FocusScope {
 
     AccountsWatch {
         id: accounts
+
+        session: session
+    }
+
+    FoldersWatch {
+        id: folders
 
         session: session
     }
@@ -135,6 +177,16 @@ FocusScope {
         focus: true
         now: app.clock()
         rows: list.sorted
+        folders: folders.sorted
+        filter: app.filter
+        folder: app.place.folder
+        folderAccount: app.place.account
+        folderName: app.place.name
+        note: list.note
+        skipped: list.view.skip > 0
+        onFolderRequested: (folder, account, name) => app.show(folder, account, name)
+        onAccountRequested: account => app.showAccount(account)
+        onEarlierWanted: list.loadEarlier()
         accounts: accounts.rows
         problem: list.problem
         listed: list.loaded

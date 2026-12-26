@@ -38,6 +38,8 @@ type Account interface {
 	// Wake says that connections have probably died, because the computer slept or
 	// changed networks. Sync then connects again at once, without testing them.
 	Wake()
+	// OpenFolder and Complete hand what they find to the sink of Sync, which has
+	// stored it before they return.
 	OpenFolder(ctx context.Context, f FolderID, page Cursor) (Page, error)
 	// What is asked for, such as Body, needs Sync to be running and never makes it
 	// wait. Without a connection it returns ErrOffline.

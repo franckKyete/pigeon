@@ -47,6 +47,10 @@ type Account struct {
 	gate     *gate
 	extra    *extra
 	places   places
+	errands  *errands
+	// asked are the copies that the user asked for. They stay until pigeon
+	// starts again, however old they are. Only the connection that syncs uses it.
+	asked map[spot]bool
 }
 
 // Open prepares an account. It connects once Sync runs.
@@ -55,7 +59,7 @@ func Open(s provider.Settings, kind Kind) (*Account, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Account{settings: a, gate: newGate(), extra: newExtra()}, nil
+	return &Account{settings: a, gate: newGate(), extra: newExtra(), errands: newErrands(), asked: map[spot]bool{}}, nil
 }
 
 // Wake drops the connections and opens new ones at once.
@@ -256,7 +260,14 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 	a.extra.up()
 	defer a.extra.down()
 
-	y := &syncer{places: &a.places, session: c, sink: sink, index: newIndex(stored), pos: *pos, allIsArchive: a.settings.kind.AllIsArchive, empty: map[spot]bool{}}
+	y := &syncer{places: &a.places, errands: a.errands, asked: a.asked, session: c, sink: sink, pos: *pos, allIsArchive: a.settings.kind.AllIsArchive, empty: map[spot]bool{}}
+	// The folders come first: what is in Trash or Spam joins no conversations.
+	if err := y.lookForFolders(); err != nil {
+		return err
+	}
+	y.index = newIndex(stored, hidden(y.folders))
+	a.errands.start()
+	defer a.errands.stop()
 	full := clock.After(checkEvery)
 	again := true
 	for all := true; ; {
@@ -268,6 +279,9 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 			return err
 		}
 		sink.Status(provider.Online, nil)
+		if err := y.serve(ctx); err != nil {
+			return err
+		}
 		var answers <-chan struct{}
 		if s != nil {
 			answers = s.ask(y.index.unsorted())
@@ -305,6 +319,7 @@ func (a *Account) stay(ctx context.Context, pos *position, sink provider.Sink, s
 			case <-look:
 				again, y.quick = false, true
 			case <-answers:
+			case <-a.errands.ready:
 			case <-full:
 				logs.Step(ctx, "time for a full check")
 				all, full = true, clock.After(checkEvery)
@@ -347,13 +362,22 @@ func (y *syncer) check(ctx context.Context, all bool) error {
 	}
 	y.index.inbox = inbox
 	kept := []provider.FolderID{inbox}
-	if sent, ok := withRole(y.folders, provider.Sent); ok {
+	sent, hasSent := withRole(y.folders, provider.Sent)
+	if hasSent {
 		if y.pos.Synced {
 			kept = []provider.FolderID{sent, inbox}
 		} else {
 			kept = []provider.FolderID{inbox, sent} // what the user waits for comes first
 		}
 	}
+	// Those that were opened are kept up too.
+	var opened []provider.FolderID
+	for _, f := range y.folders {
+		if _, ok := y.pos.Folders[f.ID]; ok && f.ID != inbox && f.ID != sent {
+			opened = append(opened, f.ID)
+		}
+	}
+	kept = append(opened, kept...)
 	y.drop(kept)
 	return y.round(ctx, kept)
 }
@@ -387,14 +411,6 @@ func (a *Account) Supports() []provider.Feature { return nil }
 func (a *Account) Limits() provider.Limits { return provider.Limits{} }
 
 // The rest of the contract comes with reading in M2 and sending in M4.
-
-func (a *Account) OpenFolder(context.Context, provider.FolderID, provider.Cursor) (provider.Page, error) {
-	return provider.Page{}, provider.ErrNotSupported
-}
-
-func (a *Account) Complete(context.Context, provider.ConversationKey) ([]provider.Message, error) {
-	return nil, provider.ErrNotSupported
-}
 
 func (a *Account) Attachment(context.Context, provider.MessageID, string) (io.ReadCloser, error) {
 	return nil, provider.ErrNotSupported

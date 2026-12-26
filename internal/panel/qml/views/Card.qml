@@ -16,6 +16,20 @@ FocusScope {
     // The inbox has arrived.
     property bool listed: false
     property alias inbox: inbox
+    property alias menu: menu
+    // The folders are shown over the list.
+    property bool choosing: false
+    property var folders: []
+    // The account that is shown alone, or "".
+    property string filter
+    // The folder that is listed or "inbox", its account and its name.
+    property string folder: "inbox"
+    property string folderAccount
+    property string folderName
+    // What is missing from the folder.
+    property string note
+    // There are rows before the first one that is listed.
+    property bool skipped: false
     // A conversation is open. The list keeps its width.
     property bool reading: false
     property alias conversation: conversation
@@ -24,8 +38,18 @@ FocusScope {
     signal moreWanted
     signal openRequested(string key)
     signal backRequested
+    signal earlierWanted
+    signal folderRequested(string folder, string account, string name)
+    signal accountRequested(string account)
+
+    function choose(on) {
+        choosing = on;
+        if (on)
+            menu.reset();
+    }
 
     function reset() {
+        choosing = false;
         inbox.reset();
     }
 
@@ -41,11 +65,16 @@ FocusScope {
     implicitHeight: 624
 
     Keys.onPressed: event => {
-        const action = (reading ? ConversationKeys : ListKeys).action(event);
+        // The folders are a list, also beside an open conversation.
+        const action = (reading && !choosing ? ConversationKeys : ListKeys).action(event);
         if (!action)
             return;
         event.accepted = true;
-        if (action === "close")
+        if (choosing)
+            menu.act(action);
+        else if (action === "folders")
+            card.choose(true);
+        else if (action === "close")
             card.closeRequested();
         else if (action === "back")
             card.backRequested();
@@ -75,7 +104,39 @@ FocusScope {
 
         anchors.right: parent.right
         width: Math.min(388, parent.width)
-        title: "Inbox"
+        title: {
+            const name = card.folder === "inbox" ? "Inbox" : card.folderName;
+            const id = card.folder === "inbox" ? card.filter : card.folderAccount;
+            const account = card.accounts.length > 1 ? card.accounts.find(a => a.id === id)?.name : "";
+            return account ? name + " · " + account : name;
+        }
+        onClicked: card.choose(!card.choosing)
+    }
+
+    Item {
+        id: noteLine
+
+        anchors {
+            top: header.bottom
+            left: header.left
+            right: parent.right
+        }
+        height: visible ? 26 : 0
+        visible: card.note !== ""
+
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.list
+        }
+
+        Label {
+            x: 14
+            width: parent.width - 28
+            anchors.verticalCenter: parent.verticalCenter
+            text: card.note
+            color: Theme.secondary
+            font.pixelSize: 11
+        }
     }
 
     Conversation {
@@ -103,14 +164,17 @@ FocusScope {
         id: inbox
 
         anchors {
-            top: header.bottom
+            top: noteLine.bottom
             bottom: parent.bottom
             left: header.left
             right: parent.right
             bottomMargin: Theme.radius
         }
         rows: card.rows
-        accounts: card.accounts
+        // Where only one account is shown, the rows don't name it.
+        accounts: card.filter || card.folder !== "inbox" ? [] : card.accounts
+        skipped: card.skipped
+        onEarlierWanted: card.earlierWanted()
         now: card.now
         onMoreWanted: card.moreWanted()
         onOpened: key => card.openRequested(key)
@@ -119,8 +183,35 @@ FocusScope {
     Notice {
         anchors.fill: inbox
         visible: title !== ""
-        title: card.problem || (!card.listed || card.rows.length ? "" : card.accounts.length ? "No mail in the inbox" : "No account yet")
+        title: card.problem || (!card.listed || card.rows.length || card.note ? "" : card.folder !== "inbox" ? "Nothing in this folder" : card.accounts.length ? "No mail in the inbox" : "No account yet")
         text: !card.problem && !card.accounts.length ? "Add one in a terminal: pigeon account add" : ""
+    }
+
+    FolderMenu {
+        id: menu
+
+        visible: card.choosing
+        anchors {
+            top: header.bottom
+            bottom: parent.bottom
+            left: header.left
+            right: parent.right
+            bottomMargin: Theme.radius
+        }
+        folders: card.folders
+        accounts: card.accounts
+        filter: card.filter
+        folder: card.folder
+        account: card.folderAccount
+        onFolderChosen: (folder, account, name) => {
+            card.choosing = false;
+            card.folderRequested(folder, account, name);
+        }
+        onAccountChosen: account => {
+            card.choosing = false;
+            card.accountRequested(account);
+        }
+        onClosed: card.choosing = false
     }
 
     // The outline, over everything.

@@ -36,6 +36,7 @@ type Daemon struct {
 
 	desktop popup.Desktop
 	panel   *panel.Panel
+	folders folders
 
 	badgeChanged signal.Signal
 }
@@ -184,6 +185,7 @@ func (d *Daemon) requests() []server.Request {
 func (d *Daemon) watches() []server.Watch {
 	return []server.Watch{
 		d.accountsWatch(),
+		d.foldersWatch(),
 		d.listWatch(),
 		d.badgeWatch(),
 		d.panelWatch(),

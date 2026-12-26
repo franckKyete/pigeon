@@ -18,7 +18,10 @@ import (
 // index is what the core has stored for an account, arranged for comparing it
 // with the server. It also groups messages into conversations.
 type index struct {
-	inbox    provider.FolderID
+	inbox provider.FolderID
+	// hidden are Trash, Spam and Drafts. What is only there never joins
+	// conversations: a stranger's spam must not tie two of them together.
+	hidden   map[provider.FolderID]bool
 	messages map[provider.MessageID]*known
 	at       map[spot]*known
 	byID     map[string]*known // by Message-ID, one of them if several share it
@@ -76,8 +79,9 @@ func readRef(p provider.Place) (s spot, read bool, thread uint64, ok bool) {
 	return s, read, thread, err == nil
 }
 
-func newIndex(stored []provider.Stored) *index {
+func newIndex(stored []provider.Stored, hidden map[provider.FolderID]bool) *index {
 	x := &index{
+		hidden:      hidden,
 		messages:    make(map[provider.MessageID]*known, len(stored)),
 		at:          make(map[spot]*known, len(stored)),
 		byID:        make(map[string]*known, len(stored)),
@@ -95,8 +99,12 @@ func newIndex(stored []provider.Stored) *index {
 			}
 		}
 		x.messages[k.id] = k
-		x.named(k)
-		x.join(k, s.Conversation)
+		if len(s.Places) > 0 && !slices.ContainsFunc(s.Places, func(p provider.Place) bool { return !hidden[p.Folder] }) {
+			x.put(k, s.Conversation)
+		} else {
+			x.named(k)
+			x.join(k, s.Conversation)
+		}
 		if k.thread != 0 {
 			x.claim(s.Conversation, k.thread)
 		}
@@ -142,15 +150,23 @@ func (x *index) batch() provider.Batch {
 	return b
 }
 
-// state sums up all copies. A message counts as read once every copy is.
+// state sums up all copies. A message counts as read once every copy is, and one
+// in the inbox once that copy is: other folders are looked at less often.
 func (k *known) state(inbox provider.FolderID) (inInbox, read bool, places []provider.Place) {
 	read = true
+	readThere := true
 	for at, isRead := range k.spots {
-		inInbox = inInbox || at.folder == inbox
+		if at.folder == inbox {
+			inInbox = true
+			readThere = readThere && isRead
+		}
 		read = read && isRead
 		places = append(places, provider.Place{Folder: at.folder, Ref: at.ref(isRead, k.thread)})
 	}
 	slices.SortFunc(places, func(a, b provider.Place) int { return strings.Compare(string(a.Folder)+a.Ref, string(b.Folder)+b.Ref) })
+	if inInbox {
+		read = readThere
+	}
 	return inInbox, read, places
 }
 
@@ -162,8 +178,12 @@ func (x *index) found(at spot, m provider.Message, read bool) {
 		k = &known{id: m.ID, global: m.Global, references: ownFirst(m.Global, m.References), spots: map[spot]bool{}}
 		x.messages[m.ID] = k
 		x.fresh[m.ID] = m
-		x.join(k, x.conversationOf(k))
-		x.named(k)
+		if x.hidden[at.folder] {
+			x.put(k, x.beside(k))
+		} else {
+			x.join(k, x.conversationOf(k))
+			x.named(k)
+		}
 	}
 	k.spots[at] = read
 	x.at[at] = k
@@ -272,13 +292,31 @@ func (x *index) merge(from, to provider.ConversationKey) {
 	delete(x.groups, from)
 }
 
-// join puts a message into a conversation.
-func (x *index) join(k *known, key provider.ConversationKey) {
+// beside is the conversation that a message follows, without joining any.
+func (x *index) beside(k *known) provider.ConversationKey {
+	for _, id := range slices.Backward(k.references) {
+		if other := x.byID[id]; other != nil {
+			return other.conversation
+		}
+		if key, ok := x.byReference[id]; ok {
+			return key
+		}
+	}
+	return provider.ConversationKey(k.id)
+}
+
+// put puts a message into a conversation, without tying others to it.
+func (x *index) put(k *known, key provider.ConversationKey) {
 	k.conversation = key
 	if x.groups[key] == nil {
 		x.groups[key] = map[*known]bool{}
 	}
 	x.groups[key][k] = true
+}
+
+// join puts a message into a conversation.
+func (x *index) join(k *known, key provider.ConversationKey) {
+	x.put(k, key)
 	for _, id := range k.references {
 		x.byReference[id] = key
 	}

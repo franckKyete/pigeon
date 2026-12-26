@@ -56,6 +56,8 @@ type syncer struct {
 	session *session
 	sink    provider.Sink
 	places  *places
+	errands *errands
+	asked   map[spot]bool
 	index   *index
 	pos     position
 	folders []provider.Folder
@@ -67,6 +69,8 @@ type syncer struct {
 	// quick skips a folder whose numbers are the same, also if the server can't
 	// say whether something else has changed.
 	quick bool
+	// followed is set when another folder is looked at from now on.
+	followed bool
 	// more is set if a check found something, so that more may be on its way.
 	more bool
 }
@@ -79,6 +83,9 @@ func (y *syncer) lookForFolders() error {
 	}
 	if now := readFolders(list, y.allIsArchive); !slices.Equal(now, y.folders) {
 		y.folders, y.told = now, false
+		if y.index != nil {
+			y.index.hidden = hidden(now)
+		}
 	}
 	return nil
 }
@@ -151,7 +158,7 @@ func (y *syncer) store(ctx context.Context, last bool) error {
 		// complete, so that nobody believes old news after a sleep.
 		y.sink.Status(provider.Online, nil)
 	}
-	y.pos, y.told = next, true
+	y.pos, y.told, y.followed = next, true, false
 	y.index.settled()
 	return nil
 }
@@ -191,9 +198,10 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 	known := y.index.in(f, now.Validity)
 	present := make(map[imap.UID]bool, len(uids))
 	var missing []imap.UID
+	from := y.from(f, now)
 	for _, uid := range uids {
 		present[uid] = true
-		if !known[uid] {
+		if !known[uid] && uint32(uid) >= from {
 			missing = append(missing, uid)
 		}
 	}
@@ -210,6 +218,9 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 			return nil, now, err
 		}
 		complete = complete && all
+		if err := y.serve(ctx); err != nil { // nobody waits for a long check
+			return nil, now, err
+		}
 	}
 
 	if len(known) > 0 {
@@ -223,10 +234,29 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 			}
 		}
 	}
+	// What was asked for stays however old it is, as long as the server has it.
+	var all map[imap.UID]bool
 	for uid := range known {
-		if !present[uid] {
-			gone = append(gone, spot{f, now.Validity, uid})
+		at := spot{f, now.Validity, uid}
+		if present[uid] {
+			continue
 		}
+		if y.asked[at] {
+			if all == nil {
+				every, err := y.session.present(time.Time{})
+				if err != nil {
+					return nil, now, err
+				}
+				all = make(map[imap.UID]bool, len(every))
+				for _, uid := range every {
+					all[uid] = true
+				}
+			}
+			if all[uid] {
+				continue
+			}
+		}
+		gone = append(gone, at)
 	}
 	gone = append(gone, y.index.outdated(f, now.Validity)...)
 	if !complete {
@@ -234,6 +264,19 @@ func (y *syncer) folder(ctx context.Context, f provider.FolderID) (gone []spot, 
 		return gone, before, nil // look again next time
 	}
 	return gone, now, nil
+}
+
+// from is the number that a folder is fetched from. Inbox and sent mail are
+// fetched in advance. Other folders are only kept up with what arrives after
+// they were last looked at: what is older is fetched when it is asked for.
+func (y *syncer) from(f provider.FolderID, now folderPosition) uint32 {
+	if sent, _ := withRole(y.folders, provider.Sent); f == y.index.inbox || f == sent {
+		return 0
+	}
+	if before := y.pos.Folders[f]; before.Validity == now.Validity {
+		return before.Next
+	}
+	return now.Next
 }
 
 // fetch stores new messages. complete is false if the server didn't send all of
