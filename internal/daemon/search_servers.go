@@ -30,10 +30,12 @@ type serverSearch struct {
 	query string
 	// rows and retry are what the last view asked for. Only searches uses them.
 	rows, retry int
-	// mu is for the fields of the accounts, and never held while anyone waits
-	// for a server.
+	// mu is for the fields of the accounts and again, and never held while anyone
+	// waits for a server.
 	mu       sync.Mutex
 	accounts []*searchedAccount
+	// again is set when the user has asked to try once more.
+	again bool
 }
 
 type searchedAccount struct {
@@ -70,19 +72,26 @@ func (s *searches) of(f protocol.SearchFields, list []accounts.Account) *serverS
 			s.last.accounts = append(s.last.accounts, &searchedAccount{id: a.ID, name: a.Name()})
 		}
 	}
+	s.last.mu.Lock()
+	s.last.again = f.Retry > s.last.retry
+	s.last.mu.Unlock()
 	s.last.rows, s.last.retry = f.Limit, f.Retry
 	return s.last
 }
 
+// askPage gets a page of one account's search.
+type askPage func(context.Context, accounts.ID, provider.Query, provider.Cursor) (provider.Page, error)
+
 // start asks every account for as much as a view of rows rows needs, until ctx
 // ends.
-func (s *serverSearch) start(ctx context.Context, o *opened, q provider.Query, rows int) {
+func (s *serverSearch) start(ctx context.Context, ask askPage, q provider.Query, rows int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.accounts {
 		// What failed is tried once more. A search that some of the mail was
-		// missing from starts again.
-		if a.partial != nil {
+		// missing from starts again, but only if the user asks: what has arrived
+		// stays while there is only more to show.
+		if s.again && a.partial != nil {
 			a.found, a.next, a.started, a.older, a.done, a.partial = nil, "", false, false, false, nil
 		}
 		if errors.Is(a.failed, provider.ErrCannotRun) {
@@ -90,7 +99,7 @@ func (s *serverSearch) start(ctx context.Context, o *opened, q provider.Query, r
 		}
 		a.failed = nil
 		a.busy = !a.enough(rows)
-		logs.Go(func() { s.load(ctx, o, a, q, rows) })
+		logs.Go(func() { s.load(ctx, ask, a, q, rows) })
 	}
 }
 
@@ -99,7 +108,7 @@ func (s *serverSearch) start(ctx context.Context, o *opened, q provider.Query, r
 func (a *searchedAccount) enough(rows int) bool { return a.done || a.older && len(a.found) >= rows }
 
 // load fetches pages of one account.
-func (s *serverSearch) load(ctx context.Context, o *opened, a *searchedAccount, q provider.Query, rows int) {
+func (s *serverSearch) load(ctx context.Context, ask askPage, a *searchedAccount, q provider.Query, rows int) {
 	a.turn.Lock()
 	defer a.turn.Unlock()
 	defer s.Changed.Send()
@@ -112,7 +121,7 @@ func (s *serverSearch) load(ctx context.Context, o *opened, a *searchedAccount, 
 			return
 		}
 		s.Changed.Send()
-		page, err := o.engine.Search(ctx, a.id, q, next)
+		page, err := ask(ctx, a.id, q, next)
 		if ctx.Err() != nil {
 			return // nobody wants it any more
 		}

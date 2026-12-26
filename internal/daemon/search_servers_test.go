@@ -3,8 +3,10 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/franckKyete/pigeon/internal/accounts"
 	"github.com/franckKyete/pigeon/internal/protocol"
@@ -59,5 +61,60 @@ func TestSearchGoesOn(t *testing.T) {
 	}
 	if of("boat", 100, 1) == again {
 		t.Error("another search went on with this one")
+	}
+}
+
+// Showing more rows keeps what has arrived, also from an account that some of
+// the mail was missing from. Only Retry starts that one again.
+func TestMoreRowsKeepWhatArrived(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s searches
+		list := []accounts.Account{{ID: 1}}
+		fromTheStart := 0
+		ask := func(_ context.Context, _ accounts.ID, _ provider.Query, c provider.Cursor) (provider.Page, error) {
+			page := provider.Page{Messages: []provider.Message{{ID: "one"}}, Next: "older", Older: true}
+			if c == "" {
+				fromTheStart++
+				return page, &provider.Failure{Err: errors.New("x"), Text: "a folder can't be searched"}
+			}
+			return page, nil
+		}
+		view := func(limit, retry int) int {
+			one := s.of(protocol.SearchFields{Query: "walk", Limit: limit, Retry: retry}, list)
+			one.start(t.Context(), ask, provider.Query{}, limit)
+			synctest.Wait()
+			var head protocol.SearchRow
+			found, _ := one.report(&head, nil)
+			return len(found)
+		}
+		if n := view(3, 0); n != 3 {
+			t.Fatalf("%d found", n)
+		}
+		if n := view(6, 0); n != 6 || fromTheStart != 1 {
+			t.Errorf("%d found when more rows were asked for, started %d times", n, fromTheStart)
+		}
+		if n := view(6, 1); fromTheStart != 2 {
+			t.Errorf("%d found after Retry, started %d times", n, fromTheStart)
+		}
+	})
+}
+
+// What arrives after the client has left, or has searched for something else,
+// is dropped, and nothing further is asked.
+func TestLateResultsAreDropped(t *testing.T) {
+	s := &serverSearch{accounts: []*searchedAccount{{id: 1}}}
+	ctx, leave := context.WithCancel(t.Context())
+	asked := 0
+	ask := func(context.Context, accounts.ID, provider.Query, provider.Cursor) (provider.Page, error) {
+		if asked++; asked > 1 {
+			return provider.Page{}, nil
+		}
+		leave()
+		return provider.Page{Messages: []provider.Message{{ID: "late"}}, Next: "older"}, nil
+	}
+	s.load(ctx, ask, s.accounts[0], provider.Query{}, 50)
+	s.load(ctx, ask, s.accounts[0], provider.Query{}, 50)
+	if asked != 1 || len(s.accounts[0].found) != 0 {
+		t.Errorf("asked %d times, kept %d", asked, len(s.accounts[0].found))
 	}
 }

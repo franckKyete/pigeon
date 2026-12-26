@@ -138,8 +138,11 @@ func (y *syncer) take(l looked, wanted func(provider.Message) bool) []provider.M
 	if known && (y.checking || changedBetween(before, l.at)) {
 		y.outpaced(l.folder, l.at)
 	}
-	// Not one that was only searched: every check would look at all of them.
-	if !known && (wanted == nil || len(all) > 0) {
+	// Not one that was only searched: every check would look at all of them. Nor
+	// the inbox or sent mail: their positions say that everything up to there is
+	// stored, which only a check can say.
+	sent, _ := withRole(y.folders, provider.Sent)
+	if !known && l.folder != y.index.inbox && l.folder != sent && (wanted == nil || len(all) > 0) {
 		if l.folder != y.index.inbox {
 			l.at.Since = y.sink.Since().Format(time.DateOnly)
 		}

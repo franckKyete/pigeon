@@ -288,3 +288,30 @@ func TestRemovingMoreThanAtOnce(t *testing.T) {
 		t.Errorf("%d rows are left of the account", n)
 	}
 }
+
+// What only the servers have found stands among what was found here, by date.
+func TestSearchMergesWhatServersFound(t *testing.T) {
+	c := mail(t)
+	// Neither has the word on this computer.
+	apply(t, c, provider.Batch{Messages: []provider.Message{
+		message("oldest", "c", day/2), message("between", "d", day+day/2), message("newest", "e", 4*day),
+	}})
+	var servers []Ref
+	for _, id := range []provider.MessageID{"between", "oldest", "newest"} {
+		servers = append(servers, Ref{Account: acct, Message: id})
+	}
+	q, err := query.Parse("boots", time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"about newest", "Your order", "about between", "Re: Canal walk", "about oldest"}
+	for _, limit := range []int{10, 3} {
+		list, more, err := c.Search(t.Context(), q, servers, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := subjects(list), all[:min(limit, len(all))]; !slices.Equal(got, want) || more != (limit < len(all)) {
+			t.Errorf("with %d rows it finds %q, more %v", limit, got, more)
+		}
+	}
+}

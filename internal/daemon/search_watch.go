@@ -56,7 +56,7 @@ func (d *Daemon) searchWatch() server.Watch {
 		if servers != nil {
 			// What it finds is shown as it arrives. ctx ends when the client leaves,
 			// or searches for something else.
-			servers.start(ctx, open, q, f.Limit)
+			servers.start(ctx, open.engine.Search, q, f.Limit)
 		}
 		return server.Live{Changed: changed, Stop: stop, Read: func(ctx context.Context) (server.Rows, error) {
 			head := head
