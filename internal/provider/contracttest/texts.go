@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -206,11 +208,45 @@ func (s Service) texts(t *testing.T, user string, box *testkit.Mailbox) {
 		t.Error("an unknown message has a text")
 	}
 
+	// The complete message, for the full client. It stays unread as well.
+	if !slices.Contains(a.Supports(), provider.FeatureOriginal) {
+		t.Error("whole messages aren't declared as supported")
+	}
+	raw := original(t, a, a.id(t, everything))
+	for _, want := range []string{"Message-ID: <" + everything + ">\r\n", "Content-Disposition: attachment", "--a--"} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("%q is missing in the whole message:\n%s", want, raw)
+		}
+	}
+	// One that is larger than what a text part may be comes whole.
+	large := put(box, "INBOX", "large", "Content-Type: text/plain\n\n"+strings.Repeat(strings.Repeat("x", 70)+"\n", 240_000)+"the end\n")
+	if raw := original(t, a, a.id(t, large)); !strings.Contains(raw, "the end") {
+		t.Errorf("a large message ends early, after %d bytes", len(raw))
+	}
+	before["INBOX"][large] = false
+	if _, err := a.Original(t.Context(), gone); err == nil {
+		t.Error("a deleted message can be had")
+	}
+
 	for folder, want := range before {
 		if state := box.State(folder); !maps.Equal(state, want) {
 			t.Errorf("fetching changed %s: %v", folder, state)
 		}
 	}
+}
+
+func original(t *testing.T, a syncing, m provider.MessageID) string {
+	t.Helper()
+	r, err := a.Original(t.Context(), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	b, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 // RefusedOnce tests that a password that stopped working is sent once, not once

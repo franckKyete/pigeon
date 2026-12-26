@@ -31,6 +31,7 @@ function action(event) {
         "q": "close",
         "j": "next",
         "k": "previous",
+        "x": "fullClient",
         "g": "first",
         "G": "last",
         "n": "nextResult",

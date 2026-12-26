@@ -29,6 +29,7 @@ function action(event) {
         "J": "nextConversation",
         "K": "previousConversation",
         "n": "nextUnread",
-        "/": "search"
+        "/": "search",
+        "x": "fullClient"
     }[letter] ?? "";
 }

@@ -31,6 +31,11 @@ QtObject {
     // What a search finds, by the query: {rows, note}, or "hold" for an answer
     // that never comes.
     property var searches: ({})
+    // The answer to "conversation.open_full_client": {result, reason}, {error}
+    // or "hold".
+    property var handOff: ({
+            "result": "real"
+        })
 
     property Connections lines: Connections {
         target: daemon.app.session
@@ -71,6 +76,8 @@ QtObject {
             requests.push(message);
             if (message.do === "message.text")
                 return answerText(message);
+            if (message.do === "conversation.open_full_client")
+                return answerHandOff(message);
             say({
                 "id": message.id,
                 "ok": {}
@@ -190,6 +197,20 @@ QtObject {
                 "quoted": quoted,
                 "unreadable": text?.unreadable === true
             }
+        });
+    }
+
+    function answerHandOff(message) {
+        if (handOff === "hold") {
+            held.push(message);
+            return;
+        }
+        say(handOff.error ? {
+            "id": message.id,
+            "error": handOff.error
+        } : {
+            "id": message.id,
+            "ok": handOff
         });
     }
 

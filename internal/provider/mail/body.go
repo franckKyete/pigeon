@@ -127,7 +127,7 @@ func (s *session) message(uid imap.UID, options *imap.FetchOptions) (r reply, er
 	err = s.conn.await(longTime, func() error {
 		answers := s.client.Fetch(imap.UIDSetNum(uid), options)
 		for answer := answers.Next(); answer != nil; answer = answers.Next() {
-			one, got, err := readParts(answer)
+			one, got, err := readParts(answer, maxEncoded)
 			if err != nil {
 				return err
 			}
@@ -149,8 +149,9 @@ func (s *session) message(uid imap.UID, options *imap.FetchOptions) (r reply, er
 	return r, err
 }
 
-// readParts reads one answer. Like readAnswer, it stops at a lost connection.
-func readParts(answer *imapclient.FetchMessageData) (r reply, uid imap.UID, err error) {
+// readParts reads one answer, and keeps at most limit bytes of each part. Like
+// readAnswer, it stops at a lost connection.
+func readParts(answer *imapclient.FetchMessageData, limit int64) (r reply, uid imap.UID, err error) {
 	r.parts = map[string][]byte{}
 	for item := answer.Next(); item != nil; item = answer.Next() {
 		switch item := item.(type) {
@@ -161,7 +162,7 @@ func readParts(answer *imapclient.FetchMessageData) (r reply, uid imap.UID, err 
 		case imapclient.FetchItemDataBodySection:
 			text := []byte{}
 			if item.Literal != nil {
-				text, err = readLiteral(item.Literal)
+				text, err = readLiteral(item.Literal, limit)
 				if err != nil {
 					return r, uid, err
 				}

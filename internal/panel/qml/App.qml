@@ -19,6 +19,9 @@ FocusScope {
     property bool unreported: false
     // Tests fix the time.
     property var clock: () => new Date()
+    // An email is being handed to the full client.
+    property bool handing: false
+
     // How wide the card wants to be: it unfolds for a conversation.
     readonly property int wantedWidth: card.reading ? 976 : 388
 
@@ -38,9 +41,42 @@ FocusScope {
             return;
         open = false;
         panel.closed(serial);
+        unhand();
         fold();
         list.reset();
         card.endSearch();
+    }
+
+    // Hands the newest email of the open or the selected conversation to the full
+    // client. Once it is open there, the panel makes room for it.
+    function handOver() {
+        const key = thread.wanted ? thread.last || thread.wanted : card.listing.selection();
+        if (!key || handing || !session.ready)
+            return;
+        handing = true;
+        forget.stop();
+        card.hint = "Opening in " + panel.client + "…";
+        const asked = serial;
+        session.ask("conversation.open_full_client", {
+            "conversation": key
+        }, (ok, error) => {
+            handing = false;
+            // The panel was closed meanwhile.
+            if (asked !== serial || !open)
+                return;
+            if (!error && ok.result !== "not_opened") {
+                close();
+                return;
+            }
+            card.hint = "Couldn't open this email. " + (error ? error.text : ok.reason);
+            forget.restart();
+        });
+    }
+
+    function unhand() {
+        handing = false;
+        forget.stop();
+        card.hint = "";
     }
 
     // Shows a conversation left of the list, or another one there.
@@ -69,6 +105,7 @@ FocusScope {
             return;
         }
         serial = number;
+        unhand();
         if (wanted) {
             card.now = clock();
             fold();
@@ -131,6 +168,24 @@ FocusScope {
         session: session
     }
 
+    // A reason stays long enough to be read.
+    Timer {
+        id: forget
+
+        interval: 15000
+        onTriggered: card.hint = ""
+    }
+
+    // What was asked on a lost connection is never answered.
+    Connections {
+        target: session
+
+        function onReadyChanged() {
+            if (!session.ready)
+                app.unhand();
+        }
+    }
+
     Timer {
         interval: 30000
         running: app.open
@@ -160,6 +215,7 @@ FocusScope {
         onMoreResultsWanted: search.loadMore()
         onOpenRequested: key => app.read(key)
         onBackRequested: app.fold()
+        onFullClientRequested: app.handOver()
         onCloseRequested: app.close()
         onMoreWanted: list.loadMore()
     }

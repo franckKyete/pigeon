@@ -12,6 +12,7 @@ import (
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/prefs"
 	"github.com/franckKyete/pigeon/internal/protocol"
+	"github.com/franckKyete/pigeon/internal/signal"
 	"github.com/franckKyete/pigeon/internal/storage"
 )
 
@@ -21,6 +22,7 @@ type preferences struct {
 	mu      sync.Mutex
 	inUse   prefs.Prefs
 	changed chan struct{} // closed when inUse changes, and then replaced
+	used    signal.Signal // sent then as well, for watches
 
 	file prefs.File
 	good bool   // a file without mistakes, or none, was found since the start
@@ -132,6 +134,7 @@ func (p *preferences) use(text string, now prefs.Prefs) {
 	p.inUse = now
 	close(p.changed)
 	p.changed = make(chan struct{})
+	p.used.Send()
 }
 
 // save remembers the settings in use. If that fails, the next look at the file

@@ -38,6 +38,11 @@ FocusScope {
     signal openRequested(string key)
     signal backRequested
     signal moreResultsWanted
+    // The user wants the full client. With the list alone, that is the selected
+    // conversation.
+    signal fullClientRequested
+    // Pigeon's own short message at the bottom, or "".
+    property string hint
 
     function reset() {
         inbox.reset();
@@ -77,6 +82,8 @@ FocusScope {
         if (!action)
             return;
         event.accepted = true;
+        if (action === "fullClient" && event.isAutoRepeat)
+            return;
         if (action === "close" && card.searching)
             card.endSearch();
         else if (action === "close")
@@ -89,6 +96,8 @@ FocusScope {
             card.step(-1);
         else if (action === "search")
             card.startSearch();
+        else if (action === "fullClient")
+            card.fullClientRequested();
         else if (reading)
             conversation.act(action);
         else if (action === "nextResult" || action === "previousResult") {
@@ -204,6 +213,16 @@ FocusScope {
         visible: !card.searching && title !== ""
         title: card.problem || (!card.listed || card.rows.length ? "" : card.accounts.length ? "No mail in the inbox" : "No account yet")
         text: !card.problem && !card.accounts.length ? "Add one in a terminal: pigeon account add" : ""
+    }
+
+    Hint {
+        anchors {
+            left: parent.left
+            right: parent.right
+            bottom: parent.bottom
+            margins: 10
+        }
+        text: card.hint
     }
 
     // The outline, over everything.

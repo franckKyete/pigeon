@@ -209,6 +209,14 @@ Item {
             compare(inbox.current, 1);
         }
 
+        function test_full_client_takes_the_selected_result() {
+            searchWalk();
+            keyClick(Qt.Key_Down);
+            keyClick(Qt.Key_Return);
+            keyClick("x");
+            compare(asked("conversation.open_full_client")[0].conversation, "c4");
+        }
+
         function test_header_icons() {
             openWithMail();
             mouseClick(app.card, app.card.width - 24, 24);

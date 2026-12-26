@@ -124,7 +124,30 @@ func search() error {
 	return nil
 }
 
+// handOver asks for the newest conversation of the inbox in the full client, as
+// the key "x" does, and notes the answer.
+func handOver(asking *protocol.Client) error {
+	listing, err := protocol.Dial(os.Getenv("PIGEON_SOCKET"), os.Getenv("PIGEON_VERSION"))
+	if err != nil {
+		return err
+	}
+	defer listing.Close()
+	var list []protocol.ListRow
+	if _, err := listing.Look("list", protocol.ListFields{Folder: "inbox", Limit: 10}, &list); err != nil || len(list) == 0 {
+		return err
+	}
+	var answer protocol.HandOff
+	if err := asking.Ask("conversation.open_full_client", protocol.FullClientFields{Conversation: list[0].ID}, &answer); err != nil {
+		return err
+	}
+	note("handed %s %s", answer.Result, answer.Reason)
+	return nil
+}
+
 func run() error {
+	// SIGUSR2 is the user pressing "x".
+	hand := make(chan os.Signal, 1)
+	signal.Notify(hand, syscall.SIGUSR2)
 	// SIGUSR1 is the user closing the panel.
 	close := make(chan os.Signal, 1)
 	signal.Notify(close, syscall.SIGUSR1)
@@ -172,6 +195,10 @@ func run() error {
 						return err
 					}
 				}
+			}
+		case <-hand:
+			if err := handOver(asking); err != nil {
+				return err
 			}
 		case <-close:
 			if err := asking.Ask("panel.closed", protocol.PanelSerial{Serial: last.Serial}, nil); err != nil {
