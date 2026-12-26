@@ -69,8 +69,13 @@ type syncer struct {
 	// quick skips a folder whose numbers are the same, also if the server can't
 	// say whether something else has changed.
 	quick bool
-	// followed is set when another folder is looked at from now on.
+	// followed is set when the position of a folder was changed outside a check.
 	followed bool
+	// checking is set while folders are compared with the server, and stale has
+	// those to compare once more: what was fetched for the user was older than
+	// what a check knew. Each comes with what it looked like to that fetch.
+	checking bool
+	stale    map[provider.FolderID]folderPosition
 	// more is set if a check found something, so that more may be on its way.
 	more bool
 }
@@ -94,6 +99,8 @@ func (y *syncer) lookForFolders() error {
 // that are gone go last, after all folders have been looked at, so that one that
 // only moved is never missing.
 func (y *syncer) round(ctx context.Context, folders []provider.FolderID) error {
+	y.checking = true
+	defer func() { y.checking = false }()
 	var gone []spot
 	done := map[provider.FolderID]folderPosition{}
 	for _, f := range folders {
@@ -122,6 +129,58 @@ func (y *syncer) round(ctx context.Context, folders []provider.FolderID) error {
 	}
 	y.more = true
 	return y.store(ctx, true)
+}
+
+// changedBetween says whether a folder looked different the two times.
+func changedBetween(a, b folderPosition) bool {
+	return a.Validity != b.Validity || a.ModSeq != b.ModSeq || a.Next != b.Next || a.Messages != b.Messages
+}
+
+// rewind returns a position from which a check sees everything that has happened
+// since either of the two.
+func rewind(stored, seen folderPosition) folderPosition {
+	if stored.Validity == seen.Validity {
+		seen.ModSeq, seen.Next = min(stored.ModSeq, seen.ModSeq), min(stored.Next, seen.Next)
+	}
+	seen.Since = stored.Since
+	return seen
+}
+
+// outpaced notes that what was just stored for a folder may be older than what a
+// check has seen.
+func (y *syncer) outpaced(f provider.FolderID, seen folderPosition) {
+	if y.stale == nil {
+		y.stale = map[provider.FolderID]folderPosition{}
+	}
+	if other, ok := y.stale[f]; ok {
+		seen = rewind(other, seen)
+	}
+	y.stale[f] = seen
+	// Also stored with what was fetched, so that a restart doesn't lose it. A check
+	// that is under way writes its own position afterwards, so this is done again.
+	y.pos.Folders[f] = rewind(y.pos.Folders[f], seen)
+	y.followed = true
+}
+
+// reconcile compares the folders once more that a check had got ahead of.
+func (y *syncer) reconcile(ctx context.Context) error {
+	for len(y.stale) > 0 {
+		var again []provider.FolderID
+		for f, seen := range y.stale {
+			if stored, ok := y.pos.Folders[f]; ok {
+				y.pos.Folders[f] = rewind(stored, seen)
+				if f != y.index.inbox {
+					again = append(again, f)
+				}
+			}
+		}
+		clear(y.stale)
+		y.quick = false
+		if err := y.round(ctx, append(again, y.index.inbox)); err != nil { // the inbox stays open
+			return err
+		}
+	}
+	return nil
 }
 
 // drop forgets everything in folders that aren't kept in sync any more, for

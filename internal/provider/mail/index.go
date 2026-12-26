@@ -99,7 +99,7 @@ func newIndex(stored []provider.Stored, hidden map[provider.FolderID]bool) *inde
 			}
 		}
 		x.messages[k.id] = k
-		if len(s.Places) > 0 && !slices.ContainsFunc(s.Places, func(p provider.Place) bool { return !hidden[p.Folder] }) {
+		if x.onlyHidden(k) {
 			x.put(k, s.Conversation)
 		} else {
 			x.named(k)
@@ -184,10 +184,80 @@ func (x *index) found(at spot, m provider.Message, read bool) {
 			x.join(k, x.conversationOf(k))
 			x.named(k)
 		}
+	} else if !x.hidden[at.folder] && x.onlyHidden(k) {
+		// Rescued from Spam or Trash: from now on it counts like any other.
+		delete(x.groups[k.conversation], k)
+		key := k.conversation
+		if k.thread == 0 { // else the server has said where it belongs
+			key = x.conversationOf(k)
+		}
+		x.join(k, key)
+		x.named(k)
 	}
 	k.spots[at] = read
 	x.at[at] = k
 	x.touched[k] = true
+}
+
+// onlyHidden says that every copy of a message is in Trash, Spam or Drafts.
+func (x *index) onlyHidden(k *known) bool {
+	for at := range k.spots {
+		if !x.hidden[at.folder] {
+			return false
+		}
+	}
+	return len(k.spots) > 0
+}
+
+// mentioned returns the IDs that the rest of a conversation can be searched by,
+// the most telling first: those of its own messages, the latest to arrive first,
+// then those that they follow, the closest first. What is only in Trash, Spam or
+// Drafts says nothing.
+func (x *index) mentioned(key provider.ConversationKey) []string {
+	var all []*known
+	for k := range x.groups[key] {
+		if !x.onlyHidden(k) {
+			all = append(all, k)
+		}
+	}
+	slices.SortFunc(all, func(a, b *known) int {
+		return cmp.Or(cmp.Compare(x.arrival(b), x.arrival(a)), cmp.Compare(a.id, b.id))
+	})
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for _, k := range all {
+		if k.global != "" {
+			add(k.global)
+		}
+	}
+	// One from each in turn, so that no message's long list crowds out the others.
+	for back, more := 1, true; more; back++ {
+		more = false
+		for _, k := range all {
+			if i := len(k.references) - back; i >= 0 {
+				add(k.references[i])
+				more = true
+			}
+		}
+	}
+	return ids
+}
+
+// arrival is higher for a message that came to the inbox later, and 0 for one
+// that isn't there.
+func (x *index) arrival(k *known) (uid imap.UID) {
+	for at := range k.spots {
+		if at.folder == x.inbox {
+			uid = max(uid, at.uid)
+		}
+	}
+	return uid
 }
 
 // flagged takes in the read state of one copy.

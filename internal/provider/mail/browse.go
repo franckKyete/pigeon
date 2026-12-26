@@ -6,16 +6,17 @@
 package mail
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
 
+	"github.com/franckKyete/pigeon/internal/clock"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/provider"
 )
@@ -30,20 +31,24 @@ const (
 	maxID          = 250
 	searchPasses   = 3
 	maxFoundByPass = 500
+	// What was just searched for isn't searched for again.
+	searchAgainAfter = 2 * time.Minute
 )
 
 // looked is what the extra connection saw in a folder.
 type looked struct {
 	folder  provider.FolderID
 	at      folderPosition
+	listed  bool       // all is filled in
 	all     []imap.UID // every message there, the newest first
 	headers []fetched
 }
 
 // look opens a folder on the extra connection, and fetches the headers of the
-// messages that pick chooses among all.
-func (a *Account) look(ctx context.Context, f provider.FolderID, pick func(*session, []imap.UID) ([]imap.UID, error)) (l looked, err error) {
-	l.folder = f
+// messages that pick chooses. If list is set, pick chooses among all messages of
+// the folder, else it gets none.
+func (a *Account) look(ctx context.Context, f provider.FolderID, list bool, pick func(*session, []imap.UID) ([]imap.UID, error)) (l looked, err error) {
+	l.folder, l.listed = f, list
 	err = a.useBetween(ctx, func(s *session) error {
 		s.folder = ""
 		data, err := s.examine(f)
@@ -55,11 +60,13 @@ func (a *Account) look(ctx context.Context, f provider.FolderID, pick func(*sess
 		if s.caps.Has(imap.CapCondStore) {
 			l.at.ModSeq = data.HighestModSeq
 		}
-		if l.all, err = s.present(time.Time{}); err != nil {
-			return err
+		if list {
+			if l.all, err = s.present(time.Time{}); err != nil {
+				return err
+			}
+			slices.Sort(l.all)
+			slices.Reverse(l.all)
 		}
-		slices.Sort(l.all)
-		slices.Reverse(l.all)
 		uids, err := pick(s, l.all)
 		if err != nil || len(uids) == 0 {
 			return err
@@ -79,14 +86,16 @@ func (a *Account) look(ctx context.Context, f provider.FolderID, pick func(*sess
 // pigeon starts again, however old it is. A folder that was opened, or had
 // something that was asked for, is looked at from now on.
 func (y *syncer) take(l looked, wanted func(provider.Message) bool) []provider.Message {
-	there := make(map[imap.UID]bool, len(l.all))
-	for _, uid := range l.all {
-		there[uid] = true
-	}
-	for uid := range y.index.in(l.folder, l.at.Validity) {
-		// What came after the look isn't missing from it.
-		if !there[uid] && uint32(uid) < l.at.Next {
-			y.index.gone(spot{l.folder, l.at.Validity, uid})
+	if l.listed {
+		there := make(map[imap.UID]bool, len(l.all))
+		for _, uid := range l.all {
+			there[uid] = true
+		}
+		for uid := range y.index.in(l.folder, l.at.Validity) {
+			// What came after the look isn't missing from it.
+			if !there[uid] && uint32(uid) < l.at.Next {
+				y.index.gone(spot{l.folder, l.at.Validity, uid})
+			}
 		}
 	}
 	for _, at := range y.index.outdated(l.folder, l.at.Validity) {
@@ -109,8 +118,14 @@ func (y *syncer) take(l looked, wanted func(provider.Message) bool) []provider.M
 		message.InInbox, message.Read, message.Places = k.state(y.index.inbox)
 		all = append(all, message)
 	}
+	// A check may have looked at the folder since, or may be doing so right now.
+	// What was stored here is then older than what it knows.
+	before, known := y.pos.Folders[l.folder]
+	if known && (y.checking || changedBetween(before, l.at)) {
+		y.outpaced(l.folder, l.at)
+	}
 	// Not one that was only searched: every check would look at all of them.
-	if _, known := y.pos.Folders[l.folder]; !known && (wanted == nil || len(all) > 0) {
+	if !known && (wanted == nil || len(all) > 0) {
 		if l.folder != y.index.inbox {
 			l.at.Since = y.sink.Since().Format(time.DateOnly)
 		}
@@ -130,7 +145,7 @@ func (a *Account) OpenFolder(ctx context.Context, f provider.FolderID, cursor pr
 		}
 	}
 	more := false
-	l, err := a.look(ctx, f, func(s *session, all []imap.UID) ([]imap.UID, error) {
+	l, err := a.look(ctx, f, true, func(s *session, all []imap.UID) ([]imap.UID, error) {
 		if validity == s.validity {
 			i := slices.IndexFunc(all, func(uid imap.UID) bool { return uint32(uid) < before })
 			if i < 0 {
@@ -158,40 +173,39 @@ func (a *Account) OpenFolder(ctx context.Context, f provider.FolderID, cursor pr
 	return page, nil
 }
 
-// conversation is what is known of one, to search for the rest.
-type conversation struct {
-	ids     map[string]bool // Message-IDs of its messages and of those they follow
-	folders []provider.Folder
-}
-
 // Complete looks for older messages of a conversation on the server, stores them
 // folder by folder, and returns those it found. Trash, Spam and Drafts are left
-// out. The inbox is all there already.
+// out. The inbox is all there already. What was searched for a moment ago isn't
+// searched for again.
 func (a *Account) Complete(ctx context.Context, key provider.ConversationKey) ([]provider.Message, error) {
-	c := conversation{ids: map[string]bool{}}
+	var ids []string
+	var known []provider.Folder
 	err := a.errands.run(ctx, func(y *syncer) {
-		for k := range y.index.groups[key] {
-			for _, id := range k.references {
-				c.ids[id] = true
-			}
-		}
-		c.folders = slices.Clone(y.folders)
+		ids = y.index.mentioned(key)
+		known = slices.Clone(y.folders)
 	})
-	if err != nil || len(c.ids) == 0 {
+	if err != nil {
 		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		seen[id] = true
 	}
 	var all []provider.Message
 	var failed error
+	var done []string
 	found := map[provider.MessageID]bool{}
-	folders := searched(c.folders, a.settings.kind.AllIsArchive)
+	folders := searched(known, a.settings.kind.AllIsArchive)
+	next := a.unsearched(ids)
 	for range searchPasses {
-		known := len(c.ids)
-		ids := searchable(c.ids)
-		if len(ids) == 0 {
+		part := searchable(next, searchedIDs-len(done))
+		next = nil
+		if len(part) == 0 {
 			break
 		}
+		done = append(done, part...)
 		for _, f := range folders {
-			l, err := a.look(ctx, f, func(s *session, _ []imap.UID) ([]imap.UID, error) { return s.mentioning(ids) })
+			l, err := a.look(ctx, f, false, func(s *session, _ []imap.UID) ([]imap.UID, error) { return s.mentioning(part) })
 			var one *provider.Failure
 			if errors.As(err, &one) && errors.Is(err, errFailed) {
 				logs.Step(ctx, "a folder can't be searched", logs.Err(err))
@@ -201,13 +215,16 @@ func (a *Account) Complete(ctx context.Context, key provider.ConversationKey) ([
 			if err != nil {
 				return all, err
 			}
+			if len(l.headers) == 0 {
+				continue
+			}
 			err = a.errands.run(ctx, func(y *syncer) {
-				for _, m := range y.take(l, func(m provider.Message) bool { return mentions(m, c.ids) }) {
-					if m.Global != "" {
-						c.ids[m.Global] = true
-					}
-					for _, id := range m.References {
-						c.ids[id] = true
+				for _, m := range y.take(l, func(m provider.Message) bool { return mentions(m, seen) }) {
+					for _, id := range ownFirst(m.Global, m.References) {
+						if !seen[id] {
+							seen[id] = true
+							next = append(next, id) // for the next pass
+						}
 					}
 					if !found[m.ID] {
 						found[m.ID] = true
@@ -219,11 +236,27 @@ func (a *Account) Complete(ctx context.Context, key provider.ConversationKey) ([
 				return all, err
 			}
 		}
-		if len(c.ids) == known {
-			break
-		}
+	}
+	if failed == nil {
+		a.remember(done)
 	}
 	return all, failed
+}
+
+// unsearched leaves out the IDs that were searched for a moment ago.
+func (a *Account) unsearched(ids []string) []string {
+	a.searchedMu.Lock()
+	defer a.searchedMu.Unlock()
+	maps.DeleteFunc(a.searchedAt, func(_ string, at time.Time) bool { return clock.Now().Sub(at) >= searchAgainAfter })
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { _, ok := a.searchedAt[id]; return ok })
+}
+
+func (a *Account) remember(ids []string) {
+	a.searchedMu.Lock()
+	defer a.searchedMu.Unlock()
+	for _, id := range ids {
+		a.searchedAt[id] = clock.Now()
+	}
 }
 
 // searched are the folders to look through, in order: sent mail and the archive
@@ -246,17 +279,17 @@ func searched(folders []provider.Folder, allIsArchive bool) []provider.FolderID 
 	return append(first, others...)
 }
 
-// searchable are the IDs that can be put into a search. Anything but plain ASCII
-// would have to be sent as a literal, which the read-only guard refuses.
-func searchable(ids map[string]bool) []string {
+// searchable are the first IDs, at most limit, that can be put into a search.
+// Anything but plain ASCII would have to be sent as a literal, which the
+// read-only guard refuses.
+func searchable(ids []string, limit int) []string {
 	var all []string
-	for id := range ids {
-		if len(id) <= maxID && !strings.ContainsFunc(id, func(r rune) bool { return r <= ' ' || r > '~' }) {
+	for _, id := range ids {
+		if len(all) < limit && len(id) <= maxID && !strings.ContainsFunc(id, func(r rune) bool { return r <= ' ' || r > '~' }) {
 			all = append(all, id)
 		}
 	}
-	slices.SortFunc(all, cmp.Compare)
-	return all[:min(len(all), searchedIDs)]
+	return all
 }
 
 func mentions(m provider.Message, ids map[string]bool) bool {

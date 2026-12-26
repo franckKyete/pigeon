@@ -4,6 +4,7 @@ package mail
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/franckKyete/pigeon/internal/provider"
@@ -25,7 +26,8 @@ type errand struct {
 
 func newErrands() *errands { return &errands{ready: make(chan struct{}, 1)} }
 
-// run has f done, and returns once what it changed is stored.
+// run has f done, and returns once what it changed is stored. f isn't running
+// any more once it returns, and never will be if ctx ended first.
 func (e *errands) run(ctx context.Context, f func(*syncer)) error {
 	one := errand{f, make(chan error, 1)}
 	e.mu.Lock()
@@ -40,8 +42,20 @@ func (e *errands) run(ctx context.Context, f func(*syncer)) error {
 	case err := <-one.done:
 		return err
 	case <-ctx.Done():
+		if !e.withdraw(one) {
+			<-one.done // it is being done, and writes what the caller reads
+		}
 		return ctx.Err()
 	}
+}
+
+// withdraw drops an errand that nobody has taken up yet.
+func (e *errands) withdraw(one errand) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	before := len(e.waiting)
+	e.waiting = slices.DeleteFunc(e.waiting, func(other errand) bool { return other.done == one.done })
+	return len(e.waiting) < before
 }
 
 func offline() error { return unavailable(provider.ErrOffline) }

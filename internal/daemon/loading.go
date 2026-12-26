@@ -9,9 +9,11 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/franckKyete/pigeon/internal/accounts"
 	"github.com/franckKyete/pigeon/internal/cache"
+	"github.com/franckKyete/pigeon/internal/clock"
 	"github.com/franckKyete/pigeon/internal/logs"
 	"github.com/franckKyete/pigeon/internal/provider"
 	"github.com/franckKyete/pigeon/internal/signal"
@@ -20,6 +22,24 @@ import (
 // firstRows is how many rows a view starts with. One that asks for more goes
 // on where it was, and one that asks for no more than this starts again.
 const firstRows = 50
+
+// The second connection can fail while the account stays online, and then
+// nothing says when to try again. So it is tried after a while, less and less
+// often.
+const (
+	retryFirst   = 5 * time.Second
+	retryLongest = time.Minute
+)
+
+// later is when to try again after err, and nil if waiting wouldn't help.
+func later(err error, wait *time.Duration) <-chan time.Time {
+	if !errors.Is(err, provider.ErrOffline) {
+		return nil
+	}
+	now := *wait
+	*wait = min(2*now, retryLongest)
+	return clock.After(now)
+}
 
 // loading is what one view is being given. The zero value is ready to use.
 type loading struct {
@@ -56,6 +76,9 @@ func (l *loading) note(online bool, offline, working, failed string) string {
 
 // paging is how far a folder has been read from its server.
 type paging struct {
+	// turn is held while a page is fetched, so that one is fetched at a time. mu
+	// is for the fields, and never held while anyone waits for a server.
+	turn    sync.Mutex
 	mu      sync.Mutex
 	next    provider.Cursor
 	covered int // messages of the pages so far
@@ -116,8 +139,9 @@ func folderSource(o *opened, filter cache.Filter) source {
 
 // loadFolder fetches pages of a folder until it has enough for a view of rows
 // rows, or ctx ends. After a failure it waits until retry says that something
-// has changed.
+// has changed, or for a while if the server couldn't be reached.
 func loadFolder(ctx context.Context, from source, l *loading, p *paging, rows int, retry <-chan struct{}) {
+	wait := retryFirst
 	for ctx.Err() == nil {
 		more, err := p.page(ctx, from, l, rows)
 		switch {
@@ -129,18 +153,22 @@ func loadFolder(ctx context.Context, from source, l *loading, p *paging, rows in
 			select {
 			case <-ctx.Done():
 			case <-retry:
+			case <-later(err, &wait):
 			}
 		case !more:
 			l.set(false, nil)
 			return
+		default:
+			wait = retryFirst
 		}
 	}
 }
 
 // page fetches one page if the view needs it. more says that it did.
 func (p *paging) page(ctx context.Context, from source, l *loading, rows int) (more bool, err error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.turn.Lock()
+	defer p.turn.Unlock()
+	// Only a holder of turn writes the fields, so they can be read as they are.
 	if p.started {
 		stored, err := from.count(ctx)
 		if err != nil || p.done || p.covered >= rows && stored >= rows {
@@ -152,6 +180,8 @@ func (p *paging) page(ctx context.Context, from source, l *loading, rows int) (m
 	if err != nil {
 		return false, err
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.next, p.started, p.done = next, true, next == ""
 	p.covered += firstRows
 	return true, nil
@@ -161,13 +191,21 @@ func (p *paging) page(ctx context.Context, from source, l *loading, rows int) (m
 func complete(ctx context.Context, o *opened, l *loading, conversation int64) {
 	status, stop := signal.Listen(&o.engine.Changed)
 	defer stop()
-	for ctx.Err() == nil {
+	completing(ctx, l, status, func(ctx context.Context) error {
 		account, key, err := o.cache.Key(ctx, conversation)
 		if err != nil {
-			return
+			return err
 		}
+		return o.engine.Complete(ctx, accounts.ID(account), key)
+	})
+}
+
+// completing does fetch until it works or can't, or ctx ends.
+func completing(ctx context.Context, l *loading, status <-chan struct{}, fetch func(context.Context) error) {
+	wait := retryFirst
+	for ctx.Err() == nil {
 		l.set(true, nil)
-		err = o.engine.Complete(ctx, accounts.ID(account), key)
+		err := fetch(ctx)
 		if ctx.Err() != nil {
 			return
 		}
@@ -179,6 +217,7 @@ func complete(ctx context.Context, o *opened, l *loading, conversation int64) {
 		select {
 		case <-ctx.Done():
 		case <-status:
+		case <-later(err, &wait):
 		}
 	}
 }
