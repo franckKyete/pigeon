@@ -143,6 +143,8 @@ var cacheSchema = schema{steps: []string{
 	) STRICT;
 	CREATE INDEX text_sizes ON texts (size)`,
 
+	`CREATE INDEX places_in_folder ON places (folder, message)`,
+
 	// The search index. It keeps no copy of what it indexes, and its rows have
 	// the numbers of the messages, which sort by date. Triggers keep it equal to
 	// messages and texts, also where rows go by a cascade. The prefix index is

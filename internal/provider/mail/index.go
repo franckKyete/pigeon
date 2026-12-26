@@ -18,7 +18,10 @@ import (
 // index is what the core has stored for an account, arranged for comparing it
 // with the server. It also groups messages into conversations.
 type index struct {
-	inbox    provider.FolderID
+	inbox provider.FolderID
+	// hidden are Trash, Spam and Drafts. What is only there never joins
+	// conversations: a stranger's spam must not tie two of them together.
+	hidden   map[provider.FolderID]bool
 	messages map[provider.MessageID]*known
 	at       map[spot]*known
 	byID     map[string]*known // by Message-ID, one of them if several share it
@@ -76,8 +79,9 @@ func readRef(p provider.Place) (s spot, read bool, thread uint64, ok bool) {
 	return s, read, thread, err == nil
 }
 
-func newIndex(stored []provider.Stored) *index {
+func newIndex(stored []provider.Stored, hidden map[provider.FolderID]bool) *index {
 	x := &index{
+		hidden:      hidden,
 		messages:    make(map[provider.MessageID]*known, len(stored)),
 		at:          make(map[spot]*known, len(stored)),
 		byID:        make(map[string]*known, len(stored)),
@@ -95,8 +99,12 @@ func newIndex(stored []provider.Stored) *index {
 			}
 		}
 		x.messages[k.id] = k
-		x.named(k)
-		x.join(k, s.Conversation)
+		if x.onlyHidden(k) {
+			x.put(k, s.Conversation)
+		} else {
+			x.named(k)
+			x.join(k, s.Conversation)
+		}
 		if k.thread != 0 {
 			x.claim(s.Conversation, k.thread)
 		}
@@ -142,15 +150,23 @@ func (x *index) batch() provider.Batch {
 	return b
 }
 
-// state sums up all copies. A message counts as read once every copy is.
+// state sums up all copies. A message counts as read once every copy is, and one
+// in the inbox once that copy is: other folders are looked at less often.
 func (k *known) state(inbox provider.FolderID) (inInbox, read bool, places []provider.Place) {
 	read = true
+	readThere := true
 	for at, isRead := range k.spots {
-		inInbox = inInbox || at.folder == inbox
+		if at.folder == inbox {
+			inInbox = true
+			readThere = readThere && isRead
+		}
 		read = read && isRead
 		places = append(places, provider.Place{Folder: at.folder, Ref: at.ref(isRead, k.thread)})
 	}
 	slices.SortFunc(places, func(a, b provider.Place) int { return strings.Compare(string(a.Folder)+a.Ref, string(b.Folder)+b.Ref) })
+	if inInbox {
+		read = readThere
+	}
 	return inInbox, read, places
 }
 
@@ -162,12 +178,86 @@ func (x *index) found(at spot, m provider.Message, read bool) {
 		k = &known{id: m.ID, global: m.Global, references: ownFirst(m.Global, m.References), spots: map[spot]bool{}}
 		x.messages[m.ID] = k
 		x.fresh[m.ID] = m
-		x.join(k, x.conversationOf(k))
+		if x.hidden[at.folder] {
+			x.put(k, x.beside(k))
+		} else {
+			x.join(k, x.conversationOf(k))
+			x.named(k)
+		}
+	} else if !x.hidden[at.folder] && x.onlyHidden(k) {
+		// Rescued from Spam or Trash: from now on it counts like any other.
+		delete(x.groups[k.conversation], k)
+		key := k.conversation
+		if k.thread == 0 { // else the server has said where it belongs
+			key = x.conversationOf(k)
+		}
+		x.join(k, key)
 		x.named(k)
 	}
 	k.spots[at] = read
 	x.at[at] = k
 	x.touched[k] = true
+}
+
+// onlyHidden says that every copy of a message is in Trash, Spam or Drafts.
+func (x *index) onlyHidden(k *known) bool {
+	for at := range k.spots {
+		if !x.hidden[at.folder] {
+			return false
+		}
+	}
+	return len(k.spots) > 0
+}
+
+// mentioned returns the IDs that the rest of a conversation can be searched by,
+// the most telling first: those of its own messages, the latest to arrive first,
+// then those that they follow, the closest first. What is only in Trash, Spam or
+// Drafts says nothing.
+func (x *index) mentioned(key provider.ConversationKey) []string {
+	var all []*known
+	for k := range x.groups[key] {
+		if !x.onlyHidden(k) {
+			all = append(all, k)
+		}
+	}
+	slices.SortFunc(all, func(a, b *known) int {
+		return cmp.Or(cmp.Compare(x.arrival(b), x.arrival(a)), cmp.Compare(a.id, b.id))
+	})
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for _, k := range all {
+		if k.global != "" {
+			add(k.global)
+		}
+	}
+	// One from each in turn, so that no message's long list crowds out the others.
+	for back, more := 1, true; more; back++ {
+		more = false
+		for _, k := range all {
+			if i := len(k.references) - back; i >= 0 {
+				add(k.references[i])
+				more = true
+			}
+		}
+	}
+	return ids
+}
+
+// arrival is higher for a message that came to the inbox later, and 0 for one
+// that isn't there.
+func (x *index) arrival(k *known) (uid imap.UID) {
+	for at := range k.spots {
+		if at.folder == x.inbox {
+			uid = max(uid, at.uid)
+		}
+	}
+	return uid
 }
 
 // flagged takes in the read state of one copy.
@@ -272,13 +362,31 @@ func (x *index) merge(from, to provider.ConversationKey) {
 	delete(x.groups, from)
 }
 
-// join puts a message into a conversation.
-func (x *index) join(k *known, key provider.ConversationKey) {
+// beside is the conversation that a message follows, without joining any.
+func (x *index) beside(k *known) provider.ConversationKey {
+	for _, id := range slices.Backward(k.references) {
+		if other := x.byID[id]; other != nil {
+			return other.conversation
+		}
+		if key, ok := x.byReference[id]; ok {
+			return key
+		}
+	}
+	return provider.ConversationKey(k.id)
+}
+
+// put puts a message into a conversation, without tying others to it.
+func (x *index) put(k *known, key provider.ConversationKey) {
 	k.conversation = key
 	if x.groups[key] == nil {
 		x.groups[key] = map[*known]bool{}
 	}
 	x.groups[key][k] = true
+}
+
+// join puts a message into a conversation.
+func (x *index) join(k *known, key provider.ConversationKey) {
+	x.put(k, key)
 	for _, id := range k.references {
 		x.byReference[id] = key
 	}

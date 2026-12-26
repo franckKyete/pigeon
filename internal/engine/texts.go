@@ -40,9 +40,7 @@ func (e *Engine) Text(ctx context.Context, id accounts.ID, m provider.MessageID)
 	if err != nil || found && (stored.Converter == 0 || stored.Converter == blocks.Version) {
 		return stored, err
 	}
-	e.mu.Lock()
-	open := e.open[id]
-	e.mu.Unlock()
+	open := e.running(id)
 	body, err := provider.Body{}, provider.ErrOffline
 	if open != nil {
 		body, err = open.Body(ctx, m)

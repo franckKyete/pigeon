@@ -71,7 +71,7 @@ func TestMessagesWithoutHeader(t *testing.T) {
 		sink := &noted{}
 		y := &syncer{places: &places{},
 			session: &session{client: client, conn: &patient{Conn: ours}, caps: client.Caps()}, sink: sink,
-			index: newIndex(nil), pos: readPosition(nil), empty: map[spot]bool{},
+			index: newIndex(nil, nil), pos: readPosition(nil), empty: map[spot]bool{},
 		}
 		// check returns how many messages came, and whether they are to be announced.
 		check := func() (n int, fresh bool) {

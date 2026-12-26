@@ -36,6 +36,7 @@ type Daemon struct {
 
 	desktop popup.Desktop
 	panel   *panel.Panel
+	folders folders
 	// handoff opens emails in the full client.
 	handoff *fullclient.Handoff
 
@@ -177,6 +178,7 @@ func (d *Daemon) requests() []server.Request {
 func (d *Daemon) watches() []server.Watch {
 	return []server.Watch{
 		d.accountsWatch(),
+		d.foldersWatch(),
 		d.listWatch(),
 		d.badgeWatch(),
 		d.panelWatch(),

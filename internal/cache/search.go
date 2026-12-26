@@ -61,7 +61,7 @@ func (c *Cache) Search(ctx context.Context, q provider.Query, limit int) (list [
 		if err := tx.QueryRowContext(ctx, `SELECT account, unread > 0 FROM conversations WHERE id = ?`, v.ID).Scan(&v.Account, &v.Unread); err != nil {
 			return nil, false, err
 		}
-		if err := describe(ctx, tx, v); err != nil {
+		if err := describe(ctx, tx, v, ""); err != nil {
 			return nil, false, err
 		}
 	}
@@ -83,18 +83,18 @@ func searchStatement(q provider.Query) (statement string, args []any, ok bool) {
 	if !q.Before.IsZero() {
 		end = firstNumber(q.Before)
 	}
-	from, number := `messages c`, `c.number`
+	from, number := `messages m`, `m.number`
 	where, args := []string{}, []any{}
 	if match != "" {
 		// CROSS JOIN keeps the index first, which gives its rows in order.
-		from, number = `search CROSS JOIN messages c ON c.number = search.rowid`, `search.rowid`
+		from, number = `search CROSS JOIN messages m ON m.number = search.rowid`, `search.rowid`
 		where, args = append(where, `search MATCH ?`), append(args, match)
 	}
-	where, args = append(where, number+` >= ? AND `+number+` < ?`, `c.draft = 0`, outsideTrash), append(args, first, end)
+	where, args = append(where, number+` >= ? AND `+number+` < ?`, shownIn(`''`)), append(args, first, end)
 	if q.UnreadOnly {
 		// As the index of unread messages has it.
 		unread := `read = 0 AND own = 0 AND draft = 0`
-		where = append(where, `c.read = 0 AND c.own = 0`)
+		where = append(where, `m.read = 0 AND m.own = 0`)
 		if match != "" {
 			// Few messages are unread and many may have the words, so hits that
 			// aren't among them are dropped before their message is read. The
@@ -102,7 +102,7 @@ func searchStatement(q provider.Query) (statement string, args []any, ok bool) {
 			where = append(where, `+search.rowid IN (SELECT number FROM messages WHERE `+unread+`)`)
 		}
 	}
-	return `SELECT c.conversation, c.sent FROM ` + from + ` WHERE ` + strings.Join(where, ` AND `) + ` ORDER BY ` + number + ` DESC`, args, true
+	return `SELECT m.conversation, m.sent FROM ` + from + ` WHERE ` + strings.Join(where, ` AND `) + ` ORDER BY ` + number + ` DESC`, args, true
 }
 
 // matching writes the words of a query for the search index. Everything typed

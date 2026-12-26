@@ -43,6 +43,22 @@ Item {
             return row !== null && row.y >= results.view.contentY && row.y + row.height <= results.view.contentY + results.view.height + 0.5;
         }
 
+        // A search looks everywhere, so what it finds isn't read as part of the
+        // folder that was listed.
+        function test_results_are_not_read_from_the_folder() {
+            openWithMail();
+            app.show("Trash", "1", "Trash");
+            daemon.searches.walk = {
+                "rows": MadeUp.inbox().slice(2, 5)
+            };
+            keyClick("/");
+            type("walk");
+            keyClick(Qt.Key_Return);
+            keyClick(Qt.Key_Return);
+            compare(daemon.watching.conversation.conversation, "c3");
+            compare(daemon.watching.conversation.folder, undefined);
+        }
+
         function test_results_while_typing() {
             openWithMail();
             compare(daemon.watching.search.query, "");

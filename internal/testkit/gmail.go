@@ -44,9 +44,11 @@ import (
 //     (https://support.google.com/mail/answer/5900).
 //  8. Assumed: UID FETCH (X-GM-THRID) answers with a decimal number and the UID.
 //  9. Assumed: the greeting doesn't say what the server can do.
-//
-// Known to be different, because nothing needs it yet: All Mail doesn't contain
-// what is in the other folders.
+//  10. Assumed: All Mail contains every message of the other folders, except Spam
+//     and Trash, once, and it is read there if it is read in them.
+//  11. Assumed: a message in Trash or Spam isn't in All Mail.
+//  12. Assumed: a message that loses a label, such as the inbox's, stays in All
+//     Mail.
 type Gmail struct {
 	// Dovecot holds the mail. Its mailboxes are the other devices.
 	Dovecot *Dovecot
@@ -54,6 +56,8 @@ type Gmail struct {
 	TLS, Plain string
 
 	t testing.TB
+
+	gathering sync.Mutex
 
 	mu       sync.Mutex
 	threads  map[string]uint64 // by Message-ID
@@ -171,6 +175,7 @@ func (g *Gmail) SameThread(id, other string) {
 }
 
 var (
+	openAll      = regexp.MustCompile(`(?i)^\S+ (EXAMINE|SELECT) "?\[Gmail\]/All Mail"?[ \r]`)
 	askThreads   = regexp.MustCompile(`^(\S+) UID FETCH (\S+) \(X-GM-THRID\)\r\n$`)
 	threadAnswer = regexp.MustCompile(`(?s)^\* (\d+) FETCH \(UID (\d+) BODY\[HEADER\.FIELDS \(MESSAGE-ID\)\] \{\d+\}\r\n(.*)\)\r\n$`)
 	answerPrefix = regexp.MustCompile(`(?i)^((re|fwd?): *)*`)
@@ -230,6 +235,9 @@ func (g *Gmail) serve(client net.Conn) {
 					user = parts[1]
 				}
 			}
+		}
+		if m := openAll.FindStringSubmatch(line); m != nil {
+			g.gather(user)
 		}
 		if m := askThreads.FindStringSubmatch(line); m != nil {
 			g.mu.Lock()

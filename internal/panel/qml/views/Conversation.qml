@@ -310,14 +310,17 @@ Item {
             onHeightChanged: view.restore()
 
             Item {
-                visible: view.cut
+                visible: text.text !== ""
                 width: parent.width
                 height: 40
 
                 Label {
+                    id: text
+
                     x: 16
+                    width: parent.width - 32
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Older messages aren't shown"
+                    text: view.cut ? "Older messages aren't shown" : view.head?.missing ?? ""
                     color: Theme.secondary
                 }
             }

@@ -51,6 +51,19 @@ function inbox() {
         })];
 }
 
+// The rows of the watch "folders". A folder's name comes from the server.
+function folders() {
+    const row = (account, folder, name, role, rank) => ({
+                "id": account + "/" + folder,
+                "order": account + "." + rank + "." + name,
+                "account": account,
+                "folder": folder,
+                "name": name,
+                "role": role
+            });
+    return [row("1", "INBOX", "Inbox", "inbox", 0), row("1", "Sent", "Sent", "sent", 1), row("1", "Trash", "Trash", "trash", 5), row("1", "Projects", "Projects", "", 6), row("2", "INBOX", "Inbox", "inbox", 0), row("2", "Sent", "Sent", "sent", 1), row("2", "Committee", "Committee/<b>Minutes</b>", "", 6)];
+}
+
 // n rows, the newest first.
 function many(n) {
     const rows = [];

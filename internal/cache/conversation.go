@@ -19,7 +19,10 @@ var ErrNoMessage = errors.New("not stored")
 type Reading struct {
 	Conversation int64
 	Account      int64 // 0 until the first look
-	Shown        []provider.MessageID
+	// Folder is the one that is viewed. In Trash, Spam and Drafts, their messages
+	// are read too.
+	Folder provider.FolderID
+	Shown  []provider.MessageID
 }
 
 // Message is one message of a conversation.
@@ -44,24 +47,19 @@ type Thread struct {
 // previewText is how much of a text is read for a preview.
 const previewText = 400
 
-// outsideTrash says that the message c isn't only in Trash or Spam.
-const outsideTrash = `(NOT EXISTS (SELECT 1 FROM places p WHERE p.message = c.number)
-	OR EXISTS (SELECT 1 FROM places p LEFT JOIN folders f ON f.account = c.account AND f.id = p.folder
-		WHERE p.message = c.number AND coalesce(f.role, '') NOT IN ('` + string(provider.Trash) + `', '` + string(provider.Spam) + `')))`
-
 // readMessages finds the messages in two ways, each by an index of its own, so
 // that the time doesn't grow with the rest of the mail.
-const readMessages = `SELECT m.number, m.id, m.own, m.read, m.sent, m.sender_name, m.sender_address, m.subject, m.details,
+var readMessages = `SELECT m.number, m.id, m.own, m.read, m.sent, m.sender_name, m.sender_address, m.subject, m.details,
 		coalesce(substr(t.plain, 1, ?1), '')
 	FROM messages m LEFT JOIN texts t ON t.message = m.number
-	WHERE m.draft = 0 AND m.number IN (
-		SELECT number FROM messages WHERE account = ?2 AND id IN (SELECT value FROM json_each(?4))
+	WHERE m.number IN (
+		SELECT number FROM messages WHERE account = ?2 AND draft = 0 AND id IN (SELECT value FROM json_each(?4))
 		UNION
-		SELECT number FROM messages c WHERE conversation = ?3 AND ` + outsideTrash + `)
+		SELECT number FROM messages m WHERE conversation = ?3 AND ` + shownIn("?5") + `)
 	ORDER BY m.sent DESC, m.number DESC`
 
 // Read returns the messages of a conversation, without drafts and without those
-// that are only in Trash or Spam. Messages shown before stay, also when the
+// that are only in Trash or Spam, unless that folder is viewed. Messages shown before stay, also when the
 // provider has moved them elsewhere, so that nothing disappears while it is
 // read. If the conversation was joined with another one, that one is returned.
 func (c *Cache) Read(ctx context.Context, r Reading) (t Thread, err error) {
@@ -98,7 +96,7 @@ func (c *Cache) Read(ctx context.Context, r Reading) (t Thread, err error) {
 		err = json.Unmarshal(rest, &d)
 		m.To = append(d.To, d.Cc...)
 		return m, err
-	}, readMessages, previewText, account, r.Conversation, string(shown))
+	}, readMessages, previewText, account, r.Conversation, string(shown), r.Folder)
 	if err != nil {
 		return t, err
 	}
@@ -108,6 +106,15 @@ func (c *Cache) Read(ctx context.Context, r Reading) (t Thread, err error) {
 	}
 	t.Reading = r
 	return t, nil
+}
+
+// Key returns the provider's key of a conversation.
+func (c *Cache) Key(ctx context.Context, conversation int64) (account int64, key provider.ConversationKey, err error) {
+	err = c.db.QueryRowContext(ctx, `SELECT account, key FROM conversations WHERE id = ?`, conversation).Scan(&account, &key)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNoMessage
+	}
+	return account, key, err
 }
 
 // MessageAt returns which message a number stands for.

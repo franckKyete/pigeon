@@ -98,7 +98,7 @@ Calculated contrast is at least 5.5:1 for the text pairs checked. The font is In
 | More menu | `,` | `,` | Proposed. `.` repeats a command in aerc |
 | Show the keys | `?` | `?` | aerc |
 
-**While searching** the field has the keyboard: letters write, arrows and `PgDn` `PgUp` move in the results, `Enter` goes to the results and `Esc` closes the search. In the results, the list's keys work, and `Esc` or `q` goes back to the inbox. From an open result, `Esc` goes back to the results.
+**While searching** the field has the keyboard: letters write, arrows and `PgDn` `PgUp` move in the results, `Enter` goes to the results and `Esc` closes the search. In the results, the list's keys work, and `Esc` or `q` goes back to the inbox. From an open result, `Esc` goes back to the results. What is opened from the results is read as from the inbox, whatever folder was listed, and opening the folders ends the search.
 
 **While writing:** `Tab`, `Shift+Tab`, `Ctrl+j` and `Ctrl+k` change field, and `Alt+n` and `Alt+p` change the sending address, all as in aerc. `Alt+c` shows Cc and Bcc, and `Alt+a` adds a file (both proposed). `Ctrl+Enter` sends (proposed: aerc sends from a review screen, which pigeon doesn't have). `Esc` saves the draft.
 

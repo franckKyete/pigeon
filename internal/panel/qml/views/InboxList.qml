@@ -19,12 +19,16 @@ Rectangle {
     readonly property int count: entries.count
     property alias view: view
 
+    // There are rows before the first one.
+    property bool skipped: false
+
     // The conversation of the row that is marked.
     function selection() {
         return current < entries.count ? entries.get(current).key : "";
     }
 
     signal moreWanted
+    signal earlierWanted
     // The user wants to read a conversation.
     signal opened(string key)
 
@@ -46,6 +50,8 @@ Rectangle {
             view.positionViewAtIndex(current, ListView.Contain);
         if (current >= entries.count - 10)
             moreWanted();
+        if (current < 10 && skipped)
+            earlierWanted();
     }
 
     function open(index) {
@@ -124,7 +130,8 @@ Rectangle {
         if (at < 0 && selected && entries.count)
             selected = entries.get(current).key;
         view.forceLayout();
-        if (top)
+        // Not where the rows before have just arrived: the view stays.
+        if (top && !skipped)
             view.positionViewAtBeginning();
         // A selected row that was in view stays there, whatever arrives above it.
         if (seen && at > before && !inView(current))
@@ -152,8 +159,12 @@ Rectangle {
         clip: true
         model: entries
         boundsBehavior: Flickable.StopAtBounds
-        onContentYChanged: if (contentHeight > height && contentY - originY + height > contentHeight - 4 * list.rowHeight)
-            list.moreWanted()
+        onContentYChanged: {
+            if (contentHeight > height && contentY - originY + height > contentHeight - 4 * list.rowHeight)
+                list.moreWanted();
+            if (list.skipped && moving && contentY - originY < 4 * list.rowHeight)
+                list.earlierWanted();
+        }
 
         delegate: InboxRow {
             required property int index

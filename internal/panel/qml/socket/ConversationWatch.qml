@@ -8,6 +8,8 @@ Watch {
 
     // The conversation to show, or "" for none.
     property string wanted
+    // The folder it is opened from, or "" for the inbox.
+    property string folder
     // What is known of it as a whole, once it has arrived.
     readonly property var head: {
         const row = rows.find(r => r.id === "conversation");
@@ -20,7 +22,10 @@ Watch {
     property string last
 
     name: "conversation"
-    fields: ({
+    fields: folder ? ({
+            "conversation": wanted,
+            "folder": folder
+        }) : ({
             "conversation": wanted
         })
 

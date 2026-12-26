@@ -319,9 +319,10 @@ func (w *writer) remove(id provider.MessageID) error {
 // those without messages.
 func (w *writer) settle() error {
 	for id := range w.touched {
+		// What is only in Trash, Spam or Drafts doesn't count.
 		err := w.exec(`UPDATE conversations SET (newest, inbox, unread) = (
-				SELECT coalesce(max(sent) FILTER (WHERE draft = 0), 0), coalesce(sum(inbox), 0), coalesce(sum(own = 0 AND draft = 0 AND read = 0), 0)
-				FROM messages WHERE conversation = ?1)
+				SELECT coalesce(max(sent), 0), coalesce(sum(inbox), 0), coalesce(sum(own = 0 AND read = 0), 0)
+				FROM messages m WHERE conversation = ?1 AND `+shownIn("''")+`)
 			WHERE id = ?1`, id)
 		if err != nil {
 			return err

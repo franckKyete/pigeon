@@ -89,6 +89,17 @@ func findUsual(all []provider.Folder, list []*imap.ListData, names []string) int
 	return -1
 }
 
+// hidden are the folders whose messages aren't part of conversations.
+func hidden(folders []provider.Folder) map[provider.FolderID]bool {
+	all := map[provider.FolderID]bool{}
+	for _, f := range folders {
+		if f.Role == provider.Trash || f.Role == provider.Spam || f.Role == provider.Drafts {
+			all[f.ID] = true
+		}
+	}
+	return all
+}
+
 func withRole(folders []provider.Folder, role provider.Role) (provider.FolderID, bool) {
 	for _, f := range folders {
 		if f.Role == role {

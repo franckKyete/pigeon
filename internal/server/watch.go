@@ -56,6 +56,15 @@ func DefineWatch[T any](name string, access Access, open func(context.Context, T
 	}}
 }
 
+type accessKey struct{}
+
+// AccessOf says who opens a watch, for one that gives some clients more than
+// others.
+func AccessOf(ctx context.Context) Access {
+	a, _ := ctx.Value(accessKey{}).(Access)
+	return a
+}
+
 // watch sends the whole state, and then what changes, until ctx ends. Because it
 // reads the state again only after the last line has been written, a slow client
 // gets fewer and newer lines, and nothing piles up for it.
@@ -67,7 +76,7 @@ func (c *client) watch(ctx context.Context, e envelope) error {
 	if w.Access > c.access {
 		return errNotAllowed
 	}
-	live, err := w.open(ctx, e.fields)
+	live, err := w.open(context.WithValue(ctx, accessKey{}, c.access), e.fields)
 	if err != nil {
 		return err
 	}

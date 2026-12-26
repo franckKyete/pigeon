@@ -14,6 +14,9 @@ Item {
     signal searchClicked
     signal closeClicked
 
+    // The title was clicked: it opens the folders.
+    signal clicked
+
     implicitHeight: 48
 
     Rectangle {
@@ -39,6 +42,13 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         font.pixelSize: 16
         font.weight: Font.DemiBold
+        width: Math.min(implicitWidth, parent.width - 32)
+
+        MouseArea {
+            anchors.fill: parent
+            anchors.margins: -8
+            onClicked: title.parent.clicked()
+        }
     }
 
     // Icons are drawn as shapes, so that no icon font is needed.

@@ -78,6 +78,8 @@
 
 A watch with the `id` of a running one takes its place, which is how a client asks for more rows. The list takes `new`, which puts conversations with new mail first and marks them.
 
+**A folder** is listed with `folder` as `folders` names it, and its `account`. This is for the panel and tools, and the command only gets `inbox`. `skip` leaves out rows before the first one, to go further back than one limit reaches. The row `folder` of such a list has a `note` on what is still loading or missing. The watch `conversation` takes the `folder` it is opened from, so that Trash and Spam show their messages there, and its row `conversation` has `missing` while older messages are looked for or can't be had. Ending a watch ends what is being fetched for it.
+
 ## What can be asked
 
 | Group | Requests | Access |
