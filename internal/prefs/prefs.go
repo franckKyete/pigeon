@@ -20,6 +20,8 @@ type Prefs struct {
 	Terminal []string
 	// Command is the user's own full client. Empty means aerc.
 	Command []string
+	// Keys are those of the panel.
+	Keys Keys
 }
 
 // Span is a time of the day, in minutes after midnight, that belongs to the day

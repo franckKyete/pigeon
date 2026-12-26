@@ -40,7 +40,7 @@ var settings = append([]setting{
 		about:   "How much text of emails stays stored in all, from 50MB to 100GB. The oldest\ngoes first. Headers stay, and a text that is gone is fetched when you open it.",
 		read:    size(50, 100_000, func(p *Prefs) *int64 { return &p.MaxSize }),
 	},
-}, append(quietHours(), fullClient()...)...)
+}, slices.Concat(quietHours(), fullClient(), keySettings())...)
 
 // placeholder is anything in a command that looks like one.
 var placeholder = regexp.MustCompile(`\{[A-Za-z_-]+\}`)

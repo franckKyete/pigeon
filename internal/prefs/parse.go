@@ -51,6 +51,7 @@ func (p *Prefs) read(text []byte) []Mistake {
 	}
 	r := reader{prefs: p, lines: linesOfNames(text)}
 	r.section("", file)
+	r.keysTwice(file)
 	slices.SortFunc(r.mistakes, func(a, b Mistake) int {
 		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Text, b.Text))
 	})
@@ -78,9 +79,14 @@ type reader struct {
 	prefs    *Prefs
 	lines    map[string]int
 	mistakes []Mistake
+	wrong    map[string]bool // the names that have one
 }
 
 func (r *reader) mistake(name, text string) {
+	if r.wrong == nil {
+		r.wrong = map[string]bool{}
+	}
+	r.wrong[name] = true
 	r.mistakes = append(r.mistakes, Mistake{r.lines[name], text})
 }
 

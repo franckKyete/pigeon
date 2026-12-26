@@ -122,3 +122,21 @@ func TestReadUsesItsIndexes(t *testing.T) {
 		}
 	}
 }
+
+// A popup opens the conversation of its email only while that is in the inbox.
+func TestInboxConversation(t *testing.T) {
+	c := open(t)
+	begin(t, c, acct)
+	apply(t, c, provider.Batch{
+		Messages: []provider.Message{message("here", "a", 1), message("filed", "b", 2, in("o"))},
+	})
+	got, err := c.InboxConversation(t.Context(), Ref{acct, "here"})
+	if err != nil || got != conversationOf(t, c, "here") {
+		t.Error(got, err)
+	}
+	for _, id := range []provider.MessageID{"filed", "gone"} {
+		if _, err := c.InboxConversation(t.Context(), Ref{acct, id}); !errors.Is(err, ErrNoMessage) {
+			t.Error(id, err)
+		}
+	}
+}

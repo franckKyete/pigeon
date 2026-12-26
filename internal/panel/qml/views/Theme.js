@@ -11,7 +11,7 @@ var secondary = "#aaa5a5";
 var header = "#3a0d14";
 var unread = "#ec5a60";
 var action = "#b4232f";
-var warning = "#e9b44c";
+var problem = "#e9b44c"; // always with an icon and words
 
 var font = "Inter"; // the system's if it isn't installed
 var radius = 10;

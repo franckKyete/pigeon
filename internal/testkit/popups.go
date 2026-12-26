@@ -104,6 +104,23 @@ func (p *Popups) Screen() (all []PopupShown, fresh int) {
 	return slices.Clone(p.screen), p.fresh
 }
 
+// Invoke is the user pressing an action of the one popup on screen. The service
+// then closes it, as most do.
+func (p *Popups) Invoke(action string) {
+	p.t.Helper()
+	p.mu.Lock()
+	all := p.screen
+	p.screen = nil
+	p.mu.Unlock()
+	if len(all) != 1 {
+		p.t.Fatalf("%d popups are on screen", len(all))
+	}
+	if err := p.bus.Emit("/org/freedesktop/Notifications", notifications+".ActionInvoked", all[0].ID, action); err != nil {
+		p.t.Fatal(err)
+	}
+	p.closed(all[0].ID, 2)
+}
+
 // Dismiss closes all popups, as the user or the time does.
 func (p *Popups) Dismiss() {
 	p.mu.Lock()

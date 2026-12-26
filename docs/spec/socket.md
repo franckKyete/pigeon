@@ -74,7 +74,7 @@
 | `draft` | Text, sender, recipients, files with progress, limits, notes such as "Sending from Club" |
 | `outbox` | Entries with state, words and buttons |
 | `accounts`, `calendars` | Settings, without secrets |
-| `panel` | For the panel only: whether it should be open, with a number that grows each time it is asked to open or close |
+| `panel` | For the panel only: whether it should be open, with a number that grows each time it is asked to open or close, and where to open if not at the inbox: at a popup's conversation, or where it was when it crashed, as the panel said with `place` |
 
 A watch with the `id` of a running one takes its place, which is how a client asks for more rows. The list takes `new`, which puts conversations with new mail first and marks them.
 

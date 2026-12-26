@@ -16,8 +16,8 @@ func (d *Daemon) panelWatch() server.Watch {
 		changed, stop := signal.Listen(&d.panel.Changed, &d.prefs.used)
 		d.panel.Connected()
 		return server.Live{Changed: changed, Stop: stop, Read: func(context.Context) (server.Rows, error) {
-			open, serial := d.panel.State()
-			row := protocol.PanelRow{ID: "panel", Open: open, Serial: serial, Client: "aerc"}
+			open, serial, at := d.panel.State()
+			row := protocol.PanelRow{ID: "panel", Open: open, Serial: serial, At: at, Client: "aerc"}
 			if now, _ := d.prefs.get(); len(now.Command) > 0 {
 				row.Client = "your mail program"
 			}

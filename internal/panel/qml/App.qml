@@ -36,6 +36,57 @@ FocusScope {
 
     signal opening
 
+    // Where the user is, which pigeond keeps to come back there after a crash.
+    readonly property string here: JSON.stringify({
+        "folder": place.folder === "inbox" ? "" : place.folder,
+        "account": place.account,
+        "name": place.folder === "inbox" ? "" : place.name,
+        "filter": filter,
+        "conversation": thread.last || thread.wanted
+    })
+    // How many places were said, and the last.
+    property int places: 0
+    property string said
+    onHereChanged: Qt.callLater(sayPlace)
+
+    function sayPlace() {
+        if (!open || here === said || !session.ready)
+            return;
+        said = here;
+        panel.moved(serial, ++places, JSON.parse(here));
+    }
+
+    // Goes where pigeond wants an opening panel to be: to a popup's
+    // conversation, or to where it was when it crashed.
+    function restore(at) {
+        filter = at.filter ?? "";
+        if (at.folder)
+            show(at.folder, at.account ?? "", at.name ?? "");
+        else
+            show("inbox", "", "Inbox");
+        dropRemoved();
+        if (at.conversation) {
+            card.inbox.follow(at.conversation);
+            read(at.conversation);
+        }
+    }
+
+    // Neither filters by an account that is gone, nor lists a folder of one.
+    function dropRemoved() {
+        if (!accounts.loaded)
+            return;
+        const gone = id => id !== "" && !accounts.rows.some(a => a.id === id);
+        const folderGone = place.folder !== "inbox" && gone(place.account);
+        if (gone(filter))
+            filter = "";
+        else if (!folderGone)
+            return;
+        if (folderGone)
+            show("inbox", "", "Inbox");
+        else
+            show(place.folder, place.account, place.name);
+    }
+
     function show(folder, account, name) {
         fold();
         place = {
@@ -139,7 +190,7 @@ FocusScope {
     }
 
     // pigeond wants it open or closed.
-    function asked(wanted, number) {
+    function asked(wanted, number, at) {
         if (number === serial) {
             // Told again, such as after a lost connection: what was said may
             // not have arrived.
@@ -154,8 +205,11 @@ FocusScope {
         if (wanted) {
             card.now = clock();
             startOver();
+            said = here;
             open = true;
             unreported = true;
+            if (at)
+                restore(at);
             opening();
         } else {
             open = false;
@@ -173,7 +227,7 @@ FocusScope {
         id: panel
 
         session: session
-        onAsked: (wanted, number) => app.asked(wanted, number)
+        onAsked: (wanted, number, at) => app.asked(wanted, number, at)
     }
 
     ListWatch {
@@ -182,10 +236,20 @@ FocusScope {
         session: session
     }
 
+    StateWatch {
+        id: state
+
+        session: session
+        // The mail is gone from view, so nothing stays open beside it.
+        onCardChanged: if (card)
+            app.fold()
+    }
+
     AccountsWatch {
         id: accounts
 
         session: session
+        onUpdated: app.dropRemoved()
     }
 
     FoldersWatch {
@@ -286,6 +350,10 @@ FocusScope {
         onEarlierWanted: list.loadEarlier()
         accounts: accounts.rows
         problem: list.problem
+        keys: state.keys
+        full: state.card
+        line: state.line
+        onPressed: request => state.press(request)
         listed: list.loaded
         reading: thread.wanted !== ""
         conversation.rows: thread.messages

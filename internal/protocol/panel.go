@@ -8,6 +8,28 @@ type PanelRow struct {
 	Open   bool   `json:"open"`
 	Serial int64  `json:"serial"` // grows each time the panel is asked to open or close
 	Client string `json:"client"` // what the full client is called, only to show
+	// At is where to open, if not at the inbox: the conversation of a popup, or
+	// where the panel was when it crashed.
+	At *Place `json:"at,omitempty"`
+}
+
+// Place is where the user is in the panel. An empty field means the usual: the
+// inbox, of all accounts, without an open conversation.
+type Place struct {
+	Folder       string `json:"folder,omitempty"`
+	Account      string `json:"account,omitempty"` // of the folder
+	Name         string `json:"name,omitempty"`    // of the folder
+	Filter       string `json:"filter,omitempty"`  // the account that is shown alone
+	Conversation string `json:"conversation,omitempty"`
+}
+
+// PanelPlace are the fields of the request "panel.place", by which the panel
+// says where the user is, to come back there after a crash. Number grows with
+// each one, so that an older one never replaces a newer one.
+type PanelPlace struct {
+	Serial int64 `json:"serial"`
+	Number int64 `json:"number"`
+	Place
 }
 
 // PanelSerial are the fields of the requests "panel.opened" and "panel.closed":

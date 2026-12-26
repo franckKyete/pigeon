@@ -12,7 +12,7 @@ Rectangle {
 
     implicitHeight: words.implicitHeight + 12
     radius: 4
-    color: Theme.warning
+    color: Theme.problem
 
     Rectangle {
         x: 8
@@ -27,7 +27,7 @@ Rectangle {
             y: 3
             width: 2
             height: 5
-            color: Theme.warning
+            color: Theme.problem
         }
 
         Rectangle {
@@ -35,7 +35,7 @@ Rectangle {
             y: 9
             width: 2
             height: 2
-            color: Theme.warning
+            color: Theme.problem
         }
     }
 

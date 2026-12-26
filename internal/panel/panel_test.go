@@ -5,6 +5,10 @@ package panel
 import (
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/franckKyete/pigeon/internal/protocol"
 )
 
 func TestVersions(t *testing.T) {
@@ -49,7 +53,7 @@ func TestGivingUp(t *testing.T) {
 		}
 	}
 	trouble, _, told := p.Trouble()
-	if open, _ := p.State(); open || trouble != Failing || told != 1 {
+	if open, _, _ := p.State(); open || trouble != Failing || told != 1 {
 		t.Errorf("open %v, trouble %v, told %d times", open, trouble, told)
 	}
 	if open, trouble := p.Toggle(t.Context()); !open || trouble != Fine || len(p.again) != 1 {
@@ -61,7 +65,7 @@ func TestGivingUp(t *testing.T) {
 func TestOldAnswers(t *testing.T) {
 	p := New(true)
 	p.Toggle(t.Context())
-	_, first := p.State()
+	_, first, _ := p.State()
 	p.Toggle(t.Context())
 	p.Toggle(t.Context())
 	p.Shown(first)
@@ -69,7 +73,64 @@ func TestOldAnswers(t *testing.T) {
 		t.Error("an old answer counted")
 	}
 	p.Closed(first)
-	if open, _ := p.State(); !open {
+	if open, _, _ := p.State(); !open {
 		t.Error("an old answer closed it")
+	}
+}
+
+// An open panel that crashes comes back where it was. The second time within a
+// minute it stays closed.
+func TestCrashedWhileOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := New(true)
+		at := protocol.Place{Folder: "Sent", Account: "1", Conversation: "c7"}
+		p.Toggle(t.Context())
+		_, serial, _ := p.State()
+		p.At(serial, 2, at)
+		p.At(serial, 1, protocol.Place{Conversation: "c1"})   // overtaken
+		p.At(serial-1, 3, protocol.Place{Conversation: "c2"}) // an earlier opening
+		back := func() {
+			t.Helper()
+			p.ended()
+			open, again, where := p.State()
+			if !open || again != serial || where == nil || *where != at || p.StayedClosed() {
+				t.Errorf("after a crash: open %v, serial %d, at %+v", open, again, where)
+			}
+		}
+		back()
+		// The new process counts its places from the start.
+		at.Conversation = "c8"
+		p.At(serial, 1, at)
+
+		time.Sleep(within + time.Second)
+		back()
+		time.Sleep(within)
+		p.ended()
+		open, again, where := p.State()
+		if open || again == serial || where != nil || !p.StayedClosed() {
+			t.Errorf("after a second crash: open %v, serial %d, at %+v", open, again, where)
+		}
+
+		t.Log("the next opening shows the list")
+		p.Toggle(t.Context())
+		if open, _, where := p.State(); !open || where != nil || p.StayedClosed() {
+			t.Errorf("open %v, at %+v", open, where)
+		}
+	})
+}
+
+// A crash while closed doesn't count, and one that the user closed leaves no
+// place behind.
+func TestCrashedWhileClosed(t *testing.T) {
+	p := New(true)
+	p.ended()
+	p.ended()
+	if open, _, where := p.State(); open || where != nil || p.StayedClosed() {
+		t.Errorf("open %v, at %+v", open, where)
+	}
+	p.Open(t.Context(), &protocol.Place{Conversation: "c3"})
+	p.ended()
+	if open, _, where := p.State(); !open || where == nil || where.Conversation != "c3" {
+		t.Errorf("a popup's conversation: open %v, at %+v", open, where)
 	}
 }
